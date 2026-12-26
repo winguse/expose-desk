@@ -20,6 +20,9 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 14 | *(technical)* Skip frames before encoding, never after | A skipped input frame does not break the decoder, so no new keyframe is necessary. |
 | 15 | *(technical)* `expose-common` from the expose-rs repo, pinned by commit | Reuses the frame code. `expose-client` cannot be reused: it always connects to a TCP upstream. |
 | 16 | *(technical)* `qrcodegen` for QR codes | Small, no dependencies |
+| 17 | *(technical)* H.264 is limited to 3840x2304 | On an M4 Max, the low latency encoder silently drops all frames at 4096x2304. |
+| 18 | *(technical)* Only H.264 uses VideoToolbox low latency mode | It made 4K HEVC slower (19 ms, not 9 ms) and dropped a frame. |
+| 19 | *(technical)* Audio is Opus only | AudioToolbox encodes it, so AAC is not necessary in the host. |
 
 ## Known risks
 

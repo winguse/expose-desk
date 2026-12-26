@@ -1,16 +1,16 @@
 # Plan
 
-Update the status in the same commit as the work. "Done" means that the check passed.
+Update the status in the same commit as the work. "Done" means that the check passed. "Built" means that the code and automatic tests are complete, but the check needs a live test.
 
 | # | Milestone | Check | Status |
 |---|---|---|---|
 | M0 | Repo, specs, AI setup | Files committed | Done |
-| M1 | Tunnel, HTTP, handshake, viewer login page | Test with a real `expose-server`: page loads and login works. Wrong password fails. `lsof` shows no listening TCP or UDP socket. | Not started |
-| M2 | H.264 video, rate control, mouse, keyboard | Control the Mac from a browser. At a 5 Mbps limit, video delay stays below 500 ms. | Not started |
-| M3 | App window, menu bar, CLI, settings, Keychain, app bundle | All commands in `spec/app.md` work. Permissions belong to expose-desk. | Not started |
-| M4 | Touch and soft keyboard, clipboard, display selection, stay awake | Tested on a phone | Not started |
-| M5 | System audio, file transfer in both directions | File hashes are equal. Video continues during a transfer. | Not started |
-| M6 | HEVC, 120 fps, virtual display | Works, with H.264 fallback | Not started |
+| M1 | Tunnel, HTTP, handshake, viewer login page | Test with a real `expose-server`: page loads and login works. Wrong password fails. `lsof` shows no listening TCP or UDP socket. | Done, with a local server. `wss://`, multi-domain mode and a real browser: not tested |
+| M2 | H.264 video, rate control, mouse, keyboard | Control the Mac from a browser. At a 5 Mbps limit, video delay stays below 500 ms. | Built |
+| M3 | App window, menu bar, CLI, settings, Keychain, app bundle | All commands in `spec/app.md` work. Permissions belong to expose-desk. | Built |
+| M4 | Touch and soft keyboard, clipboard, display selection, stay awake | Tested on a phone | Built |
+| M5 | System audio, file transfer in both directions | File hashes are equal. Video continues during a transfer. | Built |
+| M6 | HEVC, 120 fps, virtual display | Works, with H.264 fallback | Built |
 | M7 | HDR | First: a browser test that shows if HDR is possible. Then decide. | Not started |
 | M8 | Release: signing, notarization, size and resource report | Clean install on a second Mac | Not started |
 
@@ -27,3 +27,10 @@ Update the status in the same commit as the work. "Done" means that the check pa
 | App | `src/main.rs`, `src/app/`, `src/cli.rs`, `src/control.rs`, `src/config.rs`, bundle script |
 
 One person or agent does the integration, and owns `Cargo.toml`, `src/lib.rs`, `src/proto.rs` and the specs.
+
+## Open points for the live test
+
+- Two pointers: the video contains the Mac pointer, and a mouse user also sees the local one.
+- A static screen can stay blurry after fast motion at a low bitrate. If so, encode the last image again.
+- Android: a word possibly reaches the Mac only when it is complete.
+- `CGDisplayBounds` after a change of the display arrangement.

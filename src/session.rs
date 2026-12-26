@@ -373,6 +373,8 @@ struct Desktop<'a> {
     stream: Option<Stream>,
     input: Option<Input>,
     files: Files,
+    /// Same channel as `files`, for results from blocking tasks.
+    late: mpsc::Sender<HostMsg>,
     list_displays: fn() -> Vec<Display>,
     displays: Vec<Display>,
     next_ping: u64,
@@ -392,7 +394,8 @@ impl Desktop<'_> {
             media: mpsc::channel(1).1,
             stream: None,
             input: None,
-            files: Files::new(files),
+            files: Files::new(files.clone()),
+            late: files,
             list_displays,
             displays: Vec::new(),
             next_ping: 0,
@@ -490,10 +493,14 @@ impl Desktop<'_> {
                 }
             }
             ViewerMsg::VirtualDisplayAdd { w, h, fps, hidpi } => {
-                if let Err(text) = display::add_virtual(w, h, fps, hidpi) {
-                    self.error(text);
-                }
-                self.update_displays();
+                // This can take 1 s. The next tick finds the new display.
+                let out = self.late.clone();
+                spawn_blocking(move || {
+                    if let Err(text) = display::add_virtual(w, h, fps, hidpi) {
+                        let code = NOTICE_ERROR;
+                        let _ = out.blocking_send(HostMsg::Notice { code, text });
+                    }
+                });
             }
             ViewerMsg::VirtualDisplayRemove { display } => {
                 display::remove_virtual(display);

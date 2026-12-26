@@ -220,6 +220,8 @@ pub fn add_virtual(w: u16, h: u16, fps: u8, hidpi: bool) -> Result<u32, String> 
         serial,
         _display: display,
     });
+    // `list` and `remove_virtual` must not wait for the loop below.
+    drop(all);
     for _ in 0..50 {
         if CGDisplayIsActive(id) {
             break;
