@@ -25,7 +25,7 @@ The expose server and any proxy cannot read or change a session without detectio
 ## Login attempts
 
 - expose-rs does not give the visitor IP, so the limit is global: check at most one password proof each second. Other attempts wait.
-- At most 8 connections can be in the login state. Each one has 10 seconds to finish.
+- At most 8 connections can be in the login state. Each one has 10 seconds to send its messages. The wait for the one-second limit is extra, at most 8 seconds.
 - A failed attempt never disconnects the current viewer.
 
 ## Stored data

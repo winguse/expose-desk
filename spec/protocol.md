@@ -74,6 +74,7 @@ Plaintext = `type u8` + body.
 | `0x84` | AudioFrame | `time u64` (µs), then one encoded packet |
 | `0x8F` | Notice | `code u8`, then text to show. Codes: 1 information, 2 error, 3 permission missing. |
 
+- After login, the host sends one Notice with code 3 for each missing permission (Screen Recording, Accessibility).
 - The video contains the Mac pointer.
 - AudioConfig decoder data: empty for Opus (mono or stereo, one raw packet in each AudioFrame), AudioSpecificConfig for AAC-LC.
 - The host sends `Displays` after login and after each change.
@@ -98,6 +99,11 @@ Plaintext = `type u8` + body.
 - The receiver uses only the last path component of a name, and never replaces an existing file. The Mac saves to `~/Downloads`.
 - If files are off on the Mac, the host answers FileBegin with FileCancel and a Notice, and answers FileRequest with a Notice. If the clipboard is off, the host ignores Clipboard.
 - Ignore an unknown type. Close the connection if the body of a known type is not valid.
+
+## Dead viewer
+
+The host sends Ping each 5 s after login. If no message arrives from the viewer for 15 s, the host ends the session.
+This does not limit an idle user, because the page answers Ping by itself.
 
 ## Close codes
 

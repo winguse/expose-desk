@@ -14,6 +14,9 @@ Control your Mac from any browser, through your own [expose-rs](https://github.c
 - macOS 14 or later.
 - An expose-rs server behind HTTPS (`wss://`). Browsers permit WebCodecs only on HTTPS pages.
 
+- The reverse proxy must pass WebSocket upgrades and keep the original `Host` header, or login fails with 403.
+  In nginx: `proxy_set_header Host $http_host;`. Caddy does this by default.
+
 ## Security limit
 
 The server delivers the web page. It cannot read a session passively, but a hacked server
