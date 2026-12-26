@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>expose-desk</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<main id="app">
+  <div id="stage"><canvas id="screen" aria-label="Mac screen"></canvas></div>
+
+  <form id="card">
+    <h1>expose-desk</h1>
+    <p id="message" role="status">Loading…</p>
+    <label id="password-row" hidden>Password
+      <input id="password" type="password" autocomplete="current-password" autocapitalize="off" required>
+    </label>
+    <button id="connect" hidden>Connect</button>
+    <button id="cancel" type="button" hidden>Cancel</button>
+    <noscript>This page needs JavaScript.</noscript>
+  </form>
+
+  <nav id="bar" aria-label="Session" hidden>
+    <details name="panel">
+      <summary>Settings</summary>
+      <div class="panel">
+        <label>Display <select id="display"></select></label>
+        <label>Quality
+          <select id="quality" data-save>
+            <option value="3000 1280">Low, 3 Mbps</option>
+            <option value="8000 1920">Medium, 8 Mbps</option>
+            <option value="20000 0" selected>High, 20 Mbps</option>
+            <option value="50000 0">Best, 50 Mbps</option>
+          </select>
+        </label>
+        <label>Frame rate
+          <select id="fps" data-save>
+            <option>30</option>
+            <option selected>60</option>
+            <option>120</option>
+          </select>
+        </label>
+        <label><input id="swap" type="checkbox" data-save> Ctrl key acts as Cmd</label>
+        <label><input id="trackpad" type="checkbox" data-save> Touch works as a trackpad</label>
+        <fieldset>
+          <legend>Virtual display</legend>
+          <label>Size
+            <select id="virtual-size">
+              <option value="">This screen</option>
+              <option>1920 × 1080</option>
+              <option>2560 × 1440</option>
+            </select>
+          </label>
+          <label><input id="hidpi" type="checkbox"> HiDPI</label>
+          <button id="virtual-add" type="button">Add</button>
+          <button id="virtual-remove" type="button" disabled>Remove</button>
+        </fieldset>
+      </div>
+    </details>
+    <details name="panel" id="files-panel">
+      <summary>Files</summary>
+      <div class="panel">
+        <button id="pick" type="button">Send files…</button>
+        <button id="get" type="button">Get copied files</button>
+        <button id="send-clipboard" type="button">Send clipboard text</button>
+        <input id="picker" type="file" multiple hidden>
+        <ul id="transfers" aria-label="Transfers"></ul>
+      </div>
+    </details>
+    <button id="audio" type="button" aria-pressed="false">Audio</button>
+    <button id="keyboard" type="button" aria-pressed="false">Keys</button>
+    <button id="fullscreen" type="button">Full screen</button>
+    <button id="disconnect" type="button">Disconnect</button>
+  </nav>
+  <button id="menu" type="button" aria-controls="bar" aria-expanded="false" hidden>Menu</button>
+
+  <div id="keys">
+    <textarea id="sink" rows="1" aria-label="Type on the Mac" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+    <button type="button" data-mod="MetaLeft" aria-pressed="false">Cmd</button>
+    <button type="button" data-mod="ControlLeft" aria-pressed="false">Ctrl</button>
+    <button type="button" data-mod="AltLeft" aria-pressed="false">Option</button>
+    <button type="button" data-mod="ShiftLeft" aria-pressed="false">Shift</button>
+    <button type="button" data-key="Escape">Esc</button>
+    <button type="button" data-key="Tab">Tab</button>
+    <button type="button" data-key="ArrowLeft" aria-label="Left">←</button>
+    <button type="button" data-key="ArrowUp" aria-label="Up">↑</button>
+    <button type="button" data-key="ArrowDown" aria-label="Down">↓</button>
+    <button type="button" data-key="ArrowRight" aria-label="Right">→</button>
+  </div>
+
+  <p id="toast" role="alert" hidden></p>
+</main>
+</body>
+</html>
