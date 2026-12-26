@@ -1,0 +1,345 @@
+// Mouse, scroll, keyboard and text. Also the position of the video on the page.
+
+// KeyboardEvent.code for each macOS virtual key code, from 0x00. "-" is not used.
+const CODES = `
+KeyA KeyS KeyD KeyF KeyH KeyG KeyZ KeyX KeyC KeyV IntlBackslash KeyB KeyQ KeyW KeyE KeyR
+KeyY KeyT Digit1 Digit2 Digit3 Digit4 Digit6 Digit5 Equal Digit9 Digit7 Minus Digit8 Digit0 BracketRight KeyO
+KeyU BracketLeft KeyI KeyP Enter KeyL KeyJ Quote KeyK Semicolon Backslash Comma Slash KeyN KeyM Period
+Tab Space Backquote Backspace - Escape MetaRight MetaLeft ShiftLeft CapsLock AltLeft ControlLeft ShiftRight AltRight ControlRight Fn
+F17 NumpadDecimal - NumpadMultiply - NumpadAdd - NumLock - - - NumpadDivide NumpadEnter - NumpadSubtract F18
+F19 NumpadEqual Numpad0 Numpad1 Numpad2 Numpad3 Numpad4 Numpad5 Numpad6 Numpad7 F20 Numpad8 Numpad9 IntlYen IntlRo NumpadComma
+F5 F6 F7 F3 F8 F9 Lang2 F11 Lang1 F13 F16 F14 - F10 ContextMenu F12
+- F15 Insert Home PageUp Delete F4 End F2 PageDown F1 ArrowLeft ArrowRight ArrowDown ArrowUp`;
+
+export const KEYS = Object.create(null);
+CODES.trim().split(/\s+/).forEach((code, i) => code !== '-' && (KEYS[code] = i));
+
+const SWAP = { ControlLeft: 'MetaLeft', ControlRight: 'MetaRight', MetaLeft: 'ControlLeft', MetaRight: 'ControlRight' };
+const MODIFIER = /^(Meta|Control|Alt|Shift|Fn)/;
+const PUNCTUATION = {
+  ' ': 'Space', '-': 'Minus', '=': 'Equal', '[': 'BracketLeft', ']': 'BracketRight', '\\': 'Backslash',
+  ';': 'Semicolon', "'": 'Quote', ',': 'Comma', '.': 'Period', '/': 'Slash', '`': 'Backquote',
+};
+
+/** Key for one character on a US keyboard, for shortcuts from the soft keyboard. */
+export function codeForChar(c) {
+  if (/^[a-z]$/i.test(c)) return 'Key' + c.toUpperCase();
+  return /^\d$/.test(c) ? 'Digit' + c : PUNCTUATION[c];
+}
+
+/** Scroll distance in pixels. */
+export function wheelPixels(e, pageHeight) {
+  const unit = [1, 16, pageHeight][e.deltaMode];
+  return [e.deltaX * unit, e.deltaY * unit];
+}
+
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+/** Fits the video in the stage, with zoom and pan. Positions are in stage pixels. */
+export class View {
+  stage = [1, 1];
+  video = [16, 9];
+  zoom = 1;
+  rect = { x: 0, y: 0, w: 1, h: 1 };
+
+  layout(x = this.rect.x, y = this.rect.y) {
+    const [sw, sh] = this.stage;
+    const [vw, vh] = this.video;
+    const scale = Math.min(sw / vw, sh / vh) * this.zoom;
+    const w = vw * scale;
+    const h = vh * scale;
+    const place = (pos, size, space) => (size <= space ? (space - size) / 2 : clamp(pos, space - size, 0));
+    this.rect = { x: place(x, w, sw), y: place(y, h, sh), w, h };
+  }
+
+  /** Changes the zoom and keeps the point below (x, y). */
+  zoomAt(x, y, factor) {
+    const { rect } = this;
+    const zoom = clamp(this.zoom * factor, 1, 8);
+    const f = zoom / this.zoom;
+    this.zoom = zoom;
+    this.layout(x - (x - rect.x) * f, y - (y - rect.y) * f);
+  }
+
+  pan(dx, dy) {
+    this.layout(this.rect.x + dx, this.rect.y + dy);
+  }
+
+  /** Pans so that a point (0 to 1) of the video is visible. */
+  reveal([fx, fy], margin = 40) {
+    const { x, y, w, h } = this.rect;
+    const [sw, sh] = this.stage;
+    const px = x + fx * w;
+    const py = y + fy * h;
+    this.pan(clamp(px, margin, sw - margin) - px, clamp(py, margin, sh - margin) - py);
+  }
+
+  /** Stage pixels to a point of the video, 0 to 1. */
+  fraction(x, y) {
+    const r = this.rect;
+    return [clamp((x - r.x) / r.w, 0, 1), clamp((y - r.y) / r.h, 0, 1)];
+  }
+}
+
+/** A point of the video (0 to 1) to protocol units. */
+export const toRemote = ([x, y]) => ({ x: Math.round(x * 65535), y: Math.round(y * 65535) });
+
+const MAX_TYPED = 500; // longer text goes through the clipboard
+const BLANK = '\u200b'; // makes Backspace visible to the input event
+
+export class Input {
+  on = false;
+  swap = false; // Ctrl acts as Cmd
+  soft = false; // the soft keyboard is open
+  sticky = new Set(); // modifiers held by the key bar
+  #send;
+  #handlers;
+  #pressed = new Map();
+  #buttons = new Set();
+  #move = null;
+  #scroll = [0, 0];
+  #raf = 0;
+  #pasteTimer = 0;
+  #caps; // undefined until the first event
+  #sentCaps;
+
+  /** `handlers`: `busy()`, `paste(text)` (false if it cannot send), `sticky()` */
+  constructor(send, handlers) {
+    this.#send = send;
+    this.#handlers = handlers;
+  }
+
+  attach(stage, sink, view) {
+    this.sink = sink;
+    const at = (e) => {
+      const r = stage.getBoundingClientRect();
+      return view.fraction(e.clientX - r.left, e.clientY - r.top);
+    };
+    stage.addEventListener('pointerdown', (e) => e.pointerType !== 'touch' && stage.setPointerCapture(e.pointerId));
+    stage.addEventListener('pointermove', (e) => e.pointerType !== 'touch' && this.move(at(e)));
+    stage.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      sink.focus({ preventScroll: true });
+      this.button(e.button, true, e.detail, at(e));
+    });
+    stage.addEventListener('mouseup', (e) => this.button(e.button, false, e.detail, at(e)));
+    stage.addEventListener('contextmenu', (e) => e.preventDefault());
+    stage.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        this.scroll(...wheelPixels(e, stage.clientHeight));
+      },
+      { passive: false },
+    );
+
+    addEventListener('keydown', (e) => this.keydown(e));
+    addEventListener('keyup', (e) => this.keyup(e));
+    addEventListener('blur', () => this.release());
+    document.addEventListener('visibilitychange', () => document.hidden && this.release());
+
+    this.#clearSink();
+    sink.addEventListener('input', (e) => e.isComposing || this.#readSink());
+    sink.addEventListener('compositionstart', () => (this.composing = true));
+    sink.addEventListener('compositionend', () => {
+      this.composing = false;
+      setTimeout(() => this.composing || this.#readSink());
+    });
+    document.addEventListener('paste', (e) => {
+      if (!this.#mine(e)) return;
+      e.preventDefault();
+      this.#pasteText(e.clipboardData.getData('text/plain'));
+    });
+    // The browser gives the Caps Lock state only in events. Autofill events do not have it.
+    for (const type of ['keydown', 'keyup', 'pointermove', 'pointerdown']) {
+      addEventListener(type, (e) => e.getModifierState && this.capsLock(e.getModifierState('CapsLock')), true);
+    }
+  }
+
+  move(point) {
+    this.#move = toRemote(point);
+    this.#schedule();
+  }
+
+  scroll(dx, dy) {
+    this.#scroll[0] += dx;
+    this.#scroll[1] += dy;
+    this.#schedule();
+  }
+
+  button(button, down, clicks, point) {
+    if (button > 2 || this.#buttons.has(button) === down) return;
+    if (down) this.#buttons.add(button);
+    else this.#buttons.delete(button);
+    this.#move = null; // the button message has the position
+    this.#flush();
+    this.#send('PointerButton', { button, down, clicks: clamp(clicks, 1, 255), ...toRemote(point) });
+  }
+
+  #schedule() {
+    this.#raf ||= requestAnimationFrame(() => {
+      this.#raf = 0;
+      // On a slow network, keep only the newest position.
+      if (this.#handlers.busy()) this.#schedule();
+      else this.#flush();
+    });
+  }
+
+  #flush() {
+    if (this.#move) this.#send('PointerMove', this.#move);
+    this.#move = null;
+    const [dx, dy] = this.#scroll.map((v) => clamp(Math.trunc(v), -32768, 32767));
+    if (!dx && !dy) return;
+    this.#send('Scroll', { dx, dy });
+    this.#scroll[0] -= dx;
+    this.#scroll[1] -= dy;
+  }
+
+  #key(id, keycode, down) {
+    this.#flush();
+    if (down) this.#pressed.set(id, keycode);
+    else this.#pressed.delete(id);
+    this.#send('Key', { keycode, down });
+  }
+
+  /** False for events of the toolbar and the login form. */
+  #mine(e) {
+    return this.on && (e.target === document.body || e.target === this.sink);
+  }
+
+  /** Sends the state if the Mac does not have it. */
+  capsLock(on) {
+    this.#caps = on;
+    if (!this.on || this.#sentCaps === on) return;
+    this.#sentCaps = on;
+    this.#send('Key', { keycode: KEYS.CapsLock, down: on });
+  }
+
+  /** Call after login. */
+  start() {
+    this.on = true;
+    this.#sentCaps = undefined;
+    if (this.#caps !== undefined) this.capsLock(this.#caps);
+  }
+
+  stop() {
+    this.release();
+    this.on = false;
+  }
+
+  keydown(e) {
+    if (!this.#mine(e)) return;
+    if (e.isComposing || e.keyCode === 229) return;
+    this.#paste();
+    // Soft keyboards can leave `code` empty. Names such as Enter are the same in `key`.
+    let code = e.code in KEYS ? e.code : e.key;
+    if (!(code in KEYS)) return;
+    if (this.soft && e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) return; // arrives as text
+    if (code === 'CapsLock') return; // see capsLock()
+    if (this.swap) code = SWAP[code] ?? code;
+    const held = [...this.#pressed.values()];
+    if (code === 'KeyV' && (held.includes(KEYS.MetaLeft) || held.includes(KEYS.MetaRight))) {
+      // Let the browser give its clipboard to the paste event, then send V.
+      this.#pasteTimer = setTimeout(() => this.#paste(), 150);
+      return;
+    }
+    e.preventDefault();
+    if (e.repeat && MODIFIER.test(code)) return;
+    this.#key(e.code || code, KEYS[code], true);
+    if (!MODIFIER.test(code)) this.#releaseSticky();
+  }
+
+  keyup(e) {
+    this.#paste();
+    const id = e.code || e.key;
+    if (!this.#pressed.has(id)) return;
+    e.preventDefault();
+    // macOS browsers send no keyup for keys released while Cmd is down.
+    if (id.startsWith('Meta')) {
+      for (const [other, keycode] of this.#pressed) {
+        if (!MODIFIER.test(other) && !other.startsWith('bar:')) this.#key(other, keycode, false);
+      }
+    }
+    this.#key(id, this.#pressed.get(id), false);
+  }
+
+  /** Pastes on the Mac through its clipboard. */
+  #pasteText(text) {
+    if (this.#handlers.paste(text) === false) {
+      clearTimeout(this.#pasteTimer);
+      this.#pasteTimer = 0;
+    } else if (!this.#paste()) this.shortcut('MetaLeft', 'KeyV');
+  }
+
+  /** Sends the V key that waits for the paste event. */
+  #paste() {
+    if (!this.#pasteTimer) return false;
+    clearTimeout(this.#pasteTimer);
+    this.#pasteTimer = 0;
+    this.tap('KeyV');
+    return true;
+  }
+
+  tap(code) {
+    this.#key('tap', KEYS[code], true);
+    this.#key('tap', KEYS[code], false);
+    this.#releaseSticky();
+  }
+
+  shortcut(modifier, code) {
+    this.#key('shortcut', KEYS[modifier], true);
+    this.tap(code);
+    this.#key('shortcut', KEYS[modifier], false);
+  }
+
+  /** Holds a modifier until the next key, or releases it. */
+  toggleSticky(code) {
+    const down = !this.sticky.has(code);
+    if (down) this.sticky.add(code);
+    else this.sticky.delete(code);
+    this.#key('bar:' + code, KEYS[code], down);
+    this.#handlers.sticky();
+  }
+
+  #releaseSticky() {
+    for (const code of [...this.sticky]) this.toggleSticky(code);
+  }
+
+  text(text) {
+    this.#flush();
+    const code = this.sticky.size && codeForChar(text);
+    if (code) return this.tap(code);
+    if (text.length > MAX_TYPED) return this.#pasteText(text);
+    text.split('\n').forEach((line, i) => {
+      if (i) this.tap('Enter');
+      if (line) this.#send('Text', { text: line });
+    });
+  }
+
+  #readSink() {
+    const { value } = this.sink;
+    this.#clearSink();
+    if (!this.on) return;
+    if (!value.startsWith(BLANK)) this.tap('Backspace');
+    const text = value.replaceAll(BLANK, '');
+    if (text) this.text(text);
+  }
+
+  #clearSink() {
+    this.sink.value = BLANK;
+    this.sink.setSelectionRange(1, 1);
+  }
+
+  release() {
+    clearTimeout(this.#pasteTimer);
+    this.#pasteTimer = 0;
+    this.#pressed.clear();
+    this.#buttons.clear();
+    this.#move = null;
+    this.#scroll = [0, 0];
+    this.sticky.clear();
+    this.#send('ReleaseAll');
+    this.#handlers.sticky();
+    if (this.on) this.start(); // sends the Caps Lock state again
+  }
+}
