@@ -103,3 +103,4 @@ Plaintext = `type u8` + body.
 | 4001 | Wrong password |
 | 4002 | Replaced by a new viewer |
 | 4003 | Disconnected by the user of the Mac |
+| 1013 | Too many connections in the login state. Try again later. |

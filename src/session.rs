@@ -1,7 +1,53 @@
 //! Login, viewer replacement, message dispatch, send priority, rate control.
 
-use crate::tunnel::TunnelState;
-use tokio::sync::{mpsc, watch};
+use crate::{
+    clipboard,
+    crypto::{self, Auth, Cipher},
+    display,
+    files::Files,
+    http,
+    input::Input,
+    media::{Gate, Stream},
+    power::Awake,
+    proto::*,
+    tunnel::{self, TunnelState},
+};
+use futures_util::{stream::FuturesUnordered, SinkExt, StreamExt};
+use std::{
+    collections::VecDeque,
+    future::pending,
+    pin::pin,
+    sync::{atomic::Ordering::Relaxed, Arc},
+    time::Duration,
+};
+use tokio::{
+    io::DuplexStream,
+    sync::{mpsc, oneshot, watch, Mutex, Semaphore},
+    task::spawn_blocking,
+    time::{interval, sleep_until, timeout, Instant},
+};
+use tokio_tungstenite::{
+    tungstenite::{protocol::CloseFrame, Message},
+    WebSocketStream,
+};
+
+const MAX_LOGINS: usize = 8;
+/// For the viewer to send its part of the handshake.
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(10);
+const PROOF_INTERVAL: Duration = Duration::from_secs(1);
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
+const TICK: Duration = Duration::from_millis(500);
+
+/// Standard WebSocket codes.
+const CLOSE_NORMAL: u16 = 1000;
+const CLOSE_TRY_LATER: u16 = 1013;
+
+const MEDIA_QUEUE: usize = 32;
+const FILE_QUEUE: usize = 2;
+/// Stop reading from the viewer above this, so that it cannot fill the memory.
+const MAX_CONTROL_QUEUE: usize = 64;
+/// About one second.
+const MAX_AUDIO_QUEUE: usize = 50;
 
 #[derive(Debug, Clone)]
 pub struct Settings {
@@ -25,11 +71,674 @@ pub enum Command {
     DisconnectViewer,
 }
 
+type Ws = WebSocketStream<DuplexStream>;
+
 /// Runs the tunnel and all sessions until dropped. The app restarts it to change settings.
 pub async fn run(
-    _settings: Settings,
-    _status: watch::Sender<Status>,
-    _commands: mpsc::Receiver<Command>,
+    settings: Settings,
+    status: watch::Sender<Status>,
+    commands: mpsc::Receiver<Command>,
 ) {
-    todo!()
+    run_with(settings, status, commands, desktop).await
+}
+
+/// `run` with a different session after login. For tests.
+#[doc(hidden)]
+pub async fn run_with(
+    settings: Settings,
+    status: watch::Sender<Status>,
+    commands: mpsc::Receiver<Command>,
+    viewer: impl AsyncFn(&mut Channel, &Settings) -> u16,
+) {
+    let password = settings.password.clone();
+    let auth = spawn_blocking(move || Auth::new(&password))
+        .await
+        .expect("key derivation does not panic");
+    let (streams_tx, streams) = mpsc::channel(16);
+    let set_tunnel = |tunnel| {
+        status.send_modify(|s| s.tunnel = tunnel);
+    };
+    tokio::select! {
+        _ = tunnel::run(settings.server_url.clone(), streams_tx, set_tunnel) => {}
+        _ = serve(&settings, &auth, streams, &status, commands, viewer) => {}
+    }
+}
+
+async fn serve(
+    settings: &Settings,
+    auth: &Auth,
+    mut streams: mpsc::Receiver<DuplexStream>,
+    status: &watch::Sender<Status>,
+    mut commands: mpsc::Receiver<Command>,
+    viewer: impl AsyncFn(&mut Channel, &Settings) -> u16,
+) {
+    let limits = Limits {
+        logins: Semaphore::new(MAX_LOGINS),
+        next_proof: Mutex::new(Instant::now()),
+    };
+    let mut visitors = FuturesUnordered::new();
+    let mut closing = FuturesUnordered::new();
+    // The current viewer, and a way to end its session with a close code.
+    let mut active = None;
+    loop {
+        let mut end_with = None;
+        let mut next = None;
+        tokio::select! {
+            Some(stream) = streams.recv() => visitors.push(visit(stream, auth, &limits)),
+            Some(login) = visitors.next() => if let Some(channel) = login {
+                end_with = Some(CLOSE_REPLACED);
+                next = Some(channel);
+            },
+            Some(()) = closing.next() => {}
+            Some(Command::DisconnectViewer) = commands.recv() => end_with = Some(CLOSE_BY_HOST),
+            (ws, code) = async {
+                match &mut active {
+                    Some((_, session)) => session.await,
+                    None => pending().await,
+                }
+            } => {
+                closing.push(close(ws, code));
+                active = None;
+            }
+        }
+        if let Some(code) = end_with {
+            if let Some((end, session)) = active.take() {
+                let _ = oneshot::Sender::send(end, code);
+                // Does not wait. The old session releases the screen and keys before a new one starts.
+                let (ws, code) = session.await;
+                closing.push(close(ws, code));
+            }
+        }
+        if let Some(channel) = next {
+            let (end, ended) = oneshot::channel();
+            active = Some((end, Box::pin(session(channel, settings, &viewer, ended))));
+        }
+        status.send_if_modified(|s| {
+            let changed = s.viewer != active.is_some();
+            s.viewer = active.is_some();
+            changed
+        });
+    }
+}
+
+async fn session(
+    mut channel: Channel,
+    settings: &Settings,
+    viewer: &impl AsyncFn(&mut Channel, &Settings) -> u16,
+    ended: oneshot::Receiver<u16>,
+) -> (Ws, u16) {
+    let code = tokio::select! {
+        biased;
+        Ok(code) = ended => code,
+        code = viewer(&mut channel, settings) => code,
+    };
+    (channel.ws, code)
+}
+
+async fn close(mut ws: Ws, code: u16) {
+    let frame = CloseFrame {
+        code: code.into(),
+        reason: Default::default(),
+    };
+    // Read until the viewer answers. If the stream ends too early, the close code can be lost.
+    let _ = timeout(CLOSE_TIMEOUT, async {
+        let _ = ws.close(Some(frame)).await;
+        while let Some(Ok(_)) = ws.next().await {}
+    })
+    .await;
+}
+
+// ── Login ────────────────────────────────────────────────────────────────────
+
+struct Limits {
+    logins: Semaphore,
+    next_proof: Mutex<Instant>,
+}
+
+/// An encrypted connection to a viewer that knows the password.
+pub struct Channel {
+    ws: Ws,
+    from_viewer: Cipher,
+    to_viewer: Cipher,
+}
+
+impl Channel {
+    pub async fn send(&mut self, message: Vec<u8>) -> Result<(), u16> {
+        let record = self.to_viewer.seal(message);
+        let sent = self.ws.send(Message::Binary(record.into())).await;
+        sent.map_err(|_| CLOSE_NORMAL)
+    }
+
+    /// The error is the code to close with.
+    pub async fn receive(&mut self) -> Result<Vec<u8>, u16> {
+        let record = receive(&mut self.ws).await?;
+        self.from_viewer.open(record).ok_or(CLOSE_PROTOCOL)
+    }
+}
+
+async fn receive(
+    ws: &mut (impl futures_util::Stream<Item = WsResult> + Unpin),
+) -> Result<Vec<u8>, u16> {
+    loop {
+        match ws.next().await {
+            Some(Ok(Message::Binary(bytes))) => return Ok(bytes.into()),
+            Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+            Some(Ok(Message::Close(_))) | None => return Err(CLOSE_NORMAL),
+            Some(_) => return Err(CLOSE_PROTOCOL),
+        }
+    }
+}
+
+type WsResult = Result<Message, tokio_tungstenite::tungstenite::Error>;
+
+/// Serves one connection. Returns a channel if it becomes a viewer.
+async fn visit(stream: DuplexStream, auth: &Auth, limits: &Limits) -> Option<Channel> {
+    let mut ws = http::serve(stream).await?;
+    let result = match limits.logins.try_acquire() {
+        Ok(_slot) => login(&mut ws, auth, limits).await,
+        Err(_) => Err(CLOSE_TRY_LATER),
+    };
+    match result {
+        Ok((from_viewer, to_viewer)) => Some(Channel {
+            ws,
+            from_viewer,
+            to_viewer,
+        }),
+        Err(code) => {
+            close(ws, code).await;
+            None
+        }
+    }
+}
+
+async fn login(ws: &mut Ws, auth: &Auth, limits: &Limits) -> Result<(Cipher, Cipher), u16> {
+    let (mut handshake, proof) = timeout(LOGIN_TIMEOUT, async {
+        let mut handshake = crypto::accept(&receive(ws).await?, auth).ok_or(CLOSE_PROTOCOL)?;
+        let reply = std::mem::take(&mut handshake.reply);
+        let sent = ws.send(Message::Binary(reply.into())).await;
+        sent.map_err(|_| CLOSE_NORMAL)?;
+        let proof = handshake.from_viewer.open(receive(ws).await?);
+        Ok((handshake, proof.ok_or(CLOSE_PROTOCOL)?))
+    })
+    .await
+    .unwrap_or(Err(CLOSE_PROTOCOL))?;
+
+    {
+        let mut next_proof = limits.next_proof.lock().await;
+        sleep_until(*next_proof).await;
+        *next_proof = Instant::now() + PROOF_INTERVAL;
+    }
+    if !auth.check_viewer(&handshake.th, &proof) {
+        return Err(CLOSE_PASSWORD);
+    }
+    let record = handshake.to_viewer.seal(auth.host_proof(&handshake.th));
+    let sent = ws.send(Message::Binary(record.into())).await;
+    sent.map_err(|_| CLOSE_NORMAL)?;
+    Ok((handshake.from_viewer, handshake.to_viewer))
+}
+
+// ── Session after login ──────────────────────────────────────────────────────
+
+/// The session with the Mac. Returns the close code.
+async fn desktop(channel: &mut Channel, settings: &Settings) -> u16 {
+    let _awake = Awake::start();
+    let (files_tx, mut files_rx) = mpsc::channel(FILE_QUEUE);
+    let (clipboard_tx, mut clipboard_rx) = mpsc::channel(1);
+    let mut watch_clipboard = pin!(async {
+        if settings.clipboard {
+            clipboard::watch(clipboard_tx).await;
+        }
+        pending::<()>().await
+    });
+    let mut desktop = Desktop {
+        settings,
+        out: Outbox::default(),
+        rate: Rate::new(settings.max_kbps),
+        gate: Arc::default(),
+        media: mpsc::channel(1).1,
+        stream: None,
+        input: None,
+        files: Files::new(files_tx),
+        displays: Vec::new(),
+        next_ping: 0,
+    };
+    desktop.update_displays();
+
+    let (mut ws_tx, mut ws_rx) = (&mut channel.ws).split();
+    let mut tick = interval(TICK);
+    let mut sending = false;
+    loop {
+        if !sending {
+            if let Some(message) = desktop.out.pop() {
+                let record = channel.to_viewer.seal(message.encode());
+                if ws_tx.feed(Message::Binary(record.into())).await.is_err() {
+                    return CLOSE_NORMAL;
+                }
+                sending = true;
+            }
+        }
+        tokio::select! {
+            biased;
+            _ = tick.tick() => desktop.tick(),
+            sent = ws_tx.flush(), if sending => {
+                if sent.is_err() {
+                    return CLOSE_NORMAL;
+                }
+                sending = false;
+            }
+            Some(message) = desktop.media.recv() => desktop.media_message(message),
+            record = receive(&mut ws_rx), if desktop.out.control.len() < MAX_CONTROL_QUEUE => {
+                let message = match record {
+                    Ok(record) => channel.from_viewer.open(record).ok_or(()),
+                    Err(code) => return code,
+                };
+                match message.and_then(|m| decode_viewer(&m)) {
+                    Ok(Some(message)) => desktop.handle(message),
+                    Ok(None) => {}
+                    Err(()) => return CLOSE_PROTOCOL,
+                }
+            }
+            Some(text) = clipboard_rx.recv() => desktop.send(HostMsg::Common(Common::Clipboard(text))),
+            // Nothing else waits: `out` is empty if nothing is being sent.
+            Some(message) = files_rx.recv(), if !sending && desktop.rate.has_room_for_file() => {
+                desktop.file_message(message)
+            }
+            _ = &mut watch_clipboard => {}
+        }
+    }
+}
+
+struct Desktop<'a> {
+    settings: &'a Settings,
+    out: Outbox,
+    rate: Rate,
+    gate: Arc<Gate>,
+    media: mpsc::Receiver<HostMsg>,
+    stream: Option<Stream>,
+    input: Option<Input>,
+    files: Files,
+    displays: Vec<Display>,
+    next_ping: u64,
+}
+
+impl Desktop<'_> {
+    fn send(&mut self, message: HostMsg) {
+        self.out.control.push_back(message);
+    }
+
+    fn error(&mut self, text: String) {
+        let code = NOTICE_ERROR;
+        self.send(HostMsg::Notice { code, text });
+    }
+
+    fn update_displays(&mut self) {
+        let displays = display::list();
+        if displays != self.displays {
+            self.displays = displays.clone();
+            self.send(HostMsg::Displays(displays));
+        }
+    }
+
+    fn tick(&mut self) {
+        self.update_displays();
+        if let Some(stream) = &self.stream {
+            let skipped = self.gate.skipped.swap(0, Relaxed) > 0;
+            if let Some(kbps) = self.rate.adjust(skipped) {
+                stream.set_kbps(kbps);
+            }
+        }
+    }
+
+    fn update_gate(&self) {
+        let closed = !self.rate.is_idle() && (!self.rate.has_room() || self.rate.decoder_is_slow());
+        self.gate.closed.store(closed, Relaxed);
+    }
+
+    fn media_message(&mut self, mut message: HostMsg) {
+        if let HostMsg::VideoFrame { frame, data, .. } = &mut message {
+            *frame = self.rate.sent_frame(data.len(), Instant::now());
+            self.update_gate();
+        }
+        self.out.media(message);
+    }
+
+    /// The viewer answers the ping when it has the chunk. This limits the file data in flight.
+    fn file_message(&mut self, message: HostMsg) {
+        let chunk = match &message {
+            HostMsg::Common(Common::FileChunk { data, .. }) => Some(data.len()),
+            _ => None,
+        };
+        self.send(message);
+        if let Some(len) = chunk {
+            self.next_ping += 1;
+            self.rate.sent_file(self.next_ping, len);
+            self.send(HostMsg::Common(Common::Ping(self.next_ping)));
+        }
+    }
+
+    fn handle(&mut self, message: ViewerMsg) {
+        match message {
+            ViewerMsg::StreamRequest(request) => self.start_stream(request),
+            ViewerMsg::FrameAck {
+                frame,
+                decode_queue,
+            } => {
+                self.rate.acked_frame(frame, decode_queue, Instant::now());
+                self.update_gate();
+            }
+            ViewerMsg::KeyframeRequest => {
+                if let Some(stream) = &self.stream {
+                    stream.request_keyframe();
+                }
+            }
+            ViewerMsg::FileRequest => {
+                if self.settings.files {
+                    self.files.send_copied();
+                }
+            }
+            ViewerMsg::VirtualDisplayAdd { w, h, fps, hidpi } => {
+                if let Err(text) = display::add_virtual(w, h, fps, hidpi) {
+                    self.error(text);
+                }
+                self.update_displays();
+            }
+            ViewerMsg::VirtualDisplayRemove { display } => {
+                display::remove_virtual(display);
+                self.update_displays();
+            }
+            ViewerMsg::Common(message) => self.handle_common(message),
+            input => {
+                if let Some(target) = &mut self.input {
+                    target.handle(&input);
+                }
+            }
+        }
+    }
+
+    fn handle_common(&mut self, message: Common) {
+        match message {
+            Common::Clipboard(text) => {
+                if self.settings.clipboard {
+                    clipboard::set(&text);
+                }
+            }
+            Common::Ping(value) => self.send(HostMsg::Common(Common::Pong(value))),
+            Common::Pong(value) => self.rate.acked_file(value),
+            file if self.settings.files => self.files.handle(file),
+            Common::FileBegin { id, .. } => {
+                self.error("File transfer is off on this Mac.".into());
+                self.send(HostMsg::Common(Common::FileCancel { id }));
+            }
+            _ => {}
+        }
+    }
+
+    fn start_stream(&mut self, mut request: StreamRequest) {
+        // Stop the old stream first, and drop what it made.
+        self.stream = None;
+        self.out.clear_media();
+        self.gate = Arc::default();
+
+        let wanted = |d: &&Display| d.id == request.display;
+        let main = || self.displays.iter().find(|d| d.main);
+        let Some(display) = self.displays.iter().find(wanted).or_else(main) else {
+            return self.error("This Mac has no display.".into());
+        };
+        request.display = display.id;
+        request.fps = request.fps.clamp(1, self.settings.fps.max(1));
+        request.max_kbps = request.max_kbps.min(self.settings.max_kbps);
+        request.audio &= self.settings.audio;
+        self.rate.restart(request.max_kbps);
+
+        match &mut self.input {
+            Some(input) => input.set_display(request.display),
+            None => self.input = Some(Input::new(request.display)),
+        }
+        let (media_tx, media) = mpsc::channel(MEDIA_QUEUE);
+        self.media = media;
+        match Stream::start(&request, media_tx, self.gate.clone()) {
+            Ok(stream) => {
+                stream.set_kbps(self.rate.kbps);
+                self.stream = Some(stream);
+            }
+            Err(text) => self.error(text),
+        }
+    }
+}
+
+/// Messages that wait, by priority. Files stay in their channel.
+#[derive(Default)]
+struct Outbox {
+    control: VecDeque<HostMsg>,
+    audio: VecDeque<HostMsg>,
+    video: VecDeque<HostMsg>,
+}
+
+impl Outbox {
+    fn media(&mut self, message: HostMsg) {
+        match message {
+            HostMsg::AudioFrame { .. } if self.audio.len() >= MAX_AUDIO_QUEUE => {}
+            HostMsg::AudioConfig { .. } | HostMsg::AudioFrame { .. } => {
+                self.audio.push_back(message)
+            }
+            _ => self.video.push_back(message),
+        }
+    }
+
+    fn clear_media(&mut self) {
+        self.audio.clear();
+        self.video.clear();
+    }
+
+    fn pop(&mut self) -> Option<HostMsg> {
+        let queues = [&mut self.control, &mut self.audio, &mut self.video];
+        queues.into_iter().find_map(VecDeque::pop_front)
+    }
+}
+
+// ── Rate control ─────────────────────────────────────────────────────────────
+
+const MIN_KBPS: u32 = 300;
+const START_KBPS: u32 = 5000;
+const SLOW_DECODE_QUEUE: u8 = 3;
+
+/// See "Rate control" in `spec/architecture.md`. No I/O.
+struct Rate {
+    max_kbps: u32,
+    kbps: u32,
+    min_rtt: Option<Duration>,
+    /// Frame number, size and send time of the frames without FrameAck.
+    frames: VecDeque<(u32, usize, Instant)>,
+    /// Ping value and size of the file chunks without Pong.
+    chunks: VecDeque<(u64, usize)>,
+    /// Continues when the stream restarts, so an old FrameAck cannot match a new frame.
+    next_frame: u32,
+    decode_queue: u8,
+    skipped_before: bool,
+}
+
+impl Rate {
+    fn new(max_kbps: u32) -> Rate {
+        let max_kbps = max_kbps.max(MIN_KBPS);
+        Rate {
+            max_kbps,
+            kbps: max_kbps.min(START_KBPS),
+            min_rtt: None,
+            frames: VecDeque::new(),
+            chunks: VecDeque::new(),
+            next_frame: 0,
+            decode_queue: 0,
+            skipped_before: false,
+        }
+    }
+
+    fn restart(&mut self, max_kbps: u32) {
+        self.max_kbps = max_kbps.max(MIN_KBPS);
+        self.kbps = self.kbps.min(self.max_kbps);
+        self.frames.clear();
+        self.decode_queue = 0;
+        self.skipped_before = false;
+    }
+
+    /// Returns the frame number to send.
+    fn sent_frame(&mut self, bytes: usize, now: Instant) -> u32 {
+        let frame = self.next_frame;
+        self.next_frame = frame.wrapping_add(1);
+        self.frames.push_back((frame, bytes, now));
+        frame
+    }
+
+    fn acked_frame(&mut self, frame: u32, decode_queue: u8, now: Instant) {
+        self.decode_queue = decode_queue;
+        while let Some(&(first, _, sent)) = self.frames.front() {
+            if first > frame {
+                break;
+            }
+            if first == frame {
+                let rtt = now - sent;
+                self.min_rtt = Some(self.min_rtt.map_or(rtt, |min| min.min(rtt)));
+            }
+            self.frames.pop_front();
+        }
+    }
+
+    fn sent_file(&mut self, ping: u64, bytes: usize) {
+        self.chunks.push_back((ping, bytes));
+    }
+
+    fn acked_file(&mut self, ping: u64) {
+        while self.chunks.front().is_some_and(|&(first, _)| first <= ping) {
+            self.chunks.pop_front();
+        }
+    }
+
+    fn is_idle(&self) -> bool {
+        self.frames.is_empty()
+    }
+
+    fn decoder_is_slow(&self) -> bool {
+        self.decode_queue > SLOW_DECODE_QUEUE
+    }
+
+    /// In bytes: bitrate × (minimum round-trip time + 100 ms).
+    fn limit(&self) -> usize {
+        let time = self.min_rtt.unwrap_or_default() + Duration::from_millis(100);
+        self.kbps as usize * time.as_millis() as usize / 8
+    }
+
+    fn has_room(&self) -> bool {
+        self.frames.iter().map(|f| f.1).sum::<usize>() < self.limit()
+    }
+
+    /// Half the limit, and not part of it. If files could fill the limit, video would stop.
+    fn has_room_for_file(&self) -> bool {
+        self.chunks.iter().map(|c| c.1).sum::<usize>() < self.limit() / 2
+    }
+
+    /// Call on each tick. Returns the bitrate if it changed.
+    fn adjust(&mut self, skipped: bool) -> Option<u32> {
+        let kbps = match (skipped, self.skipped_before) {
+            (true, true) => self.kbps * 7 / 10,
+            (true, false) => self.kbps,
+            (false, _) => self.kbps + self.kbps / 50,
+        };
+        self.skipped_before = skipped;
+        let kbps = kbps.clamp(MIN_KBPS, self.max_kbps);
+        let changed = kbps != self.kbps;
+        self.kbps = kbps;
+        changed.then_some(kbps)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MS: Duration = Duration::from_millis(1);
+
+    #[test]
+    fn in_flight_limit_follows_bitrate_and_round_trip_time() {
+        let now = Instant::now();
+        let mut rate = Rate::new(4000);
+        // 4000 kbit/s × 100 ms = 50 kB before the first sample.
+        assert_eq!(rate.sent_frame(49_999, now), 0);
+        assert!(rate.has_room());
+        assert_eq!(rate.sent_frame(1, now), 1);
+        assert!(!rate.has_room());
+        // 4000 kbit/s × 150 ms = 75 kB. A later, slower sample does not change it.
+        rate.acked_frame(0, 0, now + 50 * MS);
+        rate.acked_frame(1, 0, now + 90 * MS);
+        assert!(rate.is_idle());
+        rate.sent_frame(74_999, now);
+        assert!(rate.has_room());
+        rate.sent_file(1, 37_499);
+        assert!(rate.has_room_for_file());
+        rate.sent_file(2, 1);
+        assert!(!rate.has_room_for_file());
+        assert!(rate.has_room(), "files do not stop video");
+        rate.acked_file(2);
+        assert!(rate.has_room_for_file());
+    }
+
+    #[test]
+    fn one_ack_covers_older_frames_and_ignores_old_streams() {
+        let now = Instant::now();
+        let mut rate = Rate::new(4000);
+        for _ in 0..3 {
+            rate.sent_frame(1000, now);
+        }
+        rate.acked_frame(1, 0, now + MS);
+        assert_eq!(rate.frames.len(), 1);
+        rate.restart(4000);
+        assert_eq!(rate.sent_frame(1000, now), 3);
+        rate.acked_frame(2, 0, now + MS);
+        assert!(!rate.is_idle());
+    }
+
+    #[test]
+    fn bitrate_falls_quickly_only_if_skips_continue_and_rises_slowly() {
+        let mut rate = Rate::new(20_000);
+        assert_eq!(rate.kbps, START_KBPS);
+        assert_eq!(rate.adjust(true), None);
+        assert_eq!(rate.adjust(true), Some(3500));
+        assert_eq!(rate.adjust(false), Some(3570));
+        for _ in 0..20 {
+            rate.adjust(true);
+        }
+        assert_eq!(rate.kbps, MIN_KBPS);
+        for _ in 0..1000 {
+            rate.adjust(false);
+        }
+        assert_eq!(rate.kbps, 20_000);
+        rate.restart(1000);
+        assert_eq!(rate.kbps, 1000);
+        assert_eq!(rate.adjust(false), None);
+    }
+
+    #[test]
+    fn control_then_audio_then_video() {
+        let video = HostMsg::VideoFrame {
+            frame: 0,
+            time: 0,
+            key: true,
+            data: vec![],
+        };
+        let audio = HostMsg::AudioFrame {
+            time: 0,
+            data: vec![],
+        };
+        let control = HostMsg::Common(Common::Pong(1));
+        let mut out = Outbox::default();
+        out.media(video.clone());
+        for _ in 0..MAX_AUDIO_QUEUE + 5 {
+            out.media(audio.clone());
+        }
+        out.control.push_back(control.clone());
+        assert_eq!(out.pop(), Some(control));
+        for _ in 0..MAX_AUDIO_QUEUE {
+            assert_eq!(out.pop(), Some(audio.clone()));
+        }
+        assert_eq!(out.pop(), Some(video));
+        assert_eq!(out.pop(), None);
+    }
 }
