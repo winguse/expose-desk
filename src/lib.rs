@@ -1,4 +1,8 @@
+pub mod app;
+pub mod cli;
 pub mod clipboard;
+pub mod config;
+pub mod control;
 pub mod crypto;
 pub mod display;
 pub mod files;
