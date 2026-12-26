@@ -60,6 +60,7 @@ Plaintext = `type u8` + body.
 - `x` and `y`: 0 to 65535 across the streamed display.
 - Caps Lock: send the state after login, after each change, and after ReleaseAll.
 - Mac browsers do not report `keyup` for a key that is released while Command is down. The viewer sends these releases itself when Command goes up.
+- VirtualDisplayAdd: `w` and `h` are points. With `hidpi` = 1, the display has 2 × 2 pixels for each point.
 - `codecs` bits: 1 = H.264, 2 = HEVC 8-bit, 4 = HEVC 10-bit HDR10. The host uses the highest bit that it supports. H.264 is always the fallback.
 
 ### Host → viewer
@@ -73,6 +74,8 @@ Plaintext = `type u8` + body.
 | `0x84` | AudioFrame | `time u64` (µs), then one encoded packet |
 | `0x8F` | Notice | `code u8`, then text to show. Codes: 1 information, 2 error, 3 permission missing. |
 
+- The video contains the Mac pointer.
+- AudioConfig decoder data: empty for Opus (mono or stereo, one raw packet in each AudioFrame), AudioSpecificConfig for AAC-LC.
 - The host sends `Displays` after login and after each change.
 - The host sends `VideoConfig` before the first frame and after each change. The next frame is a keyframe.
 
@@ -93,14 +96,17 @@ Plaintext = `type u8` + body.
 - The receiver sends FileAck after each chunk that it saved, with the total bytes received. At most 1 MiB can be without FileAck. The sender starts the next file only after the last byte has its FileAck.
 - If the host cannot save an upload, it sends FileCancel and an error Notice. These can arrive after FileEnd.
 - The receiver uses only the last path component of a name, and never replaces an existing file. The Mac saves to `~/Downloads`.
+- If files are off on the Mac, the host answers FileBegin with FileCancel and a Notice, and answers FileRequest with a Notice. If the clipboard is off, the host ignores Clipboard.
 - Ignore an unknown type. Close the connection if the body of a known type is not valid.
 
 ## Close codes
 
 | Code | Meaning |
 |---|---|
-| 4000 | Protocol error |
+| 4000 | Protocol error or login timeout |
 | 4001 | Wrong password |
 | 4002 | Replaced by a new viewer |
 | 4003 | Disconnected by the user of the Mac |
-| 1013 | Too many connections in the login state. Try again later. |
+| 1013 | Too many connections in the login state |
+
+For all other codes, the viewer tries to connect again.

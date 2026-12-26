@@ -1,0 +1,52 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { decode, encode } from '../web/proto.js';
+
+const bytes = (...b) => Uint8Array.from(b);
+
+test('same vectors as src/proto.rs', () => {
+  assert.deepEqual(
+    encode('PointerButton', { button: 2, down: true, clicks: 2, x: 0x0102, y: 0xffff }),
+    bytes(0x21, 2, 1, 2, 1, 2, 0xff, 0xff),
+  );
+  assert.deepEqual(decode(bytes(0x80, 1, 0, 0, 0, 1, 0x07, 0x80, 0x04, 0x38, 3, 1, 65)), {
+    type: 'Displays',
+    list: [{ id: 1, w: 1920, h: 1080, main: true, virtual: true, name: 'A' }],
+  });
+  assert.equal(decode(bytes(0x7f, 1, 2)), null);
+  const shortName = [0x80, 1, 0, 0, 0, 1, 7, 8, 4, 3, 3, 9, 65];
+  for (const bad of [[], [0x20, 0], [0x12, 0], [0x24, 0xff], [0x80, 1, 0], [0x82, 0], shortName]) {
+    assert.throws(() => decode(bytes(...bad)));
+  }
+});
+
+test('byte layout of other messages', () => {
+  const request = { display: 1, max_w: 2, max_h: 3, fps: 60, codecs: 3, max_kbps: 20000, audio: true };
+  assert.deepEqual(encode('StreamRequest', request), bytes(0x10, 0, 0, 0, 1, 0, 2, 0, 3, 60, 3, 0, 0, 0x4e, 0x20, 1));
+  assert.deepEqual(encode('Scroll', { dx: -1, dy: 2 }), bytes(0x22, 0xff, 0xff, 0, 2));
+  assert.deepEqual(encode('ReleaseAll'), bytes(0x25));
+  assert.deepEqual(encode('FileAck', { id: 1, received: 2 ** 32 }), bytes(0x44, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0));
+  assert.deepEqual(decode(bytes(0x82, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 9, 1, 5, 6)), {
+    type: 'VideoFrame', frame: 7, time: 9, key: true, data: bytes(5, 6),
+  });
+});
+
+test('messages for both directions, with full u64 Ping', () => {
+  for (const [type, values] of [
+    ['Clipboard', { text: '\ufeffhé' }],
+    ['FileBegin', { id: 1, size: 2, name: 'a.txt' }],
+    ['FileChunk', { id: 1, data: bytes(1, 2, 3) }],
+    ['FileAck', { id: 1, received: 9 }],
+    ['Ping', { value: 0xffffffffffffffffn }],
+  ]) assert.deepEqual(decode(encode(type, values)), { type, ...values });
+});
+
+test('message types agree with the spec', () => {
+  const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const list = (text, pattern, name, type) => [...text.matchAll(pattern)].map((m) => m[name] + ' ' + m[type]).sort();
+  const inSpec = list(read('../spec/protocol.md'), /\| `0x(..)` \| (\w+) \|/g, 2, 1).map((s) => s.toLowerCase());
+  const inCode = list(read('../web/proto.js'), /(\w+): \[0x(..),/g, 1, 2).map((s) => s.toLowerCase());
+  assert.ok(inSpec.length > 20);
+  assert.deepEqual(inCode, inSpec);
+});

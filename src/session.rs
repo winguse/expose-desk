@@ -46,6 +46,7 @@ const MEDIA_QUEUE: usize = 32;
 const FILE_QUEUE: usize = 2;
 /// Stop reading from the viewer above this, so that it cannot fill the memory.
 const MAX_CONTROL_QUEUE: usize = 64;
+const FILES_OFF: &str = "File transfer is off on this Mac.";
 /// About one second.
 const MAX_AUDIO_QUEUE: usize = 50;
 
@@ -115,6 +116,7 @@ async fn serve(
     let limits = Limits {
         logins: Semaphore::new(MAX_LOGINS),
         next_proof: Mutex::new(Instant::now()),
+        timeout: LOGIN_TIMEOUT,
     };
     let mut visitors = FuturesUnordered::new();
     let mut closing = FuturesUnordered::new();
@@ -193,6 +195,7 @@ async fn close(mut ws: Ws, code: u16) {
 struct Limits {
     logins: Semaphore,
     next_proof: Mutex<Instant>,
+    timeout: Duration,
 }
 
 /// An encrypted connection to a viewer that knows the password.
@@ -252,7 +255,7 @@ async fn visit(stream: DuplexStream, auth: &Auth, limits: &Limits) -> Option<Cha
 }
 
 async fn login(ws: &mut Ws, auth: &Auth, limits: &Limits) -> Result<(Cipher, Cipher), u16> {
-    let (mut handshake, proof) = timeout(LOGIN_TIMEOUT, async {
+    let (mut handshake, proof) = timeout(limits.timeout, async {
         let mut handshake = crypto::accept(&receive(ws).await?, auth).ok_or(CLOSE_PROTOCOL)?;
         let reply = std::mem::take(&mut handshake.reply);
         let sent = ws.send(Message::Binary(reply.into())).await;
@@ -290,18 +293,7 @@ async fn desktop(channel: &mut Channel, settings: &Settings) -> u16 {
         }
         pending::<()>().await
     });
-    let mut desktop = Desktop {
-        settings,
-        out: Outbox::default(),
-        rate: Rate::new(settings.max_kbps),
-        gate: Arc::default(),
-        media: mpsc::channel(1).1,
-        stream: None,
-        input: None,
-        files: Files::new(files_tx),
-        displays: Vec::new(),
-        next_ping: 0,
-    };
+    let mut desktop = Desktop::new(settings, files_tx);
     desktop.update_displays();
 
     let (mut ws_tx, mut ws_rx) = (&mut channel.ws).split();
@@ -362,6 +354,21 @@ struct Desktop<'a> {
 }
 
 impl Desktop<'_> {
+    fn new(settings: &Settings, files: mpsc::Sender<HostMsg>) -> Desktop<'_> {
+        Desktop {
+            settings,
+            out: Outbox::default(),
+            rate: Rate::new(settings.max_kbps),
+            gate: Arc::default(),
+            media: mpsc::channel(1).1,
+            stream: None,
+            input: None,
+            files: Files::new(files),
+            displays: Vec::new(),
+            next_ping: 0,
+        }
+    }
+
     fn send(&mut self, message: HostMsg) {
         self.out.control.push_back(message);
     }
@@ -434,6 +441,8 @@ impl Desktop<'_> {
             ViewerMsg::FileRequest => {
                 if self.settings.files {
                     self.files.send_copied();
+                } else {
+                    self.error(FILES_OFF.into());
                 }
             }
             ViewerMsg::VirtualDisplayAdd { w, h, fps, hidpi } => {
@@ -466,7 +475,7 @@ impl Desktop<'_> {
             Common::Pong(value) => self.rate.acked_file(value),
             file if self.settings.files => self.files.handle(file),
             Common::FileBegin { id, .. } => {
-                self.error("File transfer is off on this Mac.".into());
+                self.error(FILES_OFF.into());
                 self.send(HostMsg::Common(Common::FileCancel { id }));
             }
             _ => {}
@@ -653,6 +662,8 @@ impl Rate {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio_tungstenite::tungstenite::protocol::Role;
 
     const MS: Duration = Duration::from_millis(1);
 
@@ -740,5 +751,75 @@ mod tests {
         }
         assert_eq!(out.pop(), Some(video));
         assert_eq!(out.pop(), None);
+    }
+
+    #[test]
+    fn files_off_answers_requests_and_ignores_the_rest() {
+        let settings = Settings {
+            server_url: String::new(),
+            password: String::new(),
+            fps: 60,
+            max_kbps: 4000,
+            audio: false,
+            files: false,
+            clipboard: false,
+        };
+        let (files, mut files_out) = mpsc::channel(1);
+        let mut desktop = Desktop::new(&settings, files);
+        let notice = HostMsg::Notice {
+            code: NOTICE_ERROR,
+            text: FILES_OFF.into(),
+        };
+        desktop.handle(ViewerMsg::Common(Common::FileBegin {
+            id: 5,
+            size: 1,
+            name: "a".into(),
+        }));
+        let cancel = HostMsg::Common(Common::FileCancel { id: 5 });
+        assert_eq!(desktop.out.pop(), Some(notice.clone()));
+        assert_eq!(desktop.out.pop(), Some(cancel));
+        desktop.handle(ViewerMsg::FileRequest);
+        assert_eq!(desktop.out.pop(), Some(notice));
+        for ignored in [
+            Common::FileChunk {
+                id: 5,
+                data: vec![1],
+            },
+            Common::FileEnd { id: 5 },
+            Common::FileCancel { id: 5 },
+            Common::FileAck { id: 5, received: 1 },
+        ] {
+            desktop.handle(ViewerMsg::Common(ignored));
+        }
+        assert_eq!(desktop.out.pop(), None);
+        assert!(files_out.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn silent_login_ends_with_a_protocol_error() {
+        let limits = Limits {
+            logins: Semaphore::new(1),
+            next_proof: Mutex::new(Instant::now()),
+            timeout: 20 * MS,
+        };
+        let (host, mut viewer) = tokio::io::duplex(4096);
+        let request = "GET /ws HTTP/1.1\r\nHost: a\r\nOrigin: https://a\r\nUpgrade: websocket\r\n\
+            Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+        let auth = Auth::new("correct horse battery");
+        let silent = async {
+            viewer.write_all(request.as_bytes()).await.unwrap();
+            let mut head = [0; 129];
+            viewer.read_exact(&mut head).await.unwrap();
+            assert!(head.ends_with(b"\r\n\r\n"));
+            let mut ws = WebSocketStream::from_raw_socket(viewer, Role::Client, None).await;
+            match ws.next().await {
+                Some(Ok(Message::Close(Some(frame)))) => {
+                    assert_eq!(frame.code, CLOSE_PROTOCOL.into())
+                }
+                other => panic!("unexpected {other:?}"),
+            }
+        };
+        let (channel, ()) = tokio::join!(visit(host, &auth, &limits), silent);
+        assert!(channel.is_none());
     }
 }

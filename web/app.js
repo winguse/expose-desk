@@ -1,0 +1,452 @@
+// Login, connection, message dispatch and the toolbar.
+
+import { MAX_CLIPBOARD, decode, encode } from './proto.js';
+import { Session } from './crypto.js';
+import { Video, supportedCodecs } from './video.js';
+import { Audio, audioSupported } from './audio.js';
+import { Input, View } from './input.js';
+import { Touch } from './touch.js';
+import { Files } from './files.js';
+
+const $ = (id) => document.getElementById(id);
+const SECRET = 'expose-desk secret';
+const coarse = matchMedia('(pointer: coarse)').matches;
+
+let secret = '';
+let codecs = 0;
+let current = null; // the connection: { ws, session, timer, unanswered }
+let retry = 0;
+let retryTimer = 0;
+let display = 0; // requested, 0 = main
+let shown = 0; // streamed now
+let displays = [];
+let audioOn = false;
+
+const ready = () => !!current?.session?.ready;
+const send = (type, values) => ready() && current.session.send(encode(type, values));
+const buffered = () => current?.session?.buffered ?? 0;
+
+// ---- Login and connection ----
+
+/** Reads the secret from the link and removes it from the address bar. */
+function takeSecret() {
+  const raw = location.hash.slice(1);
+  if (!raw) return false;
+  history.replaceState(null, '', location.pathname + location.search);
+  try {
+    secret = decodeURIComponent(raw);
+  } catch {
+    secret = raw;
+  }
+  sessionStorage.setItem(SECRET, secret);
+  return true;
+}
+
+function card(message, button) {
+  $('card').hidden = false;
+  $('message').textContent = message;
+  $('password-row').hidden = !button || !!secret;
+  $('password').disabled = !button || !!secret; // a hidden required field blocks submit
+  $('connect').hidden = !button;
+  $('connect').textContent = button ?? '';
+  $('cancel').hidden = !!button || !codecs;
+  if (button) (secret ? $('connect') : $('password')).focus();
+}
+
+function connect() {
+  clearTimeout(retryTimer);
+  retryTimer = 0;
+  card('Connecting…');
+  const c = { ws: new WebSocket(location.origin.replace(/^http/, 'ws') + '/ws'), unanswered: 0 };
+  current = c;
+  c.timer = setTimeout(() => lost(c), 20000);
+  c.ws.onclose = () => lost(c);
+  c.ws.onopen = () => {
+    if (current !== c) return;
+    c.session = new Session(c.ws, secret, {
+      onReady: () => opened(c),
+      onMessage: (bytes) => {
+        c.unanswered = 0;
+        const msg = decode(bytes);
+        if (msg) receive(msg);
+      },
+      onEnd: (code, error) => ended(c, code, error),
+    });
+  };
+}
+
+function opened(c) {
+  clearTimeout(c.timer);
+  retry = 0;
+  $('card').hidden = true;
+  $('menu').hidden = false;
+  input.start();
+  if (!coarse) focusMac();
+  c.timer = setInterval(() => {
+    if (c.unanswered++ >= 3) return lost(c);
+    send('Ping', { value: Math.round(performance.now()) });
+  }, 5000);
+  requestStream();
+}
+
+/** Stops everything that belongs to this connection. Returns false if it was already stopped. */
+function stop(c) {
+  if (!c || current !== c) return false;
+  current = null;
+  clearTimeout(c.timer);
+  if (c.session) c.session.close();
+  else c.ws.close();
+  input.stop();
+  video.reset();
+  files.reset();
+  toggleKeys(false);
+  toggleMenu(false);
+  $('menu').hidden = true;
+  if (document.fullscreenElement && !retryTimer) document.exitFullscreen();
+  return true;
+}
+
+function lost(c) {
+  if (current !== c) return;
+  const delay = Math.min(30, 2 ** retry++);
+  retryTimer = setTimeout(connect, delay * 1000);
+  stop(c);
+  card(`No connection to the Mac. Next try in ${delay} s.`);
+}
+
+function ended(c, code, error) {
+  if (current !== c) return;
+  const text = {
+    4000: 'The connection was closed because of a protocol error.',
+    4001: 'Wrong password. If you used a link, it is possibly old.',
+    4002: 'Another viewer connected to this Mac.',
+    4003: 'The user of the Mac disconnected you.',
+  }[code];
+  if (!text) return lost(c);
+  stop(c);
+  if (code === 4001 || error?.login) forget();
+  card(error?.message ?? text, 'Connect');
+}
+
+function forget() {
+  secret = '';
+  sessionStorage.removeItem(SECRET);
+}
+
+$('card').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (!secret) {
+    secret = $('password').value;
+    $('password').value = '';
+    sessionStorage.setItem(SECRET, secret);
+  }
+  retry = 0;
+  connect();
+});
+
+function quit() {
+  clearTimeout(retryTimer);
+  retryTimer = 0;
+  stop(current);
+  card('Disconnected.', 'Connect');
+}
+$('cancel').addEventListener('click', quit);
+$('disconnect').addEventListener('click', quit);
+addEventListener('online', () => retryTimer && connect());
+document.addEventListener('visibilitychange', () => !document.hidden && retryTimer && connect());
+addEventListener('hashchange', () => {
+  if (!takeSecret() || !codecs) return;
+  clearTimeout(retryTimer);
+  stop(current);
+  connect();
+});
+
+// ---- Messages ----
+
+function receive(msg) {
+  switch (msg.type) {
+    case 'VideoFrame':
+      return video.receive(msg);
+    case 'AudioFrame':
+      return audio.receive(msg);
+    case 'VideoConfig':
+      shown = msg.display;
+      showDisplays();
+      return video.configure(msg);
+    case 'AudioConfig':
+      return audio.configure(msg);
+    case 'Displays':
+      displays = msg.list;
+      if (display && !displays.some((d) => d.id === display)) {
+        display = 0;
+        requestStream();
+      }
+      return showDisplays();
+    case 'Notice':
+      return toast(msg.text, msg.code === 1 ? 5000 : 12000);
+    case 'Clipboard':
+      return fromMac(msg.text);
+    case 'Ping':
+      return send('Pong', { value: msg.value });
+    default:
+      if (msg.type.startsWith('File')) files.handle(msg);
+  }
+}
+
+function requestStream() {
+  const [kbps, limit] = $('quality').value.split(' ').map(Number);
+  // The same limit for both sides, so a phone can rotate without a new stream.
+  const side = limit || Math.min(65535, Math.round(Math.max(screen.width, screen.height) * devicePixelRatio));
+  const fps = Number($('fps').value);
+  send('StreamRequest', { display, max_w: side, max_h: side, fps, codecs, max_kbps: kbps, audio: audioOn });
+}
+
+function toast(text, ms = 5000) {
+  $('toast').textContent = text;
+  $('toast').hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => ($('toast').hidden = true), ms);
+}
+
+// ---- Media, input, files ----
+
+const view = new View();
+const draw = () => {
+  const { x, y, w, h } = view.rect;
+  Object.assign($('screen').style, { width: `${w}px`, height: `${h}px`, transform: `translate(${x}px, ${y}px)` });
+};
+new ResizeObserver(() => {
+  view.stage = [$('stage').clientWidth || 1, $('stage').clientHeight || 1];
+  view.layout();
+  draw();
+}).observe($('stage'));
+
+const video = new Video($('screen'), send, {
+  size(w, h) {
+    view.video = [w, h];
+    view.layout();
+    draw();
+  },
+  fallback() {
+    codecs = 1;
+    requestStream();
+  },
+});
+
+const audio = new Audio(() => {
+  toast('This browser cannot play the audio.');
+  setAudio(false);
+});
+
+const input = new Input(send, { busy: () => buffered() > 64 << 10, paste: toMac, sticky: showSticky });
+input.attach($('stage'), $('sink'), view);
+const touch = new Touch(view, input, draw);
+touch.attach($('stage'));
+
+const files = new Files(send, buffered, {
+  add(name, size, cancel) {
+    const item = document.createElement('li');
+    const label = document.createElement('span');
+    const bar = document.createElement('progress');
+    const button = document.createElement('button');
+    label.textContent = name;
+    bar.max = size || 1;
+    bar.value = 0;
+    bar.setAttribute('aria-label', name);
+    button.type = 'button';
+    button.textContent = 'Cancel';
+    button.addEventListener('click', cancel);
+    item.append(label, bar, button);
+    $('transfers').prepend(item);
+    toggleMenu(true);
+    $('files-panel').open = true;
+    return {
+      progress: (bytes) => (bar.value = bytes),
+      done(text) {
+        label.textContent = `${name}: ${text}`;
+        bar.remove();
+        button.remove();
+      },
+    };
+  },
+  save(blob, name) {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  },
+});
+
+// ---- Clipboard ----
+
+let shared = null; // the last text that both sides had
+let waiting = null; // text from the Mac that needs a user action to copy
+
+async function fromMac(text) {
+  shared = waiting = text;
+  await copyWaiting();
+  if (waiting === text) toast('The Mac copied text. Click or press a key to copy it here.');
+}
+
+async function copyWaiting() {
+  const text = waiting;
+  if (text === null) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    if (waiting === text) waiting = null;
+  } catch {
+    // Not permitted now. The next user action tries again.
+  }
+}
+for (const type of ['keydown', 'pointerup']) addEventListener(type, copyWaiting, true);
+addEventListener('blur', () => (waiting = null)); // the user can copy something newer in a different window
+
+/** Returns false if the text is too large. Does not send text that the Mac already has: this keeps its rich clipboard. */
+function toMac(text) {
+  if (!text || text === shared) return true;
+  if (new TextEncoder().encode(text).length > MAX_CLIPBOARD) {
+    toast('The clipboard text is too large (maximum 512 KiB).', 12000);
+    return false;
+  }
+  shared = text;
+  send('Clipboard', { text });
+  return true;
+}
+
+$('send-clipboard').addEventListener('click', async () => {
+  try {
+    if (toMac(await navigator.clipboard.readText())) toast('Clipboard text sent.');
+  } catch {
+    toast('The browser did not permit access to the clipboard.');
+  }
+});
+
+// ---- Toolbar ----
+
+const focusMac = () => $('sink').focus({ preventScroll: true });
+
+function toggleMenu(open) {
+  $('bar').hidden = !open;
+  $('menu').setAttribute('aria-expanded', open);
+}
+$('menu').addEventListener('click', () => toggleMenu($('bar').hidden));
+
+// After a mouse click on a button, keys go to the Mac again. Keyboard users stay in the toolbar.
+$('bar').addEventListener('click', (e) => e.detail && !coarse && ready() && e.target.closest('button') && focusMac());
+
+function showDisplays() {
+  $('display').replaceChildren(
+    ...displays.map((d) => new Option(`${d.name || 'Display'} (${d.w} × ${d.h})${d.virtual ? ', virtual' : ''}`, d.id)),
+  );
+  $('display').value = shown;
+  $('virtual-remove').disabled = !displays.some((d) => d.id === shown && d.virtual);
+}
+$('display').addEventListener('change', () => {
+  display = Number($('display').value);
+  view.zoom = 1;
+  requestStream();
+});
+$('quality').addEventListener('change', requestStream);
+$('fps').addEventListener('change', requestStream);
+
+$('virtual-add').addEventListener('click', () => {
+  const [w, h] = $('virtual-size').value ? $('virtual-size').value.split(' × ').map(Number) : [screen.width, screen.height];
+  send('VirtualDisplayAdd', { w, h, fps: Number($('fps').value), hidpi: $('hidpi').checked });
+});
+$('virtual-remove').addEventListener('click', () => send('VirtualDisplayRemove', { display: shown }));
+
+function setAudio(on) {
+  audioOn = on;
+  $('audio').setAttribute('aria-pressed', on);
+  if (on) audio.start();
+  else audio.stop();
+  requestStream();
+}
+$('audio').addEventListener('click', () => setAudio(!audioOn));
+$('audio').hidden = !audioSupported();
+
+$('fullscreen').hidden = !document.fullscreenEnabled;
+$('fullscreen').addEventListener('click', () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen().catch(() => {});
+});
+document.addEventListener('fullscreenchange', () => {
+  // Lets the page receive keys such as Esc and Cmd+W, where the browser supports it.
+  if (document.fullscreenElement) navigator.keyboard?.lock?.().catch(() => {});
+  else navigator.keyboard?.unlock?.();
+});
+
+function toggleKeys(open) {
+  input.soft = open;
+  $('keys').classList.toggle('open', open);
+  $('keyboard').setAttribute('aria-pressed', open);
+  if (open) focusMac();
+  else if (coarse) $('sink').blur();
+}
+$('keyboard').addEventListener('click', () => toggleKeys(!input.soft));
+
+function showSticky() {
+  for (const b of document.querySelectorAll('[data-mod]')) b.setAttribute('aria-pressed', input.sticky.has(b.dataset.mod));
+}
+// Keep the focus in the text field, so that the soft keyboard stays open.
+$('keys').addEventListener('pointerdown', (e) => e.target !== $('sink') && e.preventDefault());
+$('keys').addEventListener('mousedown', (e) => e.target !== $('sink') && e.preventDefault());
+$('keys').addEventListener('click', ({ target: { dataset } }) => {
+  if (dataset.mod) input.toggleSticky(dataset.mod);
+  else if (dataset.key) input.tap(dataset.key);
+});
+
+$('pick').addEventListener('click', () => $('picker').click());
+$('picker').addEventListener('change', () => {
+  files.upload([...$('picker').files]);
+  $('picker').value = '';
+});
+$('get').addEventListener('click', () => send('FileRequest'));
+addEventListener('dragover', (e) => {
+  e.preventDefault();
+  $('stage').classList.add('drop');
+});
+addEventListener('dragleave', (e) => e.relatedTarget || $('stage').classList.remove('drop'));
+addEventListener('drop', (e) => {
+  e.preventDefault();
+  $('stage').classList.remove('drop');
+  if (ready()) files.upload([...e.dataTransfer.files]);
+});
+
+// Saved settings
+$('swap').checked = !/Mac|iPhone|iPad/.test(navigator.platform);
+$('hidpi').checked = devicePixelRatio > 1;
+for (const el of document.querySelectorAll('[data-save]')) {
+  const key = 'expose-desk ' + el.id;
+  const field = el.type === 'checkbox' ? 'checked' : 'value';
+  const saved = localStorage.getItem(key);
+  if (saved !== null) el[field] = field === 'checked' ? saved === 'true' : saved;
+  const apply = () => {
+    input.swap = $('swap').checked;
+    touch.trackpad = $('trackpad').checked;
+  };
+  apply();
+  el.addEventListener('change', () => {
+    localStorage.setItem(key, el[field]);
+    apply();
+  });
+}
+
+// iOS does not resize the page for the soft keyboard.
+const fit = () => {
+  $('app').style.height = `${visualViewport.height}px`;
+  $('app').style.top = `${visualViewport.offsetTop}px`;
+};
+visualViewport.addEventListener('resize', fit);
+visualViewport.addEventListener('scroll', fit);
+
+// ---- Start ----
+
+const fromLink = takeSecret();
+if (!fromLink) secret = sessionStorage.getItem(SECRET) ?? '';
+if (!isSecureContext) card('This page needs HTTPS.');
+else if (!(codecs = await supportedCodecs())) {
+  card('This browser cannot show the video (WebCodecs with H.264 or HEVC). Use a current version of Chrome, Edge, Safari or Firefox.');
+} else if (secret) connect();
+else card('Type the password of this Mac.', 'Connect');

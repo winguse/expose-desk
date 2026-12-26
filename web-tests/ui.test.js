@@ -1,0 +1,274 @@
+import test, { mock } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { Input, KEYS, View, codeForChar, toRemote, wheelPixels } from '../web/input.js';
+import { Touch } from '../web/touch.js';
+import { Files } from '../web/files.js';
+import { codecString } from '../web/video.js';
+
+const read = (name) => readFileSync(new URL('../web/' + name, import.meta.url), 'utf8');
+
+test('key codes are the macOS virtual key codes', () => {
+  // From HIToolbox/Events.h
+  const expected = {
+    KeyA: 0x00, KeyV: 0x09, KeyB: 0x0b, KeyR: 0x0f, Digit6: 0x16, Digit5: 0x17, Digit0: 0x1d, KeyO: 0x1f, KeyP: 0x23, Enter: 0x24,
+    Backslash: 0x2a, Period: 0x2f, Tab: 0x30, Space: 0x31, Backquote: 0x32, Backspace: 0x33, Escape: 0x35, MetaRight: 0x36,
+    MetaLeft: 0x37, ShiftLeft: 0x38, CapsLock: 0x39, AltLeft: 0x3a, ControlLeft: 0x3b, ShiftRight: 0x3c, AltRight: 0x3d,
+    ControlRight: 0x3e, F17: 0x40, NumpadDecimal: 0x41, NumpadMultiply: 0x43, NumpadAdd: 0x45, NumLock: 0x47, NumpadDivide: 0x4b,
+    NumpadEnter: 0x4c, NumpadSubtract: 0x4e, F18: 0x4f, F19: 0x50, NumpadEqual: 0x51, Numpad0: 0x52, Numpad7: 0x59, F20: 0x5a,
+    Numpad8: 0x5b, IntlYen: 0x5d, NumpadComma: 0x5f, F5: 0x60, F3: 0x63, F9: 0x65, Lang2: 0x66, F11: 0x67, Lang1: 0x68, F13: 0x69,
+    F16: 0x6a, F14: 0x6b, F10: 0x6d, F12: 0x6f, F15: 0x71, Insert: 0x72, Home: 0x73, PageUp: 0x74, Delete: 0x75, F4: 0x76, End: 0x77,
+    F2: 0x78, PageDown: 0x79, F1: 0x7a, ArrowLeft: 0x7b, ArrowRight: 0x7c, ArrowDown: 0x7d, ArrowUp: 0x7e,
+  };
+  for (const [code, value] of Object.entries(expected)) assert.equal(KEYS[code], value, code);
+  assert.equal(codeForChar('c'), 'KeyC');
+  assert.equal(codeForChar('7'), 'Digit7');
+  assert.equal(codeForChar('é'), undefined);
+});
+
+test('letterbox mapping, zoom and pan', () => {
+  const v = new View();
+  v.stage = [1000, 1000];
+  v.video = [2000, 1000];
+  v.layout();
+  assert.deepEqual(v.rect, { x: 0, y: 250, w: 1000, h: 500 });
+  assert.deepEqual(toRemote(v.fraction(500, 500)), { x: 32768, y: 32768 });
+  assert.deepEqual(toRemote(v.fraction(-5, 100)), { x: 0, y: 0 });
+  assert.deepEqual(toRemote(v.fraction(1000, 750)), { x: 65535, y: 65535 });
+  // At zoom 4 the video is 4000 x 2000, so it fills the stage and the point stays.
+  const before = v.fraction(300, 500);
+  v.zoomAt(300, 500, 4);
+  v.fraction(300, 500).forEach((f, i) => assert.ok(Math.abs(f - before[i]) < 1e-9));
+  v.pan(1e6, -1e6);
+  assert.deepEqual(v.rect, { x: 0, y: -1000, w: 4000, h: 2000 });
+  v.reveal([1, 1]);
+  assert.equal(v.rect.x, -3000);
+  v.zoomAt(0, 0, 0.01);
+  assert.equal(v.zoom, 1);
+  assert.equal(v.rect.y, 250);
+  assert.deepEqual(wheelPixels({ deltaMode: 1, deltaX: 0, deltaY: -3 }, 500), [0, -48]);
+});
+
+test('touch gestures', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const calls = [];
+  const view = new View();
+  view.stage = [1000, 1000];
+  view.video = [100, 100];
+  view.layout();
+  const input = {
+    button: (b, down, clicks, [x, y]) => calls.push([down ? 'down' : 'up', b, clicks, x, y]),
+    move: ([x, y]) => calls.push(['move', x, y]),
+    scroll: (x, y) => calls.push(['scroll', x, y]),
+  };
+  const touch = new Touch(view, input, () => {});
+  const take = () => calls.splice(0);
+  const p = (x, y) => ({ x, y });
+
+  touch.start([p(100, 200)]);
+  touch.end([]);
+  touch.start([p(101, 200)]);
+  touch.end([]);
+  assert.deepEqual(take().map((c) => c.slice(0, 3)), [['down', 0, 1], ['up', 0, 1], ['down', 0, 2], ['up', 0, 2]]);
+
+  touch.start([p(500, 500)]);
+  mock.timers.tick(500);
+  touch.end([]);
+  assert.deepEqual(take(), [['down', 2, 1, 0.5, 0.5], ['up', 2, 1, 0.5, 0.5]]);
+
+  touch.start([p(500, 500)]);
+  mock.timers.tick(500);
+  touch.move([p(600, 500)]);
+  touch.end([]);
+  assert.deepEqual(take(), [['down', 0, 1, 0.5, 0.5], ['move', 0.6, 0.5], ['up', 0, 1, 0.6, 0.5]]);
+
+  touch.start([p(100, 100), p(200, 100)]);
+  touch.move([p(100, 80), p(200, 80)]);
+  touch.end([p(100, 80)]);
+  touch.move([p(300, 80)]);
+  touch.end([]);
+  assert.deepEqual(take(), [['scroll', 0, 20]]);
+
+  touch.start([p(400, 500), p(600, 500)]);
+  touch.move([p(300, 500), p(700, 500)]);
+  touch.end([]);
+  assert.equal(view.zoom, 2);
+  assert.deepEqual(take(), []);
+  view.zoomAt(0, 0, 0.1);
+
+  touch.trackpad = true; // starts from the last pointer position, x = 0.6
+  touch.start([p(10, 10)]);
+  touch.move([p(110, 10)]);
+  touch.end([]);
+  const [[, x, y]] = take();
+  assert.ok(Math.abs(x - 0.75) < 1e-9 && y === 0.5);
+  mock.timers.reset();
+});
+
+/** An Input that records its messages. */
+function inputSetup() {
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.document ??= { body: {} };
+  const sent = [];
+  const pasted = [];
+  const input = new Input((type, v) => sent.push([type, v]), {
+    busy: () => false,
+    paste: (text) => pasted.push(text) > 0,
+    sticky() {},
+  });
+  input.on = true;
+  const event = (code) => ({ code, key: code, target: document.body, preventDefault() {} });
+  return {
+    input,
+    pasted,
+    down: (code) => input.keydown(event(code)),
+    up: (code) => input.keyup(event(code)),
+    take: () => sent.splice(0).map(([type, v]) => (type === 'Key' ? [v.keycode, v.down] : [type, ...Object.values(v ?? {})])),
+  };
+}
+
+test('sticky modifier, text and large text', () => {
+  const { input, pasted, take } = inputSetup();
+  input.toggleSticky('MetaLeft');
+  input.text('c');
+  assert.deepEqual(take(), [[0x37, true], [8, true], [8, false], [0x37, false]]);
+  input.text('hi\n');
+  assert.deepEqual(take(), [['Text', 'hi'], [0x24, true], [0x24, false]]);
+  input.text('x'.repeat(501));
+  assert.equal(pasted[0].length, 501);
+  assert.deepEqual(take(), [[0x37, true], [9, true], [9, false], [0x37, false]]);
+});
+
+test('buttons', () => {
+  const { input, take } = inputSetup();
+  input.move([0, 0]);
+  input.scroll(0, 1.5);
+  input.button(0, true, 1, [1, 1]); // has the position, so the move is not necessary
+  input.button(0, false, 0, [1, 1]);
+  input.button(0, false, 1, [1, 1]);
+  assert.deepEqual(take().map((m) => m[0]), ['Scroll', 'PointerButton', 'PointerButton']);
+});
+
+test('Command up releases the keys that have no keyup', () => {
+  const { down, up, take } = inputSetup();
+  ['ShiftLeft', 'MetaLeft', 'KeyC', 'KeyX'].forEach(down);
+  take();
+  up('MetaLeft');
+  assert.deepEqual(take(), [[8, false], [7, false], [0x37, false]]); // Shift stays down
+  up('KeyC');
+  assert.deepEqual(take(), []);
+  up('ShiftLeft');
+  assert.deepEqual(take(), [[0x38, false]]);
+});
+
+test('Ctrl can act as Cmd', () => {
+  const { input, down, up, take } = inputSetup();
+  input.swap = true;
+  ['ControlLeft', 'KeyC'].forEach(down);
+  ['KeyC', 'ControlLeft'].forEach(up);
+  assert.deepEqual(take(), [[0x37, true], [8, true], [8, false], [0x37, false]]);
+});
+
+test('Caps Lock state after login, after a change and after ReleaseAll', () => {
+  const { input, down, up, take } = inputSetup();
+  input.stop();
+  take();
+  input.capsLock(true); // on the login page
+  assert.deepEqual(take(), []);
+  input.start();
+  assert.deepEqual(take(), [[0x39, true]]);
+  input.capsLock(true);
+  down('CapsLock'); // the key itself sends nothing
+  up('CapsLock');
+  assert.deepEqual(take(), []);
+  input.capsLock(false);
+  assert.deepEqual(take(), [[0x39, false]]);
+  input.capsLock(true);
+  take();
+  input.release();
+  assert.deepEqual(take(), [['ReleaseAll'], [0x39, true]]);
+});
+
+function filesSetup() {
+  const sent = [];
+  const rows = [];
+  const saved = [];
+  const files = new Files((type, v) => sent.push({ type, ...v }), () => 0, {
+    add: (name, size, cancel) => {
+      const row = { name, cancel, progress() {}, done: (t) => (row.text = t) };
+      rows.push(row);
+      return row;
+    },
+    save: (blob, name) => saved.push({ blob, name }),
+  });
+  const settle = () => new Promise((r) => setTimeout(r, 30));
+  const bytes = () => sent.reduce((n, m) => n + (m.data?.length ?? 0), 0);
+  return { sent, rows, saved, files, settle, bytes };
+}
+
+test('upload: ids, 1 MiB window, last FileAck before the next file, late failure', async () => {
+  const { sent, rows, files, settle, bytes } = filesSetup();
+  const size = 1536 << 10;
+  files.upload([new File([new Uint8Array(size)], 'big'), new File([], 'empty')]);
+  await settle();
+  assert.equal(bytes(), 1 << 20);
+  const { id } = sent[0];
+  assert.ok(id < 0x80000000);
+  files.handle({ type: 'FileAck', id, received: 512 << 10 });
+  await settle();
+  assert.equal(bytes(), size);
+  assert.equal(sent.at(-1).type, 'FileChunk'); // waits
+  files.handle({ type: 'FileAck', id, received: size });
+  await settle();
+  assert.deepEqual(sent.slice(-3).map((m) => m.type), ['FileEnd', 'FileBegin', 'FileEnd']);
+  assert.deepEqual(rows.map((r) => r.text), ['Sent', 'Sent']);
+  files.handle({ type: 'FileCancel', id });
+  assert.match(rows[0].text, /Failed/);
+  assert.equal(rows[1].text, 'Sent');
+});
+
+test('upload: cancel by the user, by the Mac, and a lost connection', async () => {
+  const { sent, rows, files, settle } = filesSetup();
+  files.upload(['a', 'b', 'c'].map((n) => new File([new Uint8Array(3 << 20)], n)));
+  await settle();
+  rows[0].cancel();
+  await settle();
+  assert.deepEqual(sent.filter((m) => m.type !== 'FileChunk').map((m) => m.type), ['FileBegin', 'FileCancel', 'FileBegin']);
+  files.handle({ type: 'FileCancel', id: sent.at(-1).id });
+  await settle();
+  files.reset();
+  assert.equal(rows[0].text, 'Canceled');
+  assert.match(rows[1].text, /Failed/);
+  assert.equal(rows[2].text, 'Connection lost');
+});
+
+test('download', async () => {
+  const { sent, rows, saved, files } = filesSetup();
+  const id = 0x80000000;
+  files.handle({ type: 'FileBegin', id, size: 3, name: '../../x/a.txt' });
+  files.handle({ type: 'FileChunk', id, data: Uint8Array.of(97, 98) });
+  files.handle({ type: 'FileChunk', id, data: Uint8Array.of(99) });
+  files.handle({ type: 'FileEnd', id });
+  assert.equal(saved[0].name, 'a.txt');
+  assert.equal(await saved[0].blob.text(), 'abc');
+  assert.deepEqual(sent, [{ type: 'FileAck', id, received: 2 }, { type: 'FileAck', id, received: 3 }]);
+  files.handle({ type: 'FileBegin', id: id + 1, size: 3, name: 'b' });
+  files.handle({ type: 'FileEnd', id: id + 1 });
+  assert.equal(saved.length, 1);
+  assert.match(rows[1].text, /not complete/);
+});
+
+test('codec strings', () => {
+  assert.equal(codecString(1, Uint8Array.of(1, 0x64, 0, 0x28, 0xff)), 'avc1.640028');
+  const hvcc = Uint8Array.of(1, 0x01, 0x60, 0, 0, 0, 0xb0, 0, 0, 0, 0, 0, 153, 0xf0);
+  assert.equal(codecString(2, hvcc), 'hvc1.1.6.L153.B0');
+});
+
+test('files, element ids and CSP rules', () => {
+  const expected = 'app.js audio.js crypto.js files.js index.html input.js proto.js style.css touch.js video.js';
+  assert.equal(readdirSync(new URL('../web/', import.meta.url)).sort().join(' '), expected);
+  const html = read('index.html');
+  for (const [, id] of read('app.js').matchAll(/\$\('([\w-]+)'\)/g)) assert.ok(html.includes(`id="${id}"`), id);
+  assert.doesNotMatch(html, / style=| on\w+=|<style|<script(?! type="module" src)|https?:/);
+  for (const [, code] of html.matchAll(/data-(?:key|mod)="(\w+)"/g)) assert.ok(code in KEYS, code);
+});

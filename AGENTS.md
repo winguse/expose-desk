@@ -36,6 +36,7 @@ A macOS remote desktop host in Rust. A browser is the viewer. All traffic goes t
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
+node --test web-tests/*.test.js
 ```
 
 Say clearly what you did not test. Screen capture, input and audio need macOS permissions and a real browser.
