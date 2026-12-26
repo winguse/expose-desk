@@ -1,0 +1,30 @@
+# expose-desk
+
+Control your Mac from any browser, through your own [expose-rs](https://github.com/winguse/expose-rs) server.
+
+> Status: in development. See [docs/PLAN.md](docs/PLAN.md) for what works now.
+
+- No open ports. All traffic goes through one outgoing expose tunnel.
+- End-to-end encrypted. The key is in the link, after `#`. Browsers do not send that part to the server.
+- One small Rust binary: a macOS app and a CLI.
+- No viewer app. Use a browser with WebCodecs.
+
+## Requirements
+
+- macOS 14 or later.
+- An expose-rs server behind HTTPS (`wss://`). Browsers permit WebCodecs only on HTTPS pages.
+
+## Security limit
+
+The server delivers the web page. It cannot read a session passively, but a hacked server
+can change the page and steal the secret. Use a server that you control.
+See [spec/security.md](spec/security.md).
+
+## Credits
+
+expose-desk was inspired by [TailRemote](https://github.com/LewisOrton/tailremote) by Lewis Orton (AGPL-3.0),
+which was used as a reference. This project is not affiliated with TailRemote.
+
+## License
+
+[AGPL-3.0](LICENSE)

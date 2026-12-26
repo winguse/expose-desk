@@ -1,0 +1,27 @@
+# Decisions
+
+Owner decisions unless marked *(technical)*. Technical decisions can change if there is evidence; update this file.
+
+| # | Decision | Reason |
+|---|---|---|
+| 1 | Media uses WebSocket + WebCodecs | expose-rs carries only TCP. WebRTC media needs UDP. |
+| 2 | macOS only | Scope |
+| 3 | Rust only, smallest code size and resource use | Owner goal |
+| 4 | Use the expose-client protocol. The server does not change. | Existing servers must work. |
+| 5 | End-to-end encryption by default. There is no off switch. | The server ends TLS and can see the traffic. |
+| 6 | Regular macOS app with UI and QR code. CLI always available. | Replaces the first "no GUI" idea. |
+| 7 | Name `expose-desk`, AGPL-3.0, credit to TailRemote | TailRemote code is a reference. |
+| 8 | One viewer at a time. A new login replaces the old viewer. | Simple |
+| 9 | Out of scope: lock-screen unlock, stylus, translations, Wake-on-LAN, auto-update, peer list | Scope |
+| 10 | *(technical)* HTTP and WebSocket run in process, on tunnel streams | No port opens. |
+| 11 | *(technical)* `tokio` current-thread, `tokio-tungstenite` with `native-tls` | One WebSocket library for tunnel and viewer. TLS comes from macOS. |
+| 12 | *(technical)* `ring` for all cryptography | One crate covers the algorithms that WebCrypto also has. |
+| 13 | *(technical)* `objc2` crates for macOS APIs | Direct bindings, no Swift or C code. |
+| 14 | *(technical)* Skip frames before encoding, never after | A skipped input frame does not break the decoder, so no new keyframe is necessary. |
+
+## Known risks
+
+- **HDR:** browser display of HDR through WebCodecs is uncertain. Test before building.
+- **Virtual display:** private Apple API. A macOS update can break it. Not possible in the Mac App Store.
+- **Permissions:** macOS connects permissions to the code signature. Ad-hoc signed builds can lose them after each rebuild.
+- **Packet loss:** TCP stops all later data until the lost packet arrives. Expect lag spikes on bad networks.

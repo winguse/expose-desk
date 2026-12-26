@@ -1,0 +1,101 @@
+# Session protocol, version 1
+
+Runs on the WebSocket at `/ws`. Binary messages only. All integers are big-endian.
+Text is UTF-8 and fills the rest of the message unless a length is given.
+
+## Handshake
+
+| Step | Direction | Content |
+|---|---|---|
+| 1 | viewer → host | `version u8 = 1`, `viewer_pub [65]` |
+| 2 | host → viewer | `version u8 = 1`, `host_pub [65]`, `salt [16]` |
+| 3 | viewer → host | encrypted: `viewer_proof [32]` |
+| 4 | host → viewer | encrypted: `host_proof [32]` |
+
+```
+pub          = ephemeral P-256 key, uncompressed (0x04 || X || Y)
+shared       = ECDH X coordinate, 32 bytes
+th           = SHA-256(message1 || message2)
+okm          = HKDF-SHA256(salt = th, ikm = shared, info = "expose-desk v1", length = 64)
+key_v2h      = okm[0..32]
+key_h2v      = okm[32..64]
+pw_key       = PBKDF2-HMAC-SHA256(password, salt, 600000 iterations, 32 bytes)
+viewer_proof = HMAC-SHA256(pw_key, "viewer" || th)
+host_proof   = HMAC-SHA256(pw_key, "host" || th)
+```
+
+- `salt` is random at each app start and when the password changes. The host computes `pw_key` once for each salt.
+- The iteration count is fixed. The host does not send it, so nobody can lower it.
+- The host checks step 3 in constant time **before** it sends step 4. On failure it closes with code 4001.
+- The viewer checks step 4 **before** it sends input or shows data. On failure it stops.
+- `th` binds the proofs to both keys. An attacker in the middle has two different `th` values, so the proofs fail.
+
+## Records
+
+After step 2, each WebSocket message is one AES-256-GCM record: `ciphertext || tag[16]`, with no associated data.
+Nonce = `0x00000000 || counter u64`. Each direction has its own key and counter, starting at 0. Steps 3 and 4 use counter 0.
+Close the connection if decryption fails. Maximum record: 8 MiB host → viewer, 1 MiB viewer → host.
+
+## Messages
+
+Plaintext = `type u8` + body.
+
+### Viewer → host
+
+| Type | Name | Body |
+|---|---|---|
+| `0x10` | StreamRequest | `display u32` (0 = main), `max_w u16`, `max_h u16`, `fps u8`, `codecs u8`, `max_kbps u32`, `audio u8` |
+| `0x11` | FrameAck | `frame u32`, `decode_queue u8` |
+| `0x12` | KeyframeRequest | empty |
+| `0x20` | PointerMove | `x u16`, `y u16` |
+| `0x21` | PointerButton | `button u8` (0 left, 1 middle, 2 right), `down u8`, `clicks u8`, `x u16`, `y u16` |
+| `0x22` | Scroll | `dx i16`, `dy i16`, in pixels, same sign as DOM `deltaX` and `deltaY` |
+| `0x23` | Key | `keycode u16` (macOS virtual key code), `down u8` |
+| `0x24` | Text | text to type |
+| `0x25` | ReleaseAll | empty. Sent when the page loses focus. |
+| `0x46` | FileRequest | empty. Asks for the files that are on the Mac clipboard. |
+| `0x50` | VirtualDisplayAdd | `w u16`, `h u16`, `fps u8`, `hidpi u8` |
+| `0x51` | VirtualDisplayRemove | `display u32` |
+
+- `x` and `y`: 0 to 65535 across the streamed display.
+- `codecs` bits: 1 = H.264, 2 = HEVC 8-bit, 4 = HEVC 10-bit HDR10. The host uses the highest bit that it supports. H.264 is always the fallback.
+
+### Host → viewer
+
+| Type | Name | Body |
+|---|---|---|
+| `0x80` | Displays | `count u8`, then for each: `id u32`, `w u16`, `h u16`, `flags u8` (1 = main, 2 = virtual), `name_len u8`, `name` |
+| `0x81` | VideoConfig | `codec u8` (one `codecs` bit), `display u32`, `w u16`, `h u16`, `fps u8`, then the `avcC` or `hvcC` data |
+| `0x82` | VideoFrame | `frame u32`, `time u64` (µs), `key u8`, then length-prefixed NAL units |
+| `0x83` | AudioConfig | `codec u8` (1 = Opus, 2 = AAC-LC), `rate u32`, `channels u8`, then decoder data |
+| `0x84` | AudioFrame | `time u64` (µs), then one encoded packet |
+| `0x8F` | Notice | `code u8`, then text to show. Codes: 1 information, 2 error, 3 permission missing. |
+
+- The host sends `Displays` after login and after each change.
+- The host sends `VideoConfig` before the first frame and after each change. The next frame is a keyframe.
+
+### Both directions
+
+| Type | Name | Body |
+|---|---|---|
+| `0x30` | Clipboard | text, at most 512 KiB |
+| `0x40` | FileBegin | `id u32`, `size u64`, then the file name |
+| `0x41` | FileChunk | `id u32`, then at most 64 KiB |
+| `0x42` | FileEnd | `id u32` |
+| `0x43` | FileCancel | `id u32` |
+| `0x44` | FileAck | `id u32`, `received u64` |
+| `0x60` | Ping | `value u64` |
+| `0x61` | Pong | `value u64`, copied from Ping |
+
+- The sender of a file selects `id`. Each direction has its own `id` values. At most 1 MiB can be without FileAck.
+- The receiver uses only the last path component of a name, and never replaces an existing file. The Mac saves to `~/Downloads`.
+- Ignore an unknown type. Close the connection if the body of a known type is not valid.
+
+## Close codes
+
+| Code | Meaning |
+|---|---|
+| 4000 | Protocol error |
+| 4001 | Wrong password |
+| 4002 | Replaced by a new viewer |
+| 4003 | Disconnected by the user of the Mac |
