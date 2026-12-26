@@ -50,7 +50,7 @@ Plaintext = `type u8` + body.
 | `0x20` | PointerMove | `x u16`, `y u16` |
 | `0x21` | PointerButton | `button u8` (0 left, 1 middle, 2 right), `down u8`, `clicks u8`, `x u16`, `y u16` |
 | `0x22` | Scroll | `dx i16`, `dy i16`, in pixels, same sign as DOM `deltaX` and `deltaY` |
-| `0x23` | Key | `keycode u16` (macOS virtual key code), `down u8` |
+| `0x23` | Key | `keycode u16` (macOS virtual key code), `down u8`. For Caps Lock (`0x39`), `down` = Caps Lock is on. |
 | `0x24` | Text | text to type |
 | `0x25` | ReleaseAll | empty. Sent when the page loses focus. |
 | `0x46` | FileRequest | empty. Asks for the files that are on the Mac clipboard. |
@@ -58,6 +58,8 @@ Plaintext = `type u8` + body.
 | `0x51` | VirtualDisplayRemove | `display u32` |
 
 - `x` and `y`: 0 to 65535 across the streamed display.
+- Caps Lock: send the state after login, after each change, and after ReleaseAll.
+- Mac browsers do not report `keyup` for a key that is released while Command is down. The viewer sends these releases itself when Command goes up.
 - `codecs` bits: 1 = H.264, 2 = HEVC 8-bit, 4 = HEVC 10-bit HDR10. The host uses the highest bit that it supports. H.264 is always the fallback.
 
 ### Host → viewer
@@ -87,7 +89,9 @@ Plaintext = `type u8` + body.
 | `0x60` | Ping | `value u64` |
 | `0x61` | Pong | `value u64`, copied from Ping |
 
-- The sender of a file selects `id`. Each direction has its own `id` values. At most 1 MiB can be without FileAck.
+- The sender of a file selects `id`: the viewer below `0x80000000`, the host from `0x80000000`. Thus FileCancel is clear in both directions.
+- The receiver sends FileAck after each chunk that it saved, with the total bytes received. At most 1 MiB can be without FileAck. The sender starts the next file only after the last byte has its FileAck.
+- If the host cannot save an upload, it sends FileCancel and an error Notice. These can arrive after FileEnd.
 - The receiver uses only the last path component of a name, and never replaces an existing file. The Mac saves to `~/Downloads`.
 - Ignore an unknown type. Close the connection if the body of a known type is not valid.
 
