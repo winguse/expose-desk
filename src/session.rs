@@ -1,7 +1,7 @@
 //! Login, viewer replacement, message dispatch, send priority, rate control.
 
 use crate::{
-    clipboard,
+    app, clipboard,
     crypto::{self, Auth, Cipher},
     display,
     files::Files,
@@ -24,7 +24,7 @@ use tokio::{
     io::DuplexStream,
     sync::{mpsc, oneshot, watch, Mutex, Semaphore},
     task::spawn_blocking,
-    time::{interval, sleep_until, timeout, Instant},
+    time::{interval, sleep_until, timeout, Instant, MissedTickBehavior},
 };
 use tokio_tungstenite::{
     tungstenite::{protocol::CloseFrame, Message},
@@ -36,6 +36,9 @@ const MAX_LOGINS: usize = 8;
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(10);
 const PROOF_INTERVAL: Duration = Duration::from_secs(1);
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
+const PING_INTERVAL: Duration = Duration::from_secs(5);
+/// Without a message from the viewer.
+const VIEWER_TIMEOUT: Duration = Duration::from_secs(15);
 const TICK: Duration = Duration::from_millis(500);
 
 /// Standard WebSocket codes.
@@ -50,7 +53,8 @@ const FILES_OFF: &str = "File transfer is off on this Mac.";
 /// About one second.
 const MAX_AUDIO_QUEUE: usize = 50;
 
-#[derive(Debug, Clone)]
+/// No `Debug`: the password and the server URL are secrets.
+#[derive(Clone)]
 pub struct Settings {
     pub server_url: String,
     pub password: String,
@@ -285,7 +289,20 @@ async fn login(ws: &mut Ws, auth: &Auth, limits: &Limits) -> Result<(Cipher, Cip
 /// The session with the Mac. Returns the close code.
 async fn desktop(channel: &mut Channel, settings: &Settings) -> u16 {
     let _awake = Awake::start();
-    let (files_tx, mut files_rx) = mpsc::channel(FILE_QUEUE);
+    let (files_tx, files_rx) = mpsc::channel(FILE_QUEUE);
+    let mut desktop = Desktop::new(settings, files_tx, display::list);
+    desktop.permission_notices(app::can_record_screen(), app::can_control());
+    exchange(channel, desktop, files_rx, PING_INTERVAL, VIEWER_TIMEOUT).await
+}
+
+async fn exchange(
+    channel: &mut Channel,
+    mut desktop: Desktop<'_>,
+    mut files_rx: mpsc::Receiver<HostMsg>,
+    ping_interval: Duration,
+    viewer_timeout: Duration,
+) -> u16 {
+    let settings = desktop.settings;
     let (clipboard_tx, mut clipboard_rx) = mpsc::channel(1);
     let mut watch_clipboard = pin!(async {
         if settings.clipboard {
@@ -293,11 +310,13 @@ async fn desktop(channel: &mut Channel, settings: &Settings) -> u16 {
         }
         pending::<()>().await
     });
-    let mut desktop = Desktop::new(settings, files_tx);
     desktop.update_displays();
 
     let (mut ws_tx, mut ws_rx) = (&mut channel.ws).split();
     let mut tick = interval(TICK);
+    let mut ping = interval(ping_interval);
+    ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut last_message = Instant::now();
     let mut sending = false;
     loop {
         if !sending {
@@ -320,6 +339,7 @@ async fn desktop(channel: &mut Channel, settings: &Settings) -> u16 {
             }
             Some(message) = desktop.media.recv() => desktop.media_message(message),
             record = receive(&mut ws_rx), if desktop.out.control.len() < MAX_CONTROL_QUEUE => {
+                last_message = Instant::now();
                 let message = match record {
                     Ok(record) => channel.from_viewer.open(record).ok_or(()),
                     Err(code) => return code,
@@ -330,6 +350,10 @@ async fn desktop(channel: &mut Channel, settings: &Settings) -> u16 {
                     Err(()) => return CLOSE_PROTOCOL,
                 }
             }
+            // After the receive branch, so a message that waits is always seen first.
+            _ = sleep_until(last_message + viewer_timeout) => return CLOSE_NORMAL,
+            // File chunks use the values from 1.
+            _ = ping.tick() => desktop.send(HostMsg::Common(Common::Ping(0))),
             Some(text) = clipboard_rx.recv() => desktop.send(HostMsg::Common(Common::Clipboard(text))),
             // Nothing else waits: `out` is empty if nothing is being sent.
             Some(message) = files_rx.recv(), if !sending && desktop.rate.has_room_for_file() => {
@@ -349,12 +373,17 @@ struct Desktop<'a> {
     stream: Option<Stream>,
     input: Option<Input>,
     files: Files,
+    list_displays: fn() -> Vec<Display>,
     displays: Vec<Display>,
     next_ping: u64,
 }
 
 impl Desktop<'_> {
-    fn new(settings: &Settings, files: mpsc::Sender<HostMsg>) -> Desktop<'_> {
+    fn new(
+        settings: &Settings,
+        files: mpsc::Sender<HostMsg>,
+        list_displays: fn() -> Vec<Display>,
+    ) -> Desktop<'_> {
         Desktop {
             settings,
             out: Outbox::default(),
@@ -364,6 +393,7 @@ impl Desktop<'_> {
             stream: None,
             input: None,
             files: Files::new(files),
+            list_displays,
             displays: Vec::new(),
             next_ping: 0,
         }
@@ -378,8 +408,22 @@ impl Desktop<'_> {
         self.send(HostMsg::Notice { code, text });
     }
 
+    fn permission_notices(&mut self, can_record: bool, can_control: bool) {
+        for (granted, name) in [
+            (can_record, "Screen Recording"),
+            (can_control, "Accessibility"),
+        ] {
+            if !granted {
+                self.send(HostMsg::Notice {
+                    code: NOTICE_PERMISSION,
+                    text: format!("{name} permission is missing. On the Mac, turn it on for expose-desk in System Settings > Privacy & Security."),
+                });
+            }
+        }
+    }
+
     fn update_displays(&mut self) {
-        let displays = display::list();
+        let displays = (self.list_displays)();
         if displays != self.displays {
             self.displays = displays.clone();
             self.send(HostMsg::Displays(displays));
@@ -667,6 +711,19 @@ mod tests {
 
     const MS: Duration = Duration::from_millis(1);
 
+    /// Files and clipboard are off, because tests run on a live desktop.
+    fn settings() -> Settings {
+        Settings {
+            server_url: String::new(),
+            password: String::new(),
+            fps: 60,
+            max_kbps: 4000,
+            audio: false,
+            files: false,
+            clipboard: false,
+        }
+    }
+
     #[test]
     fn in_flight_limit_follows_bitrate_and_round_trip_time() {
         let now = Instant::now();
@@ -755,17 +812,9 @@ mod tests {
 
     #[test]
     fn files_off_answers_requests_and_ignores_the_rest() {
-        let settings = Settings {
-            server_url: String::new(),
-            password: String::new(),
-            fps: 60,
-            max_kbps: 4000,
-            audio: false,
-            files: false,
-            clipboard: false,
-        };
+        let settings = settings();
         let (files, mut files_out) = mpsc::channel(1);
-        let mut desktop = Desktop::new(&settings, files);
+        let mut desktop = Desktop::new(&settings, files, Vec::new);
         let notice = HostMsg::Notice {
             code: NOTICE_ERROR,
             text: FILES_OFF.into(),
@@ -821,5 +870,65 @@ mod tests {
         };
         let (channel, ()) = tokio::join!(visit(host, &auth, &limits), silent);
         assert!(channel.is_none());
+    }
+
+    #[test]
+    fn one_notice_for_each_missing_permission() {
+        let settings = settings();
+        let mut desktop = Desktop::new(&settings, mpsc::channel(1).0, Vec::new);
+        desktop.permission_notices(true, true);
+        assert_eq!(desktop.out.pop(), None);
+        desktop.permission_notices(false, false);
+        for name in ["Screen Recording", "Accessibility"] {
+            match desktop.out.pop() {
+                Some(HostMsg::Notice { code, text }) => {
+                    assert_eq!(code, NOTICE_PERMISSION);
+                    assert!(text.starts_with(name));
+                }
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        assert_eq!(desktop.out.pop(), None);
+    }
+
+    /// Runs for at most 600 ms, with a ping each 50 ms and a limit of 200 ms.
+    async fn exchange_with_viewer(answers: bool) -> Option<u16> {
+        let (host, viewer) = tokio::io::duplex(4096);
+        let mut channel = Channel {
+            ws: WebSocketStream::from_raw_socket(host, Role::Server, None).await,
+            from_viewer: Cipher::new(&[1; 32]),
+            to_viewer: Cipher::new(&[2; 32]),
+        };
+        let settings = settings();
+        let (files, files_rx) = mpsc::channel(1);
+        let desktop = Desktop::new(&settings, files, Vec::new);
+        let viewer = async {
+            let mut ws = WebSocketStream::from_raw_socket(viewer, Role::Client, None).await;
+            let (mut seal, mut open) = (Cipher::new(&[1; 32]), Cipher::new(&[2; 32]));
+            while let Some(Ok(Message::Binary(record))) = ws.next().await {
+                let mut message = open.open(record.into()).unwrap();
+                assert_eq!(message[0], 0x60, "only pings");
+                if answers {
+                    message[0] = 0x61;
+                    let record = seal.seal(message);
+                    ws.send(Message::Binary(record.into())).await.unwrap();
+                }
+            }
+            pending::<u16>().await
+        };
+        let session = exchange(&mut channel, desktop, files_rx, 50 * MS, 200 * MS);
+        let both = async {
+            tokio::select! {
+                code = session => code,
+                code = viewer => code,
+            }
+        };
+        timeout(600 * MS, both).await.ok()
+    }
+
+    #[tokio::test]
+    async fn only_a_dead_viewer_is_ended() {
+        assert_eq!(exchange_with_viewer(false).await, Some(CLOSE_NORMAL));
+        assert_eq!(exchange_with_viewer(true).await, None);
     }
 }

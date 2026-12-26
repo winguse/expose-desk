@@ -52,7 +52,8 @@ pub struct Cipher {
 }
 
 impl Cipher {
-    fn new(key: &[u8]) -> Cipher {
+    /// `key` has 32 bytes.
+    pub(crate) fn new(key: &[u8]) -> Cipher {
         let key = UnboundKey::new(&AES_256_GCM, key).expect("key has 32 bytes");
         Cipher {
             key: LessSafeKey::new(key),
