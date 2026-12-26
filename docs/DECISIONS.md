@@ -18,6 +18,8 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 12 | *(technical)* `ring` for all cryptography | One crate covers the algorithms that WebCrypto also has. |
 | 13 | *(technical)* `objc2` crates for macOS APIs | Direct bindings, no Swift or C code. |
 | 14 | *(technical)* Skip frames before encoding, never after | A skipped input frame does not break the decoder, so no new keyframe is necessary. |
+| 15 | *(technical)* `expose-common` from the expose-rs repo, pinned by commit | Reuses the frame code. `expose-client` cannot be reused: it always connects to a TCP upstream. |
+| 16 | *(technical)* `qrcodegen` for QR codes | Small, no dependencies |
 
 ## Known risks
 

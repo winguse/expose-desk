@@ -1,0 +1,37 @@
+[package]
+name = "expose-desk"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "Control your Mac from any browser through an expose-rs tunnel"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[dependencies]
+block2 = "0.6.2"
+dispatch2 = "0.3.1"
+expose-common = { git = "https://github.com/winguse/expose-rs", rev = "693e0df7e7c50ae0c7eea501b5e879156d695e0b", version = "0.1.0" }
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+objc2 = "0.6.5"
+objc2-app-kit = "0.3.2"
+objc2-application-services = "0.3.2"
+objc2-audio-toolbox = "0.3.2"
+objc2-core-audio-types = "0.3.2"
+objc2-core-foundation = "0.3.2"
+objc2-core-graphics = "0.3.2"
+objc2-core-media = "0.3.2"
+objc2-core-video = "0.3.2"
+objc2-foundation = "0.3.2"
+objc2-io-kit = "0.3.2"
+objc2-screen-capture-kit = "0.3.2"
+objc2-security = "0.3.2"
+objc2-video-toolbox = "0.3.2"
+qrcodegen = "1.8.0"
+ring = "0.17.14"
+tokio = { version = "1.55.0", default-features = false, features = ["rt", "net", "io-util", "sync", "time", "macros"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "handshake", "native-tls"] }

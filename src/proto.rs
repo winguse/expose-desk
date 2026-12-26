@@ -1,0 +1,402 @@
+//! Session messages. Must agree with `spec/protocol.md` and `web/proto.js`.
+
+pub const VERSION: u8 = 1;
+pub const MAX_VIEWER_RECORD: usize = 1 << 20;
+pub const MAX_HOST_RECORD: usize = 8 << 20;
+pub const MAX_CLIPBOARD: usize = 512 << 10;
+pub const MAX_FILE_CHUNK: usize = 64 << 10;
+
+pub const CODEC_H264: u8 = 1;
+pub const CODEC_HEVC: u8 = 2;
+pub const CODEC_HEVC_HDR: u8 = 4;
+
+pub const AUDIO_OPUS: u8 = 1;
+pub const AUDIO_AAC: u8 = 2;
+
+pub const NOTICE_INFO: u8 = 1;
+pub const NOTICE_ERROR: u8 = 2;
+pub const NOTICE_PERMISSION: u8 = 3;
+
+pub const CLOSE_PROTOCOL: u16 = 4000;
+pub const CLOSE_PASSWORD: u16 = 4001;
+pub const CLOSE_REPLACED: u16 = 4002;
+pub const CLOSE_BY_HOST: u16 = 4003;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StreamRequest {
+    pub display: u32,
+    pub max_w: u16,
+    pub max_h: u16,
+    pub fps: u8,
+    pub codecs: u8,
+    pub max_kbps: u32,
+    pub audio: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Display {
+    pub id: u32,
+    pub w: u16,
+    pub h: u16,
+    pub main: bool,
+    pub is_virtual: bool,
+    pub name: String,
+}
+
+/// Messages that both sides can send.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Common {
+    Clipboard(String),
+    FileBegin { id: u32, size: u64, name: String },
+    FileChunk { id: u32, data: Vec<u8> },
+    FileEnd { id: u32 },
+    FileCancel { id: u32 },
+    FileAck { id: u32, received: u64 },
+    Ping(u64),
+    Pong(u64),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ViewerMsg {
+    StreamRequest(StreamRequest),
+    FrameAck {
+        frame: u32,
+        decode_queue: u8,
+    },
+    KeyframeRequest,
+    PointerMove {
+        x: u16,
+        y: u16,
+    },
+    PointerButton {
+        button: u8,
+        down: bool,
+        clicks: u8,
+        x: u16,
+        y: u16,
+    },
+    Scroll {
+        dx: i16,
+        dy: i16,
+    },
+    Key {
+        keycode: u16,
+        down: bool,
+    },
+    Text(String),
+    ReleaseAll,
+    FileRequest,
+    VirtualDisplayAdd {
+        w: u16,
+        h: u16,
+        fps: u8,
+        hidpi: bool,
+    },
+    VirtualDisplayRemove {
+        display: u32,
+    },
+    Common(Common),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum HostMsg {
+    Displays(Vec<Display>),
+    VideoConfig {
+        codec: u8,
+        display: u32,
+        w: u16,
+        h: u16,
+        fps: u8,
+        description: Vec<u8>,
+    },
+    VideoFrame {
+        frame: u32,
+        time: u64,
+        key: bool,
+        data: Vec<u8>,
+    },
+    AudioConfig {
+        codec: u8,
+        rate: u32,
+        channels: u8,
+        description: Vec<u8>,
+    },
+    AudioFrame {
+        time: u64,
+        data: Vec<u8>,
+    },
+    Notice {
+        code: u8,
+        text: String,
+    },
+    Common(Common),
+}
+
+struct Reader<'a>(&'a [u8]);
+
+impl<'a> Reader<'a> {
+    fn bytes<const N: usize>(&mut self) -> Option<[u8; N]> {
+        let (head, tail) = self.0.split_first_chunk::<N>()?;
+        self.0 = tail;
+        Some(*head)
+    }
+    fn u8(&mut self) -> Option<u8> {
+        self.bytes().map(u8::from_be_bytes)
+    }
+    fn bool(&mut self) -> Option<bool> {
+        self.u8().map(|v| v != 0)
+    }
+    fn u16(&mut self) -> Option<u16> {
+        self.bytes().map(u16::from_be_bytes)
+    }
+    fn i16(&mut self) -> Option<i16> {
+        self.bytes().map(i16::from_be_bytes)
+    }
+    fn u32(&mut self) -> Option<u32> {
+        self.bytes().map(u32::from_be_bytes)
+    }
+    fn u64(&mut self) -> Option<u64> {
+        self.bytes().map(u64::from_be_bytes)
+    }
+    fn rest(&mut self) -> &'a [u8] {
+        std::mem::take(&mut self.0)
+    }
+    fn text(&mut self) -> Option<String> {
+        std::str::from_utf8(self.rest()).ok().map(str::to_owned)
+    }
+}
+
+/// `Ok(None)` is an unknown type, which the caller ignores. `Err(())` is an invalid body.
+#[allow(clippy::result_unit_err)]
+pub fn decode_viewer(msg: &[u8]) -> Result<Option<ViewerMsg>, ()> {
+    let mut r = Reader(msg);
+    let kind = r.u8().ok_or(())?;
+    if !matches!(kind, 0x10..=0x12 | 0x20..=0x25 | 0x30 | 0x40..=0x44 | 0x46 | 0x50 | 0x51 | 0x60 | 0x61)
+    {
+        return Ok(None);
+    }
+    let msg = decode_known(kind, &mut r).ok_or(())?;
+    if r.0.is_empty() {
+        Ok(Some(msg))
+    } else {
+        Err(())
+    }
+}
+
+fn decode_known(kind: u8, r: &mut Reader) -> Option<ViewerMsg> {
+    use ViewerMsg::*;
+    Some(match kind {
+        0x10 => StreamRequest(self::StreamRequest {
+            display: r.u32()?,
+            max_w: r.u16()?,
+            max_h: r.u16()?,
+            fps: r.u8()?,
+            codecs: r.u8()?,
+            max_kbps: r.u32()?,
+            audio: r.bool()?,
+        }),
+        0x11 => FrameAck {
+            frame: r.u32()?,
+            decode_queue: r.u8()?,
+        },
+        0x12 => KeyframeRequest,
+        0x20 => PointerMove {
+            x: r.u16()?,
+            y: r.u16()?,
+        },
+        0x21 => PointerButton {
+            button: r.u8()?,
+            down: r.bool()?,
+            clicks: r.u8()?,
+            x: r.u16()?,
+            y: r.u16()?,
+        },
+        0x22 => Scroll {
+            dx: r.i16()?,
+            dy: r.i16()?,
+        },
+        0x23 => Key {
+            keycode: r.u16()?,
+            down: r.bool()?,
+        },
+        0x24 => Text(r.text()?),
+        0x25 => ReleaseAll,
+        0x46 => FileRequest,
+        0x50 => VirtualDisplayAdd {
+            w: r.u16()?,
+            h: r.u16()?,
+            fps: r.u8()?,
+            hidpi: r.bool()?,
+        },
+        0x51 => VirtualDisplayRemove { display: r.u32()? },
+        0x30 if r.0.len() <= MAX_CLIPBOARD => Common(self::Common::Clipboard(r.text()?)),
+        0x40 => Common(self::Common::FileBegin {
+            id: r.u32()?,
+            size: r.u64()?,
+            name: r.text()?,
+        }),
+        0x41 if r.0.len() <= 4 + MAX_FILE_CHUNK => Common(self::Common::FileChunk {
+            id: r.u32()?,
+            data: r.rest().to_vec(),
+        }),
+        0x42 => Common(self::Common::FileEnd { id: r.u32()? }),
+        0x43 => Common(self::Common::FileCancel { id: r.u32()? }),
+        0x44 => Common(self::Common::FileAck {
+            id: r.u32()?,
+            received: r.u64()?,
+        }),
+        0x60 => Common(self::Common::Ping(r.u64()?)),
+        0x61 => Common(self::Common::Pong(r.u64()?)),
+        _ => return None,
+    })
+}
+
+macro_rules! put {
+    ($kind:expr $(, $part:expr)*) => {{
+        let mut out: Vec<u8> = vec![$kind];
+        $(out.extend_from_slice($part.as_ref());)*
+        out
+    }};
+}
+
+impl HostMsg {
+    pub fn encode(&self) -> Vec<u8> {
+        match self {
+            HostMsg::Displays(list) => {
+                let mut out = vec![0x80, list.len() as u8];
+                for d in list {
+                    let mut n = d.name.len().min(255);
+                    while !d.name.is_char_boundary(n) {
+                        n -= 1;
+                    }
+                    out.extend_from_slice(&d.id.to_be_bytes());
+                    out.extend_from_slice(&d.w.to_be_bytes());
+                    out.extend_from_slice(&d.h.to_be_bytes());
+                    out.push(d.main as u8 | (d.is_virtual as u8) << 1);
+                    out.push(n as u8);
+                    out.extend_from_slice(&d.name.as_bytes()[..n]);
+                }
+                out
+            }
+            HostMsg::VideoConfig {
+                codec,
+                display,
+                w,
+                h,
+                fps,
+                description,
+            } => put!(
+                0x81,
+                [*codec],
+                display.to_be_bytes(),
+                w.to_be_bytes(),
+                h.to_be_bytes(),
+                [*fps],
+                description
+            ),
+            HostMsg::VideoFrame {
+                frame,
+                time,
+                key,
+                data,
+            } => {
+                put!(
+                    0x82,
+                    frame.to_be_bytes(),
+                    time.to_be_bytes(),
+                    [*key as u8],
+                    data
+                )
+            }
+            HostMsg::AudioConfig {
+                codec,
+                rate,
+                channels,
+                description,
+            } => {
+                put!(0x83, [*codec], rate.to_be_bytes(), [*channels], description)
+            }
+            HostMsg::AudioFrame { time, data } => put!(0x84, time.to_be_bytes(), data),
+            HostMsg::Notice { code, text } => put!(0x8F, [*code], text),
+            HostMsg::Common(c) => match c {
+                Common::Clipboard(text) => put!(0x30, text),
+                Common::FileBegin { id, size, name } => {
+                    put!(0x40, id.to_be_bytes(), size.to_be_bytes(), name)
+                }
+                Common::FileChunk { id, data } => put!(0x41, id.to_be_bytes(), data),
+                Common::FileEnd { id } => put!(0x42, id.to_be_bytes()),
+                Common::FileCancel { id } => put!(0x43, id.to_be_bytes()),
+                Common::FileAck { id, received } => {
+                    put!(0x44, id.to_be_bytes(), received.to_be_bytes())
+                }
+                Common::Ping(v) => put!(0x60, v.to_be_bytes()),
+                Common::Pong(v) => put!(0x61, v.to_be_bytes()),
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_pointer_button() {
+        assert_eq!(
+            decode_viewer(&[0x21, 2, 1, 2, 0x01, 0x02, 0xff, 0xff]),
+            Ok(Some(ViewerMsg::PointerButton {
+                button: 2,
+                down: true,
+                clicks: 2,
+                x: 0x0102,
+                y: 0xffff
+            }))
+        );
+    }
+
+    #[test]
+    fn unknown_type_is_ignored_and_bad_body_is_an_error() {
+        assert_eq!(decode_viewer(&[0x7f, 1, 2]), Ok(None));
+        assert_eq!(decode_viewer(&[]), Err(()));
+        assert_eq!(decode_viewer(&[0x20, 0]), Err(()));
+        assert_eq!(decode_viewer(&[0x12, 0]), Err(()));
+        assert_eq!(decode_viewer(&[0x24, 0xff]), Err(()));
+    }
+
+    #[test]
+    fn encodes_displays() {
+        let msg = HostMsg::Displays(vec![Display {
+            id: 1,
+            w: 1920,
+            h: 1080,
+            main: true,
+            is_virtual: true,
+            name: "A".into(),
+        }]);
+        assert_eq!(
+            msg.encode(),
+            [0x80, 1, 0, 0, 0, 1, 0x07, 0x80, 0x04, 0x38, 3, 1, b'A']
+        );
+    }
+
+    #[test]
+    fn common_messages_match_in_both_directions() {
+        for c in [
+            Common::Clipboard("hé".into()),
+            Common::FileBegin {
+                id: 1,
+                size: 2,
+                name: "a.txt".into(),
+            },
+            Common::FileChunk {
+                id: 1,
+                data: vec![1, 2, 3],
+            },
+            Common::FileAck { id: 1, received: 9 },
+            Common::Ping(7),
+        ] {
+            let bytes = HostMsg::Common(c.clone()).encode();
+            assert_eq!(decode_viewer(&bytes), Ok(Some(ViewerMsg::Common(c))));
+        }
+    }
+}
