@@ -62,7 +62,14 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
 .up #bar, .up .panel { top: auto; bottom: 100%; }
 .panel h2 { margin: 0; font-size: 15px; }
 .panel fieldset { border: 1px solid var(--line); border-radius: 6px; display: grid; gap: 8px; }
-.panel select { max-width: 100%; }
+/* The full width of a phone. A long display name must not make the panel wider. */
+#settings {
+  width: min(960px, calc(100vw - 12px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  grid-template-columns: minmax(0, 1fr); overflow-x: hidden;
+}
+#settings label:has(select) { display: flex; align-items: center; gap: 8px; }
+#settings select { flex: 1; min-width: 0; text-overflow: ellipsis; }
+#settings fieldset { min-width: 0; }
 .panel small { opacity: .7; margin-top: -6px; }
 .shortcuts { grid-template-columns: 1fr 1fr; }
 .shortcuts h2 { grid-column: 1 / -1; }
