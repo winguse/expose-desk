@@ -9,17 +9,17 @@ use objc2::{rc::Retained, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::*;
 use objc2_core_foundation::*;
 use objc2_core_graphics::*;
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSPoint, NSRect, NSString};
 use std::{
     cell::{Cell, OnceCell, RefCell},
-    ffi::{c_char, c_int, c_void},
+    ffi::{c_char, c_int, c_void, CStr},
     ptr::{null_mut, NonNull},
     sync::{
         atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
         mpsc, Mutex,
     },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 /// `input` puts this in its events, so that they are not blocked.
@@ -28,6 +28,8 @@ const ESCAPE: i64 = 53;
 const HOLD: Duration = Duration::from_secs(3);
 /// Seconds between looks at the Esc key, the displays and the lock state.
 const POLL: f64 = 0.25;
+/// How long the text stays after a person touches the Mac, and how long it stays in one place.
+const SHOW: Duration = Duration::from_secs(10);
 
 static ON: AtomicBool = AtomicBool::new(false);
 static EXITS: AtomicU32 = AtomicU32::new(0);
@@ -70,6 +72,8 @@ pub fn set(on: bool) -> Result<(), String> {
 struct Tap {
     port: OnceCell<CFRetained<CFMachPort>>,
     escape_since: Cell<Option<Instant>>,
+    /// The last event from a person at the Mac.
+    touched: Cell<Instant>,
 }
 
 /// Runs until `ON` is false or the Mac is locked.
@@ -77,6 +81,7 @@ fn run(lock: LockFunction, started: mpsc::Sender<Result<(), String>>) {
     let tap = Tap {
         port: OnceCell::new(),
         escape_since: Cell::new(None),
+        touched: Cell::new(Instant::now()),
     };
     // SAFETY: `tap` lives longer than the port, and the callback runs only in the run loop of this
     // thread. The callback has the correct type.
@@ -105,6 +110,7 @@ fn run(lock: LockFunction, started: mpsc::Sender<Result<(), String>>) {
 
     // The Mac must not lock itself, or the viewer could not use it again.
     let _awake = Awake::start();
+    let mut backlight = Backlight::new();
     let mut screens = screens();
     cover(screens.clone());
     ON.store(true, Relaxed);
@@ -113,9 +119,14 @@ fn run(lock: LockFunction, started: mpsc::Sender<Result<(), String>>) {
     while is_on() {
         CFRunLoop::run_in_mode(mode, POLL, false);
         let left = tap.escape_since.get().map(|t| seconds_left(t.elapsed()));
-        if left != shown {
-            shown = left;
-            show(left);
+        let text = (tap.touched.get().elapsed() < SHOW).then(|| (message(left), place()));
+        if shown.as_ref() != Some(&text) {
+            match text {
+                Some(_) => backlight.restore(),
+                None => backlight.off(),
+            }
+            show(text.clone());
+            shown = Some(text);
         }
         if left == Some(0) {
             tap.escape_since.set(None);
@@ -130,9 +141,11 @@ fn run(lock: LockFunction, started: mpsc::Sender<Result<(), String>>) {
         if now != screens {
             screens = now;
             cover(screens.clone());
+            shown = None;
         }
     }
     port.invalidate();
+    backlight.restore();
     cover(Vec::new());
     ON.store(false, Relaxed);
 }
@@ -156,6 +169,7 @@ unsafe extern "C-unwind" fn on_event(
     }
     // SAFETY: the event is valid during the callback.
     if is_blocked(kind, unsafe { event.as_ref() }, &tap.escape_since) {
+        tap.touched.set(Instant::now());
         null_mut()
     } else {
         event.as_ptr()
@@ -186,21 +200,101 @@ fn seconds_left(held: Duration) -> u64 {
 
 type LockFunction = unsafe extern "C" fn() -> c_int;
 
-/// A private function that locks the Mac immediately.
-fn lock_function() -> Option<LockFunction> {
+/// A function of a private framework, if this macOS has it.
+fn private_function(library: &CStr, name: &CStr) -> Option<NonNull<c_void>> {
     extern "C" {
         fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
         fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
     }
     const RTLD_LAZY: c_int = 1;
-    let path = c"/System/Library/PrivateFrameworks/login.framework/Versions/Current/login";
-    // SAFETY: the function has no arguments and returns an int.
+    // SAFETY: the strings end with a zero, and `dlsym` gets a valid library.
     unsafe {
-        let library = NonNull::new(dlopen(path.as_ptr(), RTLD_LAZY))?;
-        let f = dlsym(library.as_ptr(), c"SACLockScreenImmediate".as_ptr());
-        Some(std::mem::transmute::<NonNull<c_void>, LockFunction>(
-            NonNull::new(f)?,
-        ))
+        let library = NonNull::new(dlopen(library.as_ptr(), RTLD_LAZY))?;
+        NonNull::new(dlsym(library.as_ptr(), name.as_ptr()))
+    }
+}
+
+/// Locks the Mac immediately.
+fn lock_function() -> Option<LockFunction> {
+    let f = private_function(
+        c"/System/Library/PrivateFrameworks/login.framework/Versions/Current/login",
+        c"SACLockScreenImmediate",
+    )?;
+    // SAFETY: the function has no arguments and returns an int.
+    Some(unsafe { std::mem::transmute::<NonNull<c_void>, LockFunction>(f) })
+}
+
+type GetBrightness = unsafe extern "C" fn(u32, *mut f32) -> c_int;
+type SetBrightness = unsafe extern "C" fn(u32, f32) -> c_int;
+
+/// The brightness of the built-in display and of Apple displays. macOS cannot control the others.
+struct Backlight {
+    functions: Option<(GetBrightness, SetBrightness)>,
+    /// The displays that are off, and their brightness before that.
+    dark: Vec<(u32, f32)>,
+}
+
+impl Backlight {
+    fn new() -> Backlight {
+        let library =
+            c"/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices";
+        let get = private_function(library, c"DisplayServicesGetBrightness");
+        let set = private_function(library, c"DisplayServicesSetBrightness");
+        // SAFETY: the types are those of the functions.
+        let functions = get.zip(set).map(|(get, set)| unsafe {
+            (
+                std::mem::transmute::<NonNull<c_void>, GetBrightness>(get),
+                std::mem::transmute::<NonNull<c_void>, SetBrightness>(set),
+            )
+        });
+        Backlight {
+            functions,
+            dark: Vec::new(),
+        }
+    }
+
+    fn off(&mut self) {
+        let Some((_, set)) = self.functions else {
+            return;
+        };
+        for (id, brightness) in self.read() {
+            // A display that is dark already keeps its first saved value.
+            // SAFETY: the function accepts each id.
+            if brightness > 0.0 && unsafe { set(id, 0.0) } == 0 {
+                self.dark.retain(|d| d.0 != id);
+                self.dark.push((id, brightness));
+            }
+        }
+    }
+
+    fn restore(&mut self) {
+        let Some((_, set)) = self.functions else {
+            return;
+        };
+        for (id, brightness) in self.dark.drain(..) {
+            // SAFETY: the function accepts each id.
+            unsafe { set(id, brightness) };
+        }
+    }
+
+    /// Also reads displays that mirror another one.
+    fn read(&self) -> Vec<(u32, f32)> {
+        let Some((get, _)) = self.functions else {
+            return Vec::new();
+        };
+        let mut ids = [0; 32];
+        let mut count = 0;
+        // SAFETY: `ids` has the given size.
+        unsafe { CGGetOnlineDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count) };
+        let brightness = |&id: &u32| {
+            let mut value = 0.0;
+            // SAFETY: `value` is valid during the call.
+            (unsafe { get(id, &mut value) } == 0).then_some((id, value))
+        };
+        ids[..count as usize]
+            .iter()
+            .filter_map(brightness)
+            .collect()
     }
 }
 
@@ -241,14 +335,37 @@ thread_local! {
         const { RefCell::new(Vec::new()) };
 }
 
-/// Shows how long a person must still hold Esc. `None`: Esc is not down.
-fn show(left: Option<u64>) {
+/// Shows the text at a place, or hides it.
+fn show(text: Option<(String, (f64, f64))>) {
     DispatchQueue::main().exec_async(move || {
-        let text = NSString::from_str(&message(left));
-        COVER.with_borrow(|c| c.iter().for_each(|(_, label)| label.setStringValue(&text)));
+        COVER.with_borrow(|cover| {
+            for (window, label) in cover {
+                label.setHidden(text.is_none());
+                let Some((text, (x, y))) = &text else {
+                    continue;
+                };
+                label.setStringValue(&NSString::from_str(text));
+                label.sizeToFit();
+                let (all, own) = (window.frame().size, label.frame().size);
+                label.setFrameOrigin(NSPoint::new(
+                    (all.width - own.width) * x,
+                    (all.height - own.height) * y,
+                ));
+            }
+        });
     });
 }
 
+/// Where the text is now, from 0 to 1 on each axis. It changes, because a text that is always in
+/// one place can damage a screen.
+fn place() -> (f64, f64) {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let step = (now.unwrap_or_default().as_secs() / SHOW.as_secs()) as f64;
+    // These factors give steps that cover the full screen.
+    ((step * 0.7549).fract(), (step * 0.5698).fract())
+}
+
+/// `left`: seconds that a person must still hold Esc. `None`: Esc is not down.
 fn message(left: Option<u64>) -> String {
     let line = match left {
         None => format!("Hold Esc for {} seconds to lock it.", HOLD.as_secs()),
@@ -303,17 +420,10 @@ fn black_window(
             | NSWindowCollectionBehavior::FullScreenAuxiliary
             | NSWindowCollectionBehavior::IgnoresCycle,
     );
-    let label = NSTextField::labelWithString(&NSString::from_str(&message(None)), mtm);
+    let label = NSTextField::labelWithString(&NSString::new(), mtm);
     label.setTextColor(Some(&NSColor::grayColor()));
     label.setFont(Some(&NSFont::systemFontOfSize(20.0)));
     label.setAlignment(NSTextAlignment::Center);
-    label.sizeToFit();
-    // The full width, because the text changes.
-    let height = label.frame().size.height;
-    label.setFrame(NSRect::new(
-        NSPoint::new(0.0, (frame.size.height - height) / 2.0),
-        NSSize::new(frame.size.width, height),
-    ));
     if let Some(content) = window.contentView() {
         content.addSubview(&label);
     }
@@ -363,6 +473,26 @@ mod tests {
             [at(0), at(1), at(2000), at(2999), at(3000), at(9000)],
             [3, 3, 1, 1, 0, 0]
         );
+    }
+
+    #[test]
+    fn text_place_is_on_the_screen() {
+        let (x, y) = place();
+        assert!((0.0..1.0).contains(&x) && (0.0..1.0).contains(&y));
+    }
+
+    /// Sets the brightness that the displays have already.
+    #[test]
+    fn restores_the_brightness() {
+        let mut backlight = Backlight::new();
+        assert!(backlight.functions.is_some());
+        let before = backlight.read();
+        backlight.dark = before.clone();
+        backlight.restore();
+        assert!(backlight.dark.is_empty());
+        for ((_, new), (_, old)) in backlight.read().iter().zip(&before) {
+            assert!((new - old).abs() < 0.02, "{new} {old}");
+        }
     }
 
     /// Finds the function, but does not call it.

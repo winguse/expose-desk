@@ -5,6 +5,7 @@ pub mod preview;
 use super::engine::Snapshot;
 use crate::config::{self, Kind, Values, KEYS};
 use crate::control::{Call, Request};
+use crate::privacy;
 use crate::tunnel::TunnelState;
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
@@ -174,6 +175,8 @@ define_class!(
             if let Some(network) = self.ivars().network.take() {
                 let _ = network.join();
             }
+            // Puts the brightness back.
+            let _ = privacy::set(false);
         }
     }
 

@@ -28,6 +28,7 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 22 | *(technical)* The viewer draws a small dot at the pointer position while a finger moves it | The pointer in the video is late by the network delay. |
 | 23 | The privacy screen stays on after a disconnect | Owner decision. The Mac stays protected and available. |
 | 24 | *(technical)* The privacy screen lets only marked events pass | The input of the viewer goes through the same event path as the real keyboard. |
+| 25 | The privacy screen is dark until a person touches the Mac | Owner request: no text that is always in one place, and less power. A display that sleeps cannot be captured, so only the backlight goes off. |
 
 ## Known risks
 
