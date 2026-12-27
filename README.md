@@ -35,8 +35,7 @@ make run
 
 ## Release
 
-Set `version` in `Cargo.toml`, commit it, then push a tag with the same version, for example `v0.1.0`.
-GitHub Actions builds the app and makes the release.
+Push a tag, for example `v0.1.0`. GitHub Actions builds the app with that version and makes the release.
 
 ## Security limit
 

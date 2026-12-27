@@ -14,8 +14,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Check that the tag is the version of the app
-        run: grep -qxF "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - name: Set the version of the app from the tag
+        run: sed -i '' "s/^version = .*/version = \"${GITHUB_REF_NAME#v}\"/" Cargo.toml
 
       - name: Build
         run: |
