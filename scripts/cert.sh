@@ -6,7 +6,6 @@ name="expose-desk local"
 keychain=$(security login-keychain | tr -d ' "')
 
 if security find-certificate -c "$name" "$keychain" >/dev/null 2>&1; then
-  echo "The certificate \"$name\" is already there."
   exit
 fi
 tmp=$(mktemp -d)
@@ -32,4 +31,5 @@ security import "$tmp/p12" -k "$keychain" -f pkcs12 -P x -T /usr/bin/codesign
 for service in ScreenCapture Accessibility; do
   tccutil reset $service io.github.winguse.expose-desk
 done
+touch "$(dirname "$0")/bundle.sh" # the next build must sign again
 echo "Made the certificate \"$name\". Allow the permissions one last time after the next build."

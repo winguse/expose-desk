@@ -26,7 +26,7 @@ System Settings > Privacy & Security > Open Anyway.
 ## Build and run
 
 ```sh
-make cert     # one time: macOS then keeps the permissions of the app after a new build
+make cert     # one time (`make run` also does it): macOS then keeps the permissions after a new build
 make bundle
 dist/expose-desk.app/Contents/MacOS/expose-desk config set server -   # paste wss://host/token, Return, Ctrl-D
 make run

@@ -9,15 +9,15 @@ help: ## Show this list
 
 cert: ## Make a certificate one time, so that new builds keep the macOS permissions
 	./scripts/cert.sh
-	@touch scripts/bundle.sh # the next build must sign again
 
 bundle: $(BIN) ## Build dist/expose-desk.app (set SIGN_IDENTITY to sign it)
 
-# Rebuilds only after a change, because without `make cert` a new build loses the macOS permissions.
+# Rebuilds only after a change, because a new build without the certificate loses the macOS permissions.
 $(BIN): $(SRC)
 	./scripts/bundle.sh
 
-run: bundle ## Build, restart the app, show the link and QR code (options: ARGS="--fps 30")
+run: cert ## Build, restart the app, show the link and QR code (options: ARGS="--fps 30")
+	@$(MAKE) bundle # after the certificate is there
 	@$(BIN) stop 2>/dev/null; for i in $$(seq 50); do pgrep -qx expose-desk || break; sleep 0.1; done
 	$(BIN) start $(ARGS)
 
