@@ -42,6 +42,15 @@ The next build uses it.
 
 Push a tag, for example `v0.1.0`. GitHub Actions builds the app with that version and makes the release.
 
+To sign the releases, so that updates keep the macOS permissions: in Keychain Access > My Certificates, export the
+certificate as a `.p12` file with a password. Then add it to the repo:
+
+```sh
+base64 -i cert.p12 | gh secret set SIGN_CERT
+gh secret set SIGN_CERT_PASSWORD   # asks for the password of the file
+rm cert.p12
+```
+
 ## Security limit
 
 The server delivers the web page. It cannot read a session passively, but a hacked server

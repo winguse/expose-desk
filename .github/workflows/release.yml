@@ -17,6 +17,26 @@ jobs:
       - name: Set the version of the app from the tag
         run: sed -i '' "s/^version = .*/version = \"${GITHUB_REF_NAME#v}\"/" Cargo.toml
 
+      - name: Import the certificate
+        env:
+          CERT: ${{ secrets.SIGN_CERT }}
+          CERT_PASSWORD: ${{ secrets.SIGN_CERT_PASSWORD }}
+        run: |
+          [ -n "$CERT" ] || { echo "No SIGN_CERT secret: ad-hoc signature"; exit 0; }
+          keychain=$RUNNER_TEMP/sign.keychain-db
+          password=$(uuidgen)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings "$keychain" # no automatic lock
+          security unlock-keychain -p "$password" "$keychain"
+          echo "$CERT" | base64 -D > "$RUNNER_TEMP/cert"
+          security import "$RUNNER_TEMP/cert" -k "$keychain" -f pkcs12 -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/cert"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          identity=$(security find-identity -p codesigning "$keychain" | awk '/ 1\) / { print $2; exit }')
+          [ -n "$identity" ] || { echo "SIGN_CERT has no private key"; exit 1; }
+          echo "SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+
       - name: Build
         run: |
           rustup update stable --no-self-update

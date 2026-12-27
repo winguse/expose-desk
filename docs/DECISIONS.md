@@ -30,7 +30,7 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 24 | *(technical)* The privacy screen lets only marked events pass | The input of the viewer goes through the same event path as the real keyboard. |
 | 25 | The privacy screen is dark until a person touches the Mac | Owner request: no text that is always in one place, and less power. A display that sleeps cannot be captured, so only the backlight goes off. |
 | 26 | *(technical)* The privacy screen puts external displays in standby over DDC/CI | Tested on a Dell S2722QC: macOS does not notice it, so the windows and the picture for the viewer stay. A display without this command is disabled with a private function, but only while Fit screen replaces it, because macOS would move its windows. |
-| 27 | A `v*` tag builds a GitHub release | Owner request. Apple Silicon only, ad-hoc signed. |
+| 27 | A `v*` tag builds a GitHub release | Owner request. Apple Silicon only. Signed with the certificate in the `SIGN_CERT` secret, or ad-hoc. No notarization. |
 | 28 | The random password stays until the user makes a new one | Owner request. A saved link or home screen app continues to work. |
 | 29 | The QR code contains a one-time code that is valid for 30 seconds | Owner request. A photo of the screen must not give permanent access. |
 | 30 | The password page can scan the QR code | Owner request. A home screen app does not get the link from the camera app of the phone. |
@@ -46,5 +46,5 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 
 - **HDR:** browser display of HDR through WebCodecs is uncertain. Test before building.
 - **Virtual display:** private Apple API. A macOS update can break it. Not possible in the Mac App Store.
-- **Permissions:** macOS connects permissions to the code signature. Ad-hoc signed builds lose them after each rebuild. `make cert` makes a local certificate against this. The Keychain still asks after each build, because it keeps the hash of each build without a certificate from Apple. With an Apple Development certificate it keeps the team. The GitHub releases are still ad-hoc signed.
+- **Permissions:** macOS connects permissions to the code signature. Ad-hoc signed builds lose them after each rebuild. `make cert` makes a local certificate against this. The Keychain still asks after each build, because it keeps the hash of each build without a certificate from Apple. With an Apple Development certificate it keeps the team. The GitHub releases are ad-hoc signed without the `SIGN_CERT` secret.
 - **Packet loss:** TCP stops all later data until the lost packet arrives. Expect lag spikes on bad networks.
