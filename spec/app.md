@@ -49,10 +49,33 @@ A saved change also replaces the option for that key, and restarts the session.
 
 ## Window
 
-- Status: tunnel state and "viewer connected", with a **Disconnect** button.
-- QR code, link and **Copy** button. The link and QR code are hidden until the user selects **Show**, because both contain the secret.
-- Settings form for the table above.
-- Permissions: Screen Recording and Accessibility, with a button that opens System Settings.
+It has a fixed width. All text is available to VoiceOver.
 
-The menu bar item shows if a viewer is connected. Its menu has Open, Disconnect and Quit.
+- Status: a colored symbol, the state, and the last error or a short help text. **Disconnect Viewer** is visible only with a viewer.
+- Link: QR code, link, **Show** and **Copy**. The link and QR code are hidden until the user selects **Show**, because both contain the secret.
+- Settings: a form for the table above. It shows the values in use, also those from `start`. **Save** saves only the changed values, and starts the tunnel if it is stopped. A value that is not valid shows an error next to **Save**.
+- Server URL: the token is masked, for example `wss://host/••••••/domain`, and the field is read-only. **Show** shows the full URL and permits changes. **Hide** drops a change that is not saved.
+- Permissions: Screen Recording and Accessibility, each with its state and a button that opens the correct System Settings page.
+
+Without a server, the state is "Server not set", the window tells the user what to enter, and the server field is empty and editable.
+
+Text that the user copies from a field, and the link from **Copy**, have the concealed marker for clipboard managers.
+`cargo run --example window_shot -- <folder>` draws the window into PNG files without showing it.
+
+## Menu bar
+
+The symbol has a different shape for each state. Its tooltip and accessibility label contain the state.
+
+| State | Symbol |
+|---|---|
+| Stopped, Server not set | warning triangle |
+| Connecting | three dots in a circle |
+| Online, no viewer | display |
+| Viewer connected | eye |
+
+The menu has the state, Copy Link, Disconnect Viewer (enabled only with a viewer), Open Window and Quit.
 Closing the window does not stop the app.
+
+## Icon
+
+The source is `packaging/icon.svg`. `packaging/icon.sh` makes `packaging/AppIcon.icns` and `web/icon.png` from it. The results are in git.

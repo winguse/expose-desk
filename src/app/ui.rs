@@ -1,8 +1,11 @@
 //! Menu bar item and window. See "Window" in `spec/app.md`.
 
+pub mod preview;
+
 use super::engine::Snapshot;
 use crate::config::{self, Kind, Values, KEYS};
 use crate::control::{Call, Request};
+use crate::tunnel::TunnelState;
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
@@ -21,24 +24,35 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::thread::JoinHandle;
 use tokio::sync::mpsc::UnboundedSender;
 
-const WIDTH: f64 = 320.0;
+/// Width of the text fields.
+const FIELD: f64 = 330.0;
+/// Width and height of the QR code.
+const QR: f64 = 280.0;
+/// Index of the server in `KEYS`. This field shows a masked value.
+const SERVER: usize = 0;
+const STOPPED: &str = "exclamationmark.triangle";
 
 struct Ui {
     window: Retained<NSWindow>,
     content: Retained<NSStackView>,
+    symbol: Retained<NSImageView>,
     status: Retained<NSTextField>,
+    detail: Retained<NSTextField>,
     disconnect: Retained<NSButton>,
-    error: Retained<NSTextField>,
     qr: Retained<NSImageView>,
     link: Retained<NSTextField>,
     show: Retained<NSButton>,
     copy: Retained<NSButton>,
     /// Same order as `KEYS`. On/off settings are check boxes.
     fields: Vec<Field>,
-    screen: Retained<NSTextField>,
-    control: Retained<NSTextField>,
-    item: Retained<NSStatusItem>,
+    show_server: Retained<NSButton>,
+    /// Why the last Save was rejected.
+    invalid: Retained<NSTextField>,
+    screen: Permission,
+    control: Permission,
+    menu: Retained<NSMenu>,
     menu_status: Retained<NSMenuItem>,
+    menu_copy: Retained<NSMenuItem>,
     menu_disconnect: Retained<NSMenuItem>,
 }
 
@@ -47,12 +61,37 @@ enum Field {
     Check(Retained<NSButton>),
 }
 
+struct Permission {
+    symbol: Retained<NSImageView>,
+    detail: Retained<NSTextField>,
+}
+
+impl Permission {
+    fn show(&self, allowed: bool, missing: &str) {
+        let (symbol, color, text) = if allowed {
+            (
+                "checkmark.circle.fill",
+                NSColor::systemGreenColor(),
+                "Allowed",
+            )
+        } else {
+            ("xmark.circle.fill", NSColor::systemRedColor(), missing)
+        };
+        self.symbol.setImage(symbol_image(symbol, 18.0).as_deref());
+        self.symbol.setContentTintColor(Some(&color));
+        self.detail.setStringValue(&NSString::from_str(text));
+    }
+}
+
 struct Ivars {
     calls: UnboundedSender<Call>,
     network: RefCell<Option<JoinHandle<()>>>,
     ui: OnceCell<Ui>,
+    item: OnceCell<Retained<NSStatusItem>>,
+    editor: OnceCell<Retained<Editor>>,
     snapshot: RefCell<Snapshot>,
     link_shown: Cell<bool>,
+    server_shown: Cell<bool>,
     background: bool,
 }
 
@@ -67,17 +106,7 @@ pub fn start(
     network: JoinHandle<()>,
     background: bool,
 ) {
-    let ivars = Ivars {
-        calls,
-        network: RefCell::new(Some(network)),
-        ui: OnceCell::new(),
-        snapshot: RefCell::default(),
-        link_shown: Cell::new(false),
-        background,
-    };
-    let this = Delegate::alloc(mtm).set_ivars(ivars);
-    // SAFETY: this is the correct signature of `init`.
-    let delegate: Retained<Delegate> = unsafe { msg_send![super(this), init] };
+    let delegate = Delegate::new(mtm, calls, Some(network), background);
     let app = NSApplication::sharedApplication(mtm);
     app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
     DELEGATE.with(|d| d.set(delegate).ok());
@@ -117,7 +146,14 @@ define_class!(
         #[unsafe(method(applicationDidFinishLaunching:))]
         fn did_finish_launching(&self, _: &NSNotification) {
             let ui = self.build();
+            let item =
+                NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
+            item.setMenu(Some(&ui.menu));
+            self.ivars().item.set(item).ok();
             self.ivars().ui.set(ui).ok();
+            self.show_server(false);
+            let app = NSApplication::sharedApplication(self.mtm());
+            app.setMainMenu(Some(&main_menu(self.mtm())));
             self.refresh();
             if !self.ivars().background {
                 self.send(Request::Start(Values::new()));
@@ -147,6 +183,18 @@ define_class!(
         #[unsafe(method(windowDidBecomeKey:))]
         fn did_become_key(&self, _: &NSNotification) {
             self.refresh();
+        }
+
+        #[unsafe(method_id(windowWillReturnFieldEditor:toObject:))]
+        fn field_editor(
+            &self,
+            _: &NSWindow,
+            client: Option<&AnyObject>,
+        ) -> Option<Retained<AnyObject>> {
+            // A password field must have its own editor.
+            let secret = client.is_some_and(|c| c.downcast_ref::<NSSecureTextField>().is_some());
+            let editor = self.ivars().editor.get_or_init(|| Editor::new(self.mtm()));
+            (!secret).then(|| editor.clone().into())
         }
     }
 
@@ -178,12 +226,14 @@ define_class!(
                 board.setString_forType(&NSString::from_str(link), unsafe {
                     NSPasteboardTypeString
                 });
-                // Clipboard managers and our own clipboard sync must not store the secret.
-                board.setString_forType(
-                    ns_string!(""),
-                    ns_string!("org.nspasteboard.ConcealedType"),
-                );
+                conceal(&board);
             }
+        }
+
+        /// Hide drops a change that is not saved.
+        #[unsafe(method(toggleServer:))]
+        fn toggle_server_action(&self, _: Option<&AnyObject>) {
+            self.show_server(!self.ivars().server_shown.get());
         }
 
         #[unsafe(method(saveSettings:))]
@@ -213,7 +263,68 @@ define_class!(
     }
 );
 
+define_class!(
+    // SAFETY: the override has the documented signature, and `Editor` does not implement `Drop`.
+    /// Edits the text fields. The server URL is a secret, so all copied text is concealed.
+    #[unsafe(super = NSTextView)]
+    #[thread_kind = MainThreadOnly]
+    struct Editor;
+
+    impl Editor {
+        /// AppKit calls this for copy, cut, drag and services.
+        #[unsafe(method(writeSelectionToPasteboard:types:))]
+        fn write_selection(&self, board: &NSPasteboard, types: &NSArray<NSString>) -> bool {
+            // SAFETY: this is the signature of the method in NSTextView.
+            let written: bool =
+                unsafe { msg_send![super(self), writeSelectionToPasteboard: board, types: types] };
+            conceal(board);
+            written
+        }
+    }
+);
+
+impl Editor {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        // SAFETY: this is the correct signature of `init`.
+        let editor: Retained<Self> = unsafe { msg_send![Self::alloc(mtm), init] };
+        editor.setFieldEditor(true);
+        editor.setAllowsUndo(true);
+        // No spelling, quote or dash changes in a URL.
+        editor.setEnabledTextCheckingTypes(0);
+        editor
+    }
+}
+
+/// Clipboard managers and our own clipboard sync must not store the secret.
+fn conceal(board: &NSPasteboard) {
+    let concealed = ns_string!("org.nspasteboard.ConcealedType");
+    // SAFETY: there is no owner.
+    unsafe { board.addTypes_owner(&NSArray::from_slice(&[concealed]), None) };
+    board.setString_forType(ns_string!(""), concealed);
+}
+
 impl Delegate {
+    fn new(
+        mtm: MainThreadMarker,
+        calls: UnboundedSender<Call>,
+        network: Option<JoinHandle<()>>,
+        background: bool,
+    ) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(Ivars {
+            calls,
+            network: RefCell::new(network),
+            ui: OnceCell::new(),
+            item: OnceCell::new(),
+            editor: OnceCell::new(),
+            snapshot: RefCell::default(),
+            link_shown: Cell::new(false),
+            server_shown: Cell::new(false),
+            background,
+        });
+        // SAFETY: this is the correct signature of `init`.
+        unsafe { msg_send![super(this), init] }
+    }
+
     fn send(&self, request: Request) {
         // Fails only when the engine stopped, and then the app quits.
         let _ = self.ivars().calls.send((request, None));
@@ -232,21 +343,26 @@ impl Delegate {
     fn update(&self, snapshot: Snapshot) {
         let old = self.ivars().snapshot.replace(snapshot);
         // Keep text that the user types now, if only the status changed.
-        if old.saved != self.ivars().snapshot.borrow().saved {
+        if old.values != self.ivars().snapshot.borrow().values {
             self.fill_fields();
         }
         self.refresh();
+    }
+
+    fn value(&self, key: &str) -> String {
+        let snapshot = self.ivars().snapshot.borrow();
+        let values = snapshot.values.as_ref();
+        values.and_then(|v| v.get(key)).cloned().unwrap_or_default()
     }
 
     fn fill_fields(&self) {
         let Some(ui) = self.ivars().ui.get() else {
             return;
         };
-        let saved = &self.ivars().snapshot.borrow().saved;
         for (key, field) in KEYS.iter().zip(&ui.fields) {
-            let value = saved.get(key.name).map_or("", String::as_str);
+            let value = self.value(key.name);
             match field {
-                Field::Text(field) => field.setStringValue(&NSString::from_str(value)),
+                Field::Text(field) => field.setStringValue(&NSString::from_str(&value)),
                 Field::Check(button) => button.setState(if value == "off" {
                     NSControlStateValueOff
                 } else {
@@ -254,26 +370,57 @@ impl Delegate {
                 }),
             }
         }
+        self.show_server(false);
+    }
+
+    /// Shows the full URL in an editable field, or the masked URL. An empty field is always editable.
+    fn show_server(&self, shown: bool) {
+        let Some(ui) = self.ivars().ui.get() else {
+            return;
+        };
+        let server = self.value("server");
+        let editable = shown || server.is_empty();
+        self.ivars().server_shown.set(editable);
+        let Field::Text(field) = &ui.fields[SERVER] else {
+            unreachable!("the server is text");
+        };
+        if !editable {
+            ui.window.makeFirstResponder(None);
+        }
+        let text = if editable {
+            server.clone()
+        } else {
+            config::mask_server(&server)
+        };
+        field.setStringValue(&NSString::from_str(&text));
+        field.setEditable(editable);
+        field.setSelectable(editable);
+        ui.show_server.setEnabled(!server.is_empty());
+        set_show_title(&ui.show_server, shown, "the server URL");
     }
 
     fn save(&self) {
         let ui = self.ivars().ui.get().expect("the button is in the window");
         let mut changes = Values::new();
-        for (key, field) in KEYS.iter().zip(&ui.fields) {
+        for (i, (key, field)) in KEYS.iter().zip(&ui.fields).enumerate() {
+            if i == SERVER && !self.ivars().server_shown.get() {
+                continue;
+            }
             let (value, default) = match field {
                 Field::Text(field) => (field.stringValue().to_string(), ""),
                 Field::Check(b) if b.state() == NSControlStateValueOn => ("on".into(), "on"),
                 Field::Check(_) => ("off".into(), "on"),
             };
             if let Err(e) = config::check(key.name, &value) {
-                self.ivars().snapshot.borrow_mut().error = Some(e);
+                ui.invalid.setStringValue(&NSString::from_str(&e));
                 return self.refresh();
             }
-            let snapshot = self.ivars().snapshot.borrow();
-            if value != snapshot.saved.get(key.name).map_or(default, |v| v) {
+            let old = self.value(key.name);
+            if value != if old.is_empty() { default } else { &old } {
                 changes.insert(key.name, value);
             }
         }
+        ui.invalid.setStringValue(ns_string!(""));
         self.send(Request::Set(changes));
     }
 
@@ -282,62 +429,81 @@ impl Delegate {
         let Some(ui) = self.ivars().ui.get() else {
             return;
         };
+        let no_server =
+            self.ivars().snapshot.borrow().values.is_some() && self.value("server").is_empty();
         let snapshot = self.ivars().snapshot.borrow();
         let viewer = snapshot.viewer();
-        let status = format!(
-            "Tunnel: {}, {}",
-            snapshot.tunnel(),
-            if viewer {
-                "viewer connected"
-            } else {
-                "no viewer"
-            }
-        );
-        let status = NSString::from_str(&status);
+        let (symbol, color, status, detail) = match snapshot.status.map(|s| s.tunnel) {
+            _ if viewer => (
+                "eye.fill",
+                NSColor::systemBlueColor(),
+                "Viewer connected",
+                "The viewer can see and control this Mac.",
+            ),
+            Some(TunnelState::Online) => (
+                "display",
+                NSColor::systemGreenColor(),
+                "Online, no viewer",
+                "Open the link on another device to control this Mac.",
+            ),
+            Some(TunnelState::Connecting) => (
+                "ellipsis.circle",
+                NSColor::systemOrangeColor(),
+                "Connecting",
+                "The app tries until the server answers. If this takes long, check the server URL.",
+            ),
+            None if no_server => (STOPPED, NSColor::systemOrangeColor(), "Server not set", ""),
+            None => (
+                STOPPED,
+                NSColor::systemRedColor(),
+                "Stopped",
+                "Select Save to start the tunnel.",
+            ),
+        };
+        let detail = snapshot.error.as_deref().unwrap_or(detail);
+        let status = NSString::from_str(status);
+        ui.symbol.setImage(symbol_image(symbol, 26.0).as_deref());
+        ui.symbol.setContentTintColor(Some(&color));
         ui.status.setStringValue(&status);
-        ui.disconnect.setEnabled(viewer);
+        ui.detail.setStringValue(&NSString::from_str(detail));
+        ui.disconnect.setHidden(!viewer);
         ui.menu_status.setTitle(&status);
         ui.menu_disconnect.setEnabled(viewer);
-        if let Some(button) = ui.item.button(self.mtm()) {
-            let symbol = if viewer {
-                ns_string!("eye.fill")
-            } else {
-                ns_string!("display")
-            };
-            button.setImage(
-                NSImage::imageWithSystemSymbolName_accessibilityDescription(symbol, Some(&status))
-                    .as_deref(),
-            );
+        if let Some(button) = self.ivars().item.get().and_then(|i| i.button(self.mtm())) {
+            // A symbol is a template image, so it is correct in light and dark menu bars.
+            button.setImage(symbol_image(symbol, 15.0).as_deref());
+            let text = NSString::from_str(&format!("expose-desk: {status}"));
+            button.setToolTip(Some(&text));
+            button.setAccessibilityLabel(Some(&text));
         }
-
-        let error = snapshot.error.as_deref();
-        ui.error
-            .setStringValue(&NSString::from_str(error.unwrap_or("")));
-        ui.error.setHidden(error.is_none());
 
         let link = snapshot.link.as_deref();
         let shown = link.filter(|_| self.ivars().link_shown.get());
         ui.link.setStringValue(&NSString::from_str(match link {
-            Some(_) => shown.unwrap_or("The link and QR code are hidden. They give full control."),
+            Some(_) => shown.unwrap_or("The link gives full control of this Mac. Keep it secret."),
+            None if no_server => {
+                "Enter the URL of your expose-rs server in Settings, then select Save. \
+                 The QR code comes here."
+            }
             None => "No link. The tunnel is stopped.",
         }));
         let image = shown.and_then(qr_image);
-        ui.qr.setHidden(image.is_none());
-        ui.qr.setImage(image.as_deref());
-        ui.show.setTitle(if shown.is_some() {
-            ns_string!("Hide")
+        ui.qr.setAccessibilityLabel(Some(if image.is_some() {
+            ns_string!("QR code of the link")
         } else {
-            ns_string!("Show")
-        });
+            ns_string!("QR code, hidden")
+        }));
+        let image = image.or_else(|| symbol_image("qrcode", 110.0));
+        ui.qr.setImage(image.as_deref());
+        set_show_title(&ui.show, shown.is_some(), "the link and QR code");
         ui.show.setEnabled(link.is_some());
         ui.copy.setEnabled(link.is_some());
+        ui.menu_copy.setEnabled(link.is_some());
 
-        let permission = |label: &NSTextField, name: &str, allowed: bool| {
-            let state = if allowed { "allowed" } else { "not allowed" };
-            label.setStringValue(&NSString::from_str(&format!("{name}: {state}")));
-        };
-        permission(&ui.screen, "Screen Recording", super::can_record_screen());
-        permission(&ui.control, "Accessibility", super::can_control());
+        let screen = "Missing: the viewer cannot see the screen";
+        let control = "Missing: the viewer cannot use mouse and keyboard";
+        ui.screen.show(super::can_record_screen(), screen);
+        ui.control.show(super::can_control(), control);
         ui.window.setContentSize(ui.content.fittingSize());
     }
 
@@ -348,92 +514,165 @@ impl Delegate {
         }
     }
 
-    fn build(&self) -> Ui {
+    fn permission_row(&self, name: &str, action: Sel) -> (Permission, Retained<NSStackView>) {
         let mtm = self.mtm();
-        let label = |text: &NSString| NSTextField::labelWithString(text, mtm);
-        let title = |text: &NSString| {
-            let title = label(text);
-            title.setFont(Some(&NSFont::boldSystemFontOfSize(13.0)));
-            title
-        };
-        let wrapping = || {
-            let text = NSTextField::wrappingLabelWithString(ns_string!(""), mtm);
-            text.setPreferredMaxLayoutWidth(WIDTH + 100.0);
-            text
-        };
-        let row =
-            |views: &[&NSView]| NSStackView::stackViewWithViews(&NSArray::from_slice(views), mtm);
+        let symbol = NSImageView::new(mtm);
+        // The text next to it has the same information.
+        symbol.setAccessibilityElement(false);
+        let detail = secondary(ns_string!(""), mtm);
+        let title = NSTextField::labelWithString(&NSString::from_str(name), mtm);
+        let text = column(&[&title, &detail], 2.0, mtm);
+        let button = self.button(ns_string!("Open Settings"), action);
+        let label = format!("Open System Settings for {name}");
+        button.setAccessibilityLabel(Some(&NSString::from_str(&label)));
+        let row = row(&[&symbol, &text], mtm);
+        row.addView_inGravity(&button, NSStackViewGravity::Trailing);
+        (Permission { symbol, detail }, row)
+    }
 
-        let status = label(ns_string!(""));
-        let disconnect = self.button(ns_string!("Disconnect"), sel!(disconnectViewer:));
-        let error = wrapping();
-        error.setTextColor(Some(&NSColor::systemRedColor()));
-        let qr = NSImageView::new(mtm);
-        let link = wrapping();
-        let show = self.button(ns_string!("Show"), sel!(toggleLink:));
-        let copy = self.button(ns_string!("Copy"), sel!(copyLink:));
-
+    /// The text fields and check boxes, and the button that shows the server URL.
+    fn form(&self) -> (Retained<NSGridView>, Vec<Field>, Retained<NSButton>) {
+        let mtm = self.mtm();
+        let show_server = self.button(ns_string!("Show"), sel!(toggleServer:));
         let form = NSGridView::gridViewWithNumberOfColumns_rows(2, 0, mtm);
         form.setRowAlignment(NSGridRowAlignment::FirstBaseline);
+        form.setRowSpacing(10.0);
+        let add = |name: &NSString, view: &NSView| {
+            let label = NSTextField::labelWithString(name, mtm);
+            form.addRowWithViews(&NSArray::from_slice(&[&*label as &NSView, view]));
+        };
         let mut fields = Vec::new();
-        for key in &KEYS {
+        let checks = row(&[], mtm);
+        for (i, key) in KEYS.iter().enumerate() {
             let name = NSString::from_str(key.label);
             if key.kind == Kind::OnOff {
                 // SAFETY: there is no target and no action.
                 let button =
                     unsafe { NSButton::checkboxWithTitle_target_action(&name, None, None, mtm) };
                 button.setState(NSControlStateValueOn);
-                form.addRowWithViews(&NSArray::from_slice(&[
-                    &*label(ns_string!("")) as &NSView,
-                    &button,
-                ]));
+                checks.addArrangedSubview(&button);
                 fields.push(Field::Check(button));
                 continue;
             }
-            let field = if key.kind == Kind::Secret {
+            let field = if key.kind == Kind::Secret && i != SERVER {
                 Retained::into_super(NSSecureTextField::new(mtm))
             } else {
                 NSTextField::new(mtm)
             };
+            field.setAccessibilityLabel(Some(&name));
             field.setPlaceholderString(Some(&NSString::from_str(key.default)));
-            field
-                .widthAnchor()
-                .constraintEqualToConstant(WIDTH)
-                .setActive(true);
-            form.addRowWithViews(&NSArray::from_slice(&[&*label(&name) as &NSView, &field]));
+            // Long text scrolls in one line.
+            field.setLineBreakMode(NSLineBreakMode::ByClipping);
+            field.cell().expect("text field").setScrollable(true);
+            if i == SERVER {
+                field.setPlaceholderString(Some(ns_string!("wss://host/token")));
+                let server = row(&[&field, &show_server], mtm);
+                // The field fills the row, and its text does not change its width.
+                let horizontal = NSLayoutConstraintOrientation::Horizontal;
+                field.setContentHuggingPriority_forOrientation(1.0, horizontal);
+                field.setContentCompressionResistancePriority_forOrientation(1.0, horizontal);
+                set_width(&server, FIELD);
+                add(&name, &server);
+            } else {
+                set_width(&field, FIELD);
+                add(&name, &field);
+            }
             fields.push(Field::Text(field));
         }
-        let save = self.button(ns_string!("Save"), sel!(saveSettings:));
+        add(ns_string!("Allow"), &checks);
+        form.columnAtIndex(0)
+            .setXPlacement(NSGridCellPlacement::Trailing);
+        (form, fields, show_server)
+    }
 
-        let settings = ns_string!("Open System Settings");
-        let screen = label(ns_string!(""));
-        let control = label(ns_string!(""));
-        let content = NSStackView::stackViewWithViews(
-            &NSArray::from_slice(&[
-                &*row(&[&status, &disconnect]) as &NSView,
-                &error,
-                &title(ns_string!("Link")),
-                &qr,
-                &link,
-                &row(&[&show, &copy]),
+    fn build(&self) -> Ui {
+        let mtm = self.mtm();
+        let title = |text: &NSString| {
+            let title = NSTextField::labelWithString(text, mtm);
+            title.setFont(Some(&NSFont::boldSystemFontOfSize(13.0)));
+            title
+        };
+
+        let symbol = NSImageView::new(mtm);
+        symbol.setAccessibilityElement(false);
+        set_width(&symbol, 36.0);
+        let status = NSTextField::labelWithString(ns_string!(""), mtm);
+        status.setFont(Some(&NSFont::boldSystemFontOfSize(17.0)));
+        let detail = wrapping(560.0, mtm);
+        let disconnect = self.button(ns_string!("Disconnect Viewer"), sel!(disconnectViewer:));
+        let header = row(&[&symbol, &column(&[&status, &detail], 2.0, mtm)], mtm);
+        header.addView_inGravity(&disconnect, NSStackViewGravity::Trailing);
+
+        let qr = NSImageView::new(mtm);
+        qr.setContentTintColor(Some(&NSColor::tertiaryLabelColor()));
+        set_width(&qr, QR);
+        qr.heightAnchor()
+            .constraintEqualToConstant(QR)
+            .setActive(true);
+        let link = wrapping(QR, mtm);
+        link.setAlignment(NSTextAlignment::Center);
+        // The size stays the same for each text.
+        link.setMaximumNumberOfLines(3);
+        set_width(&link, QR);
+        link.heightAnchor()
+            .constraintEqualToConstant(48.0)
+            .setActive(true);
+        let show = self.button(ns_string!("Show"), sel!(toggleLink:));
+        let copy = self.button(ns_string!("Copy"), sel!(copyLink:));
+        copy.setAccessibilityLabel(Some(ns_string!("Copy the link")));
+        let access = column(&[&qr, &link, &row(&[&show, &copy], mtm)], 12.0, mtm);
+        access.setAlignment(NSLayoutAttribute::CenterX);
+        let access = card(&access, mtm);
+
+        let (screen, screen_row) =
+            self.permission_row("Screen Recording", sel!(openScreenSettings:));
+        let (control, control_row) =
+            self.permission_row("Accessibility", sel!(openControlSettings:));
+        let permissions = column(&[&screen_row, &control_row], 12.0, mtm);
+
+        let (form, fields, show_server) = self.form();
+        let save = self.button(ns_string!("Save"), sel!(saveSettings:));
+        save.setKeyEquivalent(ns_string!("\r"));
+        let invalid = wrapping(FIELD, mtm);
+        invalid.setTextColor(Some(&NSColor::systemRedColor()));
+        let footer = row(&[&invalid], mtm);
+        footer.addView_inGravity(&save, NSStackViewGravity::Trailing);
+        let settings = column(&[&form, &footer], 16.0, mtm);
+
+        let left = column(&[&title(ns_string!("Link")), &access], 8.0, mtm);
+        let settings_card = card(&settings, mtm);
+        let permissions_card = card(&permissions, mtm);
+        let right = column(
+            &[
                 &title(ns_string!("Settings")),
-                &form,
-                &save,
+                &settings_card,
                 &title(ns_string!("Permissions")),
-                &row(&[&screen, &self.button(settings, sel!(openScreenSettings:))]),
-                &row(&[&control, &self.button(settings, sel!(openControlSettings:))]),
-            ]),
+                &permissions_card,
+            ],
+            8.0,
             mtm,
         );
-        content.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
-        content.setAlignment(NSLayoutAttribute::Leading);
-        content.setSpacing(10.0);
-        content.setEdgeInsets(NSEdgeInsets {
-            top: 20.0,
-            left: 20.0,
-            bottom: 20.0,
-            right: 20.0,
-        });
+        right.setCustomSpacing_afterView(20.0, &settings_card);
+        let columns = row(&[&left, &right], mtm);
+        columns.setSpacing(20.0);
+        columns.setAlignment(NSLayoutAttribute::Height);
+
+        let content = column(&[&header, &columns], 20.0, mtm);
+        content.setEdgeInsets(insets(20.0));
+        for (view, column, inset) in [
+            (&header as &NSView, &content, 40.0),
+            (&columns, &content, 40.0),
+            (&settings_card, &right, 0.0),
+            (&permissions_card, &right, 0.0),
+            (&screen_row, &permissions, 32.0),
+            (&control_row, &permissions, 32.0),
+            (&form, &settings, 32.0),
+            (&footer, &settings, 32.0),
+        ] {
+            view.widthAnchor()
+                .constraintEqualToAnchor_constant(&column.widthAnchor(), -inset)
+                .setActive(true);
+        }
 
         // SAFETY: the window is not released when it closes, see below.
         let window = unsafe {
@@ -452,6 +691,10 @@ impl Delegate {
         window.setTitle(ns_string!("expose-desk"));
         window.setContentView(Some(&content));
         window.setDelegate(Some(ProtocolObject::from_ref(self)));
+        window.setAutorecalculatesKeyViewLoop(true);
+        if let Field::Text(server) = &fields[SERVER] {
+            window.setInitialFirstResponder(Some(server));
+        }
         window.center();
 
         let menu = NSMenu::new(mtm);
@@ -459,32 +702,127 @@ impl Delegate {
         let menu_status = add_item(&menu, "", None, "", None);
         menu_status.setEnabled(false);
         menu.addItem(&NSMenuItem::separatorItem(mtm));
-        add_item(&menu, "Open", Some(sel!(openWindow:)), "", Some(self));
-        let action = Some(sel!(disconnectViewer:));
-        let menu_disconnect = add_item(&menu, "Disconnect", action, "", Some(self));
+        let action = |title, action| add_item(&menu, title, Some(action), "", Some(self));
+        let menu_copy = action("Copy Link", sel!(copyLink:));
+        let menu_disconnect = action("Disconnect Viewer", sel!(disconnectViewer:));
+        action("Open Window", sel!(openWindow:));
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
         add_item(&menu, "Quit", Some(sel!(terminate:)), "", None);
-        let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
-        item.setMenu(Some(&menu));
-        NSApplication::sharedApplication(mtm).setMainMenu(Some(&main_menu(mtm)));
 
         Ui {
             window,
             content,
+            symbol,
             status,
+            detail,
             disconnect,
-            error,
             qr,
             link,
             show,
             copy,
             fields,
+            show_server,
+            invalid,
             screen,
             control,
-            item,
+            menu,
             menu_status,
+            menu_copy,
             menu_disconnect,
         }
     }
+}
+
+fn row(views: &[&NSView], mtm: MainThreadMarker) -> Retained<NSStackView> {
+    NSStackView::stackViewWithViews(&NSArray::from_slice(views), mtm)
+}
+
+fn column(views: &[&NSView], spacing: f64, mtm: MainThreadMarker) -> Retained<NSStackView> {
+    let column = row(views, mtm);
+    column.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+    column.setAlignment(NSLayoutAttribute::Leading);
+    column.setSpacing(spacing);
+    column
+}
+
+/// A rounded area behind a group of views.
+fn card(content: &NSStackView, mtm: MainThreadMarker) -> Retained<NSBox> {
+    content.setEdgeInsets(insets(16.0));
+    let card = NSBox::new(mtm);
+    card.setBoxType(NSBoxType::Custom);
+    card.setTitlePosition(NSTitlePosition::NoTitle);
+    card.setCornerRadius(10.0);
+    card.setBorderColor(&NSColor::separatorColor());
+    card.setFillColor(&NSColor::quaternarySystemFillColor());
+    content.setTranslatesAutoresizingMaskIntoConstraints(false);
+    card.addSubview(content);
+    for edge in [
+        content
+            .topAnchor()
+            .constraintEqualToAnchor(&card.topAnchor()),
+        content
+            .bottomAnchor()
+            .constraintEqualToAnchor(&card.bottomAnchor()),
+    ] {
+        edge.setActive(true);
+    }
+    for edge in [
+        content
+            .leadingAnchor()
+            .constraintEqualToAnchor(&card.leadingAnchor()),
+        content
+            .trailingAnchor()
+            .constraintEqualToAnchor(&card.trailingAnchor()),
+    ] {
+        edge.setActive(true);
+    }
+    card
+}
+
+fn insets(all: f64) -> NSEdgeInsets {
+    NSEdgeInsets {
+        top: all,
+        left: all,
+        bottom: all,
+        right: all,
+    }
+}
+
+fn set_width(view: &NSView, width: f64) {
+    view.widthAnchor()
+        .constraintEqualToConstant(width)
+        .setActive(true);
+}
+
+fn secondary(text: &NSString, mtm: MainThreadMarker) -> Retained<NSTextField> {
+    let label = NSTextField::labelWithString(text, mtm);
+    label.setTextColor(Some(&NSColor::secondaryLabelColor()));
+    label
+}
+
+/// Secondary text in one or more lines.
+fn wrapping(width: f64, mtm: MainThreadMarker) -> Retained<NSTextField> {
+    let label = NSTextField::wrappingLabelWithString(ns_string!(""), mtm);
+    label.setTextColor(Some(&NSColor::secondaryLabelColor()));
+    label.setPreferredMaxLayoutWidth(width);
+    label.setSelectable(false);
+    label
+}
+
+fn set_show_title(button: &NSButton, shown: bool, what: &str) {
+    let title = if shown { "Hide" } else { "Show" };
+    button.setTitle(&NSString::from_str(title));
+    let label = format!("{title} {what}");
+    button.setAccessibilityLabel(Some(&NSString::from_str(&label)));
+}
+
+fn symbol_image(name: &str, size: f64) -> Option<Retained<NSImage>> {
+    // SAFETY: this is an AppKit constant.
+    let weight = unsafe { NSFontWeightRegular };
+    NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None)?
+        .imageWithSymbolConfiguration(
+            &NSImageSymbolConfiguration::configurationWithPointSize_weight(size, weight),
+        )
 }
 
 fn add_item(
@@ -549,10 +887,11 @@ fn open_privacy_settings(page: &str) {
 /// `None` if the link is too long for a QR code.
 fn qr_image(link: &str) -> Option<Retained<NSImage>> {
     const BORDER: i32 = 4;
-    const SCALE: f64 = 4.0;
     let qr = QrCode::encode_text(link, QrCodeEcc::Medium).ok()?;
     let modules = qr.size() + 2 * BORDER;
-    let size = f64::from(modules) * SCALE;
+    // A multiple of half a point, so that the modules have sharp edges on a Retina display.
+    let scale = (2.0 * QR / f64::from(modules)).floor() / 2.0;
+    let size = f64::from(modules) * scale;
     let draw = RcBlock::new(move |all: NSRect| {
         NSColor::whiteColor().setFill();
         NSBezierPath::fillRect(all);
@@ -560,8 +899,8 @@ fn qr_image(link: &str) -> Option<Retained<NSImage>> {
         for y in 0..modules {
             for x in 0..modules {
                 if qr.get_module(x - BORDER, y - BORDER) {
-                    let origin = NSPoint::new(f64::from(x) * SCALE, f64::from(y) * SCALE);
-                    NSBezierPath::fillRect(NSRect::new(origin, NSSize::new(SCALE, SCALE)));
+                    let origin = NSPoint::new(f64::from(x) * scale, f64::from(y) * scale);
+                    NSBezierPath::fillRect(NSRect::new(origin, NSSize::new(scale, scale)));
                 }
             }
         }

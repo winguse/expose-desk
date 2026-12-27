@@ -125,6 +125,15 @@ fn derive_public_url(server: &str) -> Option<String> {
     })
 }
 
+/// The server URL without its secret token, for the window.
+pub fn mask_server(server: &str) -> String {
+    let mut parts = server.splitn(5, '/');
+    let mut part = || parts.next().unwrap_or("");
+    let (scheme, _, host, _, domain) = (part(), part(), part(), part(), part());
+    let slash = if domain.is_empty() { "" } else { "/" };
+    format!("{scheme}//{host}/••••••{slash}{domain}")
+}
+
 fn public_origin(url: &str) -> Option<String> {
     let (_, _, path) = split_url(url, "https", "http")?;
     path.is_empty()
@@ -368,6 +377,16 @@ mod tests {
             "wss://user@host/token",
         ] {
             assert!(check("server", server).is_err(), "{server}");
+        }
+    }
+
+    #[test]
+    fn masks_only_the_token() {
+        for (server, masked) in [
+            ("wss://host:1/token", "wss://host:1/••••••"),
+            ("wss://host/token/a.com", "wss://host/••••••/a.com"),
+        ] {
+            assert_eq!(mask_server(server), masked);
         }
     }
 
