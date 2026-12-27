@@ -685,8 +685,11 @@ function fillSmall() {
 /** iOS permits picture in picture only in Safari, not in a home screen app. Safari does not share the password. */
 function popInSafari() {
   toast('Opening Safari… If nothing happens, open this page in Safari yourself.', 8000);
+  const bits = crypto.getRandomValues(new Uint8Array(16));
+  const code = btoa(String.fromCharCode(...bits)).replace(/\+/g, '-').replace(/\//g, '_').slice(0, 22);
+  send('AddCode', { text: code });
   const id = showsFit() ? fitSource : shown; // the fitted display ends with this session
-  location.href = `x-safari-${location.origin}/?pip=${id}#${encodeURIComponent(secret)}`;
+  location.href = `x-safari-${location.origin}/?pip=${id}#${code}`;
 }
 // A browser starts picture in picture only after a tap.
 $('pop').addEventListener('click', () => {

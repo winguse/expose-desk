@@ -124,6 +124,8 @@ pub enum ViewerMsg {
     ActivateWindow {
         window: u32,
     },
+    /// The viewer made a one-time code.
+    AddCode(String),
     Common(Common),
 }
 
@@ -225,7 +227,7 @@ impl<'a> Reader<'a> {
 pub fn decode_viewer(msg: &[u8]) -> Result<Option<ViewerMsg>, ()> {
     let mut r = Reader(msg);
     let kind = r.u8().ok_or(())?;
-    if !matches!(kind, 0x10..=0x12 | 0x20..=0x25 | 0x30 | 0x40..=0x44 | 0x46 | 0x50..=0x55 | 0x60 | 0x61)
+    if !matches!(kind, 0x10..=0x12 | 0x20..=0x25 | 0x30 | 0x40..=0x44 | 0x46 | 0x50..=0x56 | 0x60 | 0x61)
     {
         return Ok(None);
     }
@@ -292,6 +294,8 @@ fn decode_known(kind: u8, r: &mut Reader) -> Option<ViewerMsg> {
         0x51 => VirtualDisplayRemove { display: r.u32()? },
         0x54 => WatchWindows { mode: r.u8()? },
         0x55 => ActivateWindow { window: r.u32()? },
+        // 128 bits as base64url. A short code would be weak.
+        0x56 if r.0.len() == 22 => AddCode(r.text()?),
         0x30 if r.0.len() <= MAX_CLIPBOARD => Common(self::Common::Clipboard(r.text()?)),
         0x40 => Common(self::Common::FileBegin {
             id: r.u32()?,
@@ -497,6 +501,12 @@ mod tests {
             decode_viewer(&[0x55, 0, 0, 0, 9]),
             Ok(Some(ViewerMsg::ActivateWindow { window: 9 }))
         );
+        let code = "abcdefghijklmnopqrstuv";
+        assert_eq!(
+            decode_viewer(format!("\x56{code}").as_bytes()),
+            Ok(Some(ViewerMsg::AddCode(code.into())))
+        );
+        assert_eq!(decode_viewer(b"\x56short"), Err(()));
         assert_eq!(
             HostMsg::ActiveDisplay { display: 3 }.encode(),
             [0x89, 0, 0, 0, 3]

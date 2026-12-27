@@ -60,6 +60,7 @@ Plaintext = `type u8` + body.
 | `0x53` | SetPrivacy | `on u8` |
 | `0x54` | WatchWindows | `mode u8` (0 = off, 1 = the streamed display, 2 = all displays). The host sends `Windows` and `AppIcon` only while this is not 0. The viewer sends 0 when the menu closes. |
 | `0x55` | ActivateWindow | `window u32`. Brings one window to the front. The host answers with `ActiveDisplay`, or with a Notice. |
+| `0x56` | AddCode | text, 22 characters: a one-time code that the viewer made (128 random bits, base64url). Another browser can log in with it one time in the next 30 s, as with a QR code. |
 | `0x52` | FitDisplay | `display u32`, `w u16`, `h u16`, `fps u8`. `w` = 0 removes it. |
 
 - `x` and `y`: 0 to 65535 across the streamed display.

@@ -77,19 +77,24 @@ pub const CODE_LIFE: Duration = Duration::from_secs(30);
 /// Each wrong login checks all valid codes, and that is slow.
 const MAX_CODES: usize = 4;
 
-/// One-time codes for the QR code. A viewer that logs in with one gets the password.
+/// One-time codes for the QR code, and for a viewer that continues in a different browser.
+/// A viewer that logs in with one gets the password.
 #[derive(Clone, Default)]
 pub struct Codes(Arc<std::sync::Mutex<Vec<(String, Instant)>>>);
 
 impl Codes {
     pub fn add(&self) -> String {
         let code = config::random_password();
+        self.insert(code.clone());
+        code
+    }
+
+    fn insert(&self, code: String) {
         let mut codes = self.valid();
-        codes.push((code.clone(), Instant::now()));
+        codes.push((code, Instant::now()));
         if codes.len() > MAX_CODES {
             codes.remove(0);
         }
-        code
     }
 
     /// Removes the old ones.
@@ -650,6 +655,7 @@ impl Desktop<'_> {
                 self.update_displays();
             }
             ViewerMsg::WatchWindows { mode } => self.wanted.mode.store(mode, Relaxed),
+            ViewerMsg::AddCode(code) => self.settings.codes.insert(code),
             ViewerMsg::ActivateWindow { window } => {
                 let out = self.late.clone();
                 spawn_blocking(move || {
@@ -926,6 +932,15 @@ mod tests {
         let first = codes.add();
         (0..MAX_CODES).for_each(|_| drop(codes.add()));
         assert!(!codes.take(&first));
+    }
+
+    #[test]
+    fn a_viewer_can_add_a_code() {
+        let settings = settings();
+        let mut desktop = Desktop::new(&settings, mpsc::channel(1).0, Vec::new);
+        desktop.handle(ViewerMsg::AddCode("code".into()));
+        assert!(settings.codes.take("code"));
+        assert!(!settings.codes.take("code"));
     }
 
     #[test]
