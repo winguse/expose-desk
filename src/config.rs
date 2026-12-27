@@ -140,8 +140,8 @@ fn public_origin(url: &str) -> Option<String> {
         .then(|| format!("{}/", url.trim_end_matches('/')))
 }
 
-/// `random` is the password if the user did not set one. Returns the settings and the link.
-pub fn resolve(values: &Values, random: &str) -> Result<(Settings, String), String> {
+/// Returns the settings and the link. The password must be set.
+pub fn resolve(values: &Values) -> Result<(Settings, String), String> {
     let get = |name| values.get(name).map_or("", String::as_str);
     let on = |name| get(name) != "off";
     let server = get("server");
@@ -152,10 +152,7 @@ pub fn resolve(values: &Values, random: &str) -> Result<(Settings, String), Stri
     let (false, Some(origin)) = (server.is_empty(), origin) else {
         return Err("Set the server URL first: wss://host/token".into());
     };
-    let password = match get("password") {
-        "" => random,
-        password => password,
-    };
+    let password = get("password");
     let link = format!("{origin}#{}", percent_encode(password));
     let settings = Settings {
         server_url: server.into(),
@@ -422,7 +419,8 @@ mod tests {
 
     #[test]
     fn resolves_defaults_and_values() {
-        let (s, link) = resolve(&values(&[("server", "wss://h/t")]), "random").unwrap();
+        let (s, link) =
+            resolve(&values(&[("server", "wss://h/t"), ("password", "random")])).unwrap();
         assert_eq!((s.fps, s.max_kbps, s.audio), (60, 20000, true));
         assert_eq!(
             (s.password.as_str(), link.as_str()),
@@ -436,11 +434,11 @@ mod tests {
             ("fps", "30"),
             ("files", "off"),
         ]);
-        let (s, link) = resolve(&set, "random").unwrap();
+        let (s, link) = resolve(&set).unwrap();
         assert_eq!((s.fps, s.files, s.clipboard), (30, false, true));
         assert_eq!(link, "https://p/#a%20b%2F%C3%BC%23%25-._~123");
 
-        assert!(resolve(&values(&[("public-url", "https://p")]), "r").is_err());
+        assert!(resolve(&values(&[("public-url", "https://p")])).is_err());
     }
 
     #[test]

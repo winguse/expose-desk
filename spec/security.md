@@ -15,7 +15,7 @@ The expose server and any proxy cannot read or change a session without detectio
 
 | Source | Rule |
 |---|---|
-| Not set | Random 128 bits, base64url without padding (22 characters). New at each app start. |
+| Not set | Random 128 bits, base64url without padding (22 characters). Saved in the Keychain, so the link stays the same until the user makes a new one. |
 | Set by user | Minimum 12 characters. Saved in Keychain. |
 
 - Link: `https://<host>/#<secret>`, percent-encoded. It is also the QR code.
@@ -46,7 +46,7 @@ The viewer can turn it on. It covers all screens of the Mac and blocks its keybo
 
 | Data | Location |
 |---|---|
-| Server URL (contains the tunnel token), user password | Keychain |
+| Server URL (contains the tunnel token), password | Keychain |
 | Other settings | `~/Library/Application Support/expose-desk/config` |
 | Control socket | Same folder, `control.sock`, mode `0600`, folder mode `0700` |
 

@@ -58,7 +58,6 @@ struct Engine {
     saved: Option<Values>,
     /// Options of `start`.
     overrides: Values,
-    random: String,
     running: Option<Running>,
     error: Option<String>,
 }
@@ -69,7 +68,6 @@ pub async fn run(hooks: Hooks, mut calls: mpsc::UnboundedReceiver<Call>) {
         hooks,
         saved: None,
         overrides: Values::new(),
-        random: config::random_password(),
         running: None,
         error: None,
     };
@@ -151,6 +149,7 @@ impl Engine {
         if self.saved.is_none() {
             self.saved = Some((self.hooks.load)()?);
         }
+        self.fill_password()?;
         let values = self.values().unwrap_or_default();
         if let Some(r) = &self.running {
             if r.values == values {
@@ -158,7 +157,7 @@ impl Engine {
             }
         }
         self.stop().await;
-        let (settings, link) = config::resolve(&values, &self.random)?;
+        let (settings, link) = config::resolve(&values)?;
         let (status_tx, status) = watch::channel(Status {
             tunnel: TunnelState::Connecting,
             viewer: false,
@@ -172,6 +171,21 @@ impl Engine {
             commands,
         });
         Ok(link)
+    }
+
+    /// Makes and saves a random password if there is none.
+    fn fill_password(&mut self) -> Result<(), String> {
+        // An empty option must not replace the saved password.
+        self.overrides
+            .retain(|key, value| *key != "password" || !value.is_empty());
+        let values = self.values().unwrap_or_default();
+        if values.get("password").is_some_and(|p| !p.is_empty()) {
+            return Ok(());
+        }
+        let password = Values::from([("password", config::random_password())]);
+        (self.hooks.save)(&password)?;
+        self.saved.get_or_insert_default().extend(password);
+        Ok(())
     }
 
     /// Returns after the session is dropped, so that it releases keys, displays and files.
@@ -226,17 +240,20 @@ mod tests {
     use std::time::Duration;
 
     /// Records what the session does. The password `panic now please` makes it panic.
-    fn hooks(log: Arc<Mutex<Vec<String>>>, saved: &[(&'static str, &str)]) -> Hooks {
+    fn hooks(log: Arc<Mutex<Vec<String>>>, store: Arc<Mutex<Values>>) -> Hooks {
         struct Guard(Arc<Mutex<Vec<String>>>);
         impl Drop for Guard {
             fn drop(&mut self) {
                 self.0.lock().unwrap().push("drop".into());
             }
         }
-        let saved: Values = saved.iter().map(|(k, v)| (*k, v.to_string())).collect();
+        let saved = store.clone();
         Hooks {
-            load: Box::new(move || Ok(saved.clone())),
-            save: Box::new(|_| Ok(())),
+            load: Box::new(move || Ok(saved.lock().unwrap().clone())),
+            save: Box::new(move |changes| {
+                store.lock().unwrap().extend(changes.clone());
+                Ok(())
+            }),
             changed: Box::new(|_| ()),
             session: Box::new(move |settings, status, mut commands| {
                 let log = log.clone();
@@ -265,11 +282,20 @@ mod tests {
         saved: &[(&'static str, &str)],
         client: impl FnOnce(&dyn Fn(Request) -> Reply) + Send + 'static,
     ) -> Vec<String> {
+        let saved = saved.iter().map(|(k, v)| (*k, v.to_string())).collect();
+        test_with(name, Arc::new(Mutex::new(saved)), client)
+    }
+
+    fn test_with(
+        name: &str,
+        store: Arc<Mutex<Values>>,
+        client: impl FnOnce(&dyn Fn(Request) -> Reply) + Send + 'static,
+    ) -> Vec<String> {
         let dir = temp_dir(name);
         let server = Server::bind(&dir).unwrap();
         let log = Arc::new(Mutex::new(Vec::new()));
         let (tx, rx) = mpsc::unbounded_channel();
-        let hooks = hooks(log.clone(), saved);
+        let hooks = hooks(log.clone(), store);
         let client_dir = dir.clone();
         with_client(
             async move {
@@ -308,7 +334,6 @@ mod tests {
             assert!(send(Request::Link).is_err());
             let link = send(Request::Start(Values::new())).unwrap();
             assert!(link.starts_with("https://h/#"));
-            // The random password stays the same during a run.
             assert_eq!(send(Request::Start(Values::new())), Ok(link.clone()));
             assert_eq!(send(Request::Link), Ok(link.clone()));
             wait_for(send, "Tunnel: online\nViewer: connected");
@@ -322,6 +347,30 @@ mod tests {
             assert_eq!(send(Request::Link), Ok(link));
         });
         assert_eq!(log, ["fps 30", "drop", "fps 40", "drop", "fps 50", "drop"]);
+    }
+
+    #[test]
+    fn random_password_stays_until_it_is_cleared() {
+        let store = Arc::new(Mutex::new(one("server", "wss://h/t")));
+        let links = Arc::new(Mutex::new(Vec::new()));
+        for run in ["first", "second"] {
+            let links = links.clone();
+            test_with(run, store.clone(), move |send| {
+                let link = send(Request::Start(Values::new())).unwrap();
+                // An empty option does not change it.
+                assert_eq!(send(Request::Start(one("password", ""))), Ok(link.clone()));
+                links.lock().unwrap().push(link);
+                if run == "second" {
+                    send(Request::Set(one("password", ""))).unwrap();
+                    links.lock().unwrap().push(send(Request::Link).unwrap());
+                }
+            });
+        }
+        let links = links.lock().unwrap();
+        assert_eq!(links[0], links[1]);
+        assert_ne!(links[1], links[2]);
+        assert!(links[2].ends_with(&store.lock().unwrap()["password"]));
+        assert_eq!(links[2].len(), "https://h/#".len() + 22);
     }
 
     #[test]

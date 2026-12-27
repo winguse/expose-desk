@@ -17,7 +17,8 @@ Usage: expose-desk <command>
   disconnect                Disconnect the viewer
   stop                      Stop the tunnel and quit the app
   config                    Print the settings
-  config set <key> <value>  Change a setting. An empty value selects the default.
+  config set <key> <value>  Change a setting. An empty value selects the default,
+                            and an empty password makes a new random one.
                             For server and password, - reads from standard input.
 
 Keys: server, password, public-url, fps, max-kbps, audio, files, clipboard

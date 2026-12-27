@@ -31,6 +31,7 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 25 | The privacy screen is dark until a person touches the Mac | Owner request: no text that is always in one place, and less power. A display that sleeps cannot be captured, so only the backlight goes off. |
 | 26 | *(technical)* An external display that is not from Apple goes off only while Fit screen replaces it | Then it only copies the fitted display. Without that, macOS would move its windows. A private function disables it, and only for the life of the app. |
 | 27 | A `v*` tag builds a GitHub release | Owner request. Apple Silicon only, ad-hoc signed. |
+| 28 | The random password stays until the user makes a new one | Owner request. A saved link or home screen app continues to work. |
 
 ## Known risks
 

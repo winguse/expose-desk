@@ -32,7 +32,6 @@ One person or agent does the integration, and owns `Cargo.toml`, `src/lib.rs`, `
 
 - Two pointers: the video contains the Mac pointer, and a mouse user also sees the local one.
 - A static screen must become sharp in about one second after fast motion.
-- Home screen app on a phone: a saved password is useful only if the user sets a password. The random one changes at each app start.
 - Android: a word possibly reaches the Mac only when it is complete.
 - Fit screen: mirroring, phone rotation, and restore after disconnect. The automatic test `fits_one_display_and_restores` is ignored, because it changes the real displays.
 - Privacy screen: cover, block of local input, Esc for 3 seconds with a countdown, backlight, fitted external display off, state after disconnect. Only the event rules have automatic tests.

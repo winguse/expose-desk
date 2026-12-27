@@ -35,7 +35,7 @@ Exit codes: 0 success, 1 failure, 2 wrong usage.
 | Key | Default | Note |
 |---|---|---|
 | `server` | none, required | `wss://host/token` or `wss://host/token/domain`. Keychain. |
-| `password` | random | Minimum 12 characters. Empty = random. Keychain. |
+| `password` | random | Minimum 12 characters. The app makes a random one if there is none, and saves it. **New** in the window, or an empty value, makes a new one. Keychain. |
 | `public-url` | from `server` | `wss://host/token` → `https://host/`; `wss://host/token/domain` → `https://domain/`. A port in `server` stays. |
 | `fps` | 60 | Maximum, 1 to 120 |
 | `max-kbps` | 20000 | Maximum video bitrate |
@@ -55,6 +55,7 @@ It has a fixed width. All text is available to VoiceOver.
 - Link: QR code, link, **Show** and **Copy**. The link and QR code are hidden until the user selects **Show**, because both contain the secret.
 - Settings: a form for the table above. It shows the values in use, also those from `start`. **Save** saves only the changed values, and starts the tunnel if it is stopped. A value that is not valid shows an error next to **Save**.
 - Server URL: the token is masked, for example `wss://host/••••••/domain`, and the field is read-only. **Show** shows the full URL and permits changes. **Hide** drops a change that is not saved.
+- Password: hidden. **New** makes and saves a random one immediately. This disconnects the viewer, and the old link stops working.
 - Permissions: Screen Recording and Accessibility, each with its state and a button that opens the correct System Settings page.
 
 Without a server, the state is "Server not set", the window tells the user what to enter, and the server field is empty and editable.

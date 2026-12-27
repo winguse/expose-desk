@@ -244,6 +244,12 @@ define_class!(
             self.show_server(!self.ivars().server_shown.get());
         }
 
+        /// The app makes a random password if there is none.
+        #[unsafe(method(newPassword:))]
+        fn new_password_action(&self, _: Option<&AnyObject>) {
+            self.send(Request::Set([("password", String::new())].into()));
+        }
+
         #[unsafe(method(saveSettings:))]
         fn save_action(&self, _: Option<&AnyObject>) {
             self.save();
@@ -552,6 +558,10 @@ impl Delegate {
     fn form(&self) -> (Retained<NSGridView>, Vec<Field>, Retained<NSButton>) {
         let mtm = self.mtm();
         let show_server = self.button(ns_string!("Show"), sel!(toggleServer:));
+        let new_password = self.button(ns_string!("New"), sel!(newPassword:));
+        let help = ns_string!("Make a new random password. The old link stops working.");
+        new_password.setToolTip(Some(help));
+        new_password.setAccessibilityLabel(Some(ns_string!("New random password")));
         let form = NSGridView::gridViewWithNumberOfColumns_rows(2, 0, mtm);
         form.setRowAlignment(NSGridRowAlignment::FirstBaseline);
         form.setRowSpacing(10.0);
@@ -584,13 +594,20 @@ impl Delegate {
             field.cell().expect("text field").setScrollable(true);
             if i == SERVER {
                 field.setPlaceholderString(Some(ns_string!("wss://host/token")));
-                let server = row(&[&field, &show_server], mtm);
+            }
+            if key.kind == Kind::Secret {
+                let button = if i == SERVER {
+                    &show_server
+                } else {
+                    &new_password
+                };
+                let row = row(&[&field, button], mtm);
                 // The field fills the row, and its text does not change its width.
                 let horizontal = NSLayoutConstraintOrientation::Horizontal;
                 field.setContentHuggingPriority_forOrientation(1.0, horizontal);
                 field.setContentCompressionResistancePriority_forOrientation(1.0, horizontal);
-                set_width(&server, FIELD);
-                add(&name, &server);
+                set_width(&row, FIELD);
+                add(&name, &row);
             } else {
                 set_width(&field, FIELD);
                 add(&name, &field);
