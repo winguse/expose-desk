@@ -88,11 +88,12 @@ export const toRemote = ([x, y]) => ({ x: Math.round(x * 65535), y: Math.round(y
 
 /**
  * Size in points for a Mac display with the shape of this screen.
- * Mac windows need some space, so the short side has at least 640 points.
+ * Mac windows need some space, so the short side has at least 640 points at zoom 1.
  */
-export function fitSize([w, h]) {
-  const scale = Math.max(1, 640 / Math.min(w, h));
-  return [w, h].map((v) => Math.min(4096, Math.round((v * scale) / 2) * 2));
+export function fitSize([w, h], zoom = 1) {
+  const [short, long] = [Math.min(w, h), Math.max(w, h)];
+  const scale = Math.min(4096 / long, Math.max(320 / short, Math.max(1, 640 / short) / zoom));
+  return [w, h].map((v) => Math.round((v * scale) / 2) * 2);
 }
 
 const MAX_TYPED = 500; // longer text goes through the clipboard

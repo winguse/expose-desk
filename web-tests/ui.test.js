@@ -54,6 +54,11 @@ test('fit size and soft keyboard', () => {
   assert.deepEqual(fitSize([390, 760]), [640, 1248]);
   assert.deepEqual(fitSize([760, 390]), [1248, 640]);
   assert.deepEqual(fitSize([1440, 900]), [1440, 900]);
+  // A larger zoom gives fewer points, thus larger text. The shape stays the same at the limits.
+  assert.deepEqual(fitSize([390, 760], 2), [320, 624]);
+  assert.deepEqual(fitSize([390, 760], 0.5), [1280, 2494]);
+  assert.deepEqual(fitSize([2560, 1440], 0.5), [4096, 2304]);
+  assert.deepEqual(fitSize([800, 500], 2), [512, 320]);
   const v = new View();
   v.full = [400, 800];
   v.stage = [400, 400]; // the keyboard covers the lower half

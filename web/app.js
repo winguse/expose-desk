@@ -334,8 +334,20 @@ const view = new View();
 const draw = () => {
   const { x, y, w, h } = view.rect;
   Object.assign($('screen').style, { width: `${w}px`, height: `${h}px`, transform: `translate(${x}px, ${y}px)` });
-  $('pointer').style.transform = `translate(${x + touch.cursor[0] * w}px, ${y + touch.cursor[1] * h}px)`;
+  const [px, py] = [x + touch.cursor[0] * w, y + touch.cursor[1] * h];
+  $('pointer').style.transform = `translate(${px}px, ${py}px)`;
+  if (touch.trackpad) avoidPointer(px, py);
 };
+/** Moves the statistics to the other corner if the pointer comes near. */
+function avoidPointer(x, y) {
+  const { clientWidth: w, clientHeight: h } = $('stage');
+  if (y > h - 70) $('stats').toggleAttribute('data-left', x > w / 2);
+}
+$('stage').addEventListener('pointermove', (e) => {
+  if (e.pointerType === 'touch' && touch.trackpad) return;
+  const { left, top } = $('stage').getBoundingClientRect();
+  avoidPointer(e.clientX - left, e.clientY - top);
+});
 /** Shows where the pointer goes, before the video shows it. */
 function moved() {
   draw();
@@ -372,13 +384,19 @@ const audio = new Audio(() => {
 
 const input = new Input(send, { busy: () => buffered() > 64 << 10, paste: toMac, sticky: showSticky });
 input.attach($('stage'), $('sink'), view);
-// The same directions as on a Mac trackpad: the spaces move with the fingers.
-const SWIPES = { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowRight', right: 'ArrowLeft' };
+// The same directions as on a Mac trackpad: the picture moves with the fingers.
+const SWIPES = {
+  tap: () => toggleKeys(!input.soft),
+  up: () => input.shortcut('ControlLeft', 'ArrowUp'),
+  down: () => input.shortcut('ControlLeft', 'ArrowDown'),
+  left: () => stepDisplay(1),
+  right: () => stepDisplay(-1),
+};
 const touch = new Touch(
   view,
   input,
   () => (touch.trackpad ? moved() : draw()),
-  (gesture) => (gesture === 'tap' ? toggleKeys(!input.soft) : input.shortcut('ControlLeft', SWIPES[gesture])),
+  (gesture) => SWIPES[gesture](),
 );
 touch.attach($('stage'));
 
@@ -549,9 +567,11 @@ function goTo(next) {
   showDisplay(next.id);
   toast(next.name || 'Display', 2000);
 }
-$('next-display').addEventListener('click', () => {
-  goTo(displays[(displays.findIndex((d) => d.id === (display || shown)) + 1) % displays.length]);
-});
+function stepDisplay(step) {
+  const n = displays.length;
+  if (n > 1) goTo(displays[(displays.findIndex((d) => d.id === (display || shown)) + step + n) % n]);
+}
+$('next-display').addEventListener('click', () => stepDisplay(1));
 /** Shows the display with the active window. */
 function followTo(id) {
   const next = displays.find((d) => d.id === id);
@@ -576,7 +596,7 @@ $('privacy').addEventListener('click', () => send('SetPrivacy', { on: !privacy }
 
 const showsFit = () => displays.some((d) => d.fit && d.id === shown);
 function sendFit() {
-  const [w, h] = fitted ? fitSize(view.full) : [0, 0];
+  const [w, h] = fitted ? fitSize(view.full, Number($('fit-zoom').value) / 100) : [0, 0];
   send('FitDisplay', { display: fitSource, w, h, fps: Number($('fps').value) });
 }
 $('fit').addEventListener('click', () => {
@@ -592,6 +612,7 @@ function refit() {
   clearTimeout(refit.timer);
   refit.timer = setTimeout(sendFit, 600); // after the page has its new size
 }
+$('fit-zoom').addEventListener('change', refit);
 screen.orientation?.addEventListener('change', refit);
 document.addEventListener('fullscreenchange', refit);
 

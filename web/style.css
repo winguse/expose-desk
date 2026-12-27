@@ -98,6 +98,7 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
   position: absolute; z-index: 1; right: 6px; bottom: 6px; padding: 1px 7px;
   border-radius: 6px; font-size: 11px; font-variant-numeric: tabular-nums; color: #fff; background: #0009; pointer-events: none;
 }
+#stats[data-left] { right: auto; left: 6px; }
 #stats::before { content: '● '; color: #4cd964; }
 #stats.slow::before { content: '▲ '; color: #ffcc00; }
 #stats.bad::before { content: '■ '; color: #ff5b50; }
