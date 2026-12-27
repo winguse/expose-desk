@@ -33,10 +33,9 @@ A macOS remote desktop host in Rust. A browser is the viewer. All traffic goes t
 ## Checks before each commit
 
 ```sh
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
-node --test web-tests/*.test.js
+make -j4 check
 ```
+
+It runs fmt, clippy, the Rust tests and the viewer tests. `make help` lists the other commands.
 
 Say clearly what you did not test. Screen capture, input and audio need macOS permissions and a real browser.

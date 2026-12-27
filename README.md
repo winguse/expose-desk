@@ -17,6 +17,16 @@ Control your Mac from any browser, through your own [expose-rs](https://github.c
 - The reverse proxy must pass WebSocket upgrades and keep the original `Host` header, or login fails with 403.
   In nginx: `proxy_set_header Host $http_host;`. Caddy does this by default.
 
+## Build and run
+
+```sh
+make bundle
+dist/expose-desk.app/Contents/MacOS/expose-desk config set server -   # paste wss://host/token, Return, Ctrl-D
+make run
+```
+
+`make help` lists all commands. See [spec/app.md](spec/app.md) for the CLI and settings.
+
 ## Security limit
 
 The server delivers the web page. It cannot read a session passively, but a hacked server
