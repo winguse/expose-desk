@@ -40,6 +40,8 @@ pub struct Display {
     pub h: u16,
     pub main: bool,
     pub is_virtual: bool,
+    /// Made by FitDisplay.
+    pub fit: bool,
     pub name: String,
 }
 
@@ -91,6 +93,12 @@ pub enum ViewerMsg {
         h: u16,
         fps: u8,
         hidpi: bool,
+    },
+    /// `w` = 0 removes it.
+    FitDisplay {
+        w: u16,
+        h: u16,
+        fps: u8,
     },
     VirtualDisplayRemove {
         display: u32,
@@ -171,7 +179,7 @@ impl<'a> Reader<'a> {
 pub fn decode_viewer(msg: &[u8]) -> Result<Option<ViewerMsg>, ()> {
     let mut r = Reader(msg);
     let kind = r.u8().ok_or(())?;
-    if !matches!(kind, 0x10..=0x12 | 0x20..=0x25 | 0x30 | 0x40..=0x44 | 0x46 | 0x50 | 0x51 | 0x60 | 0x61)
+    if !matches!(kind, 0x10..=0x12 | 0x20..=0x25 | 0x30 | 0x40..=0x44 | 0x46 | 0x50..=0x52 | 0x60 | 0x61)
     {
         return Ok(None);
     }
@@ -228,6 +236,11 @@ fn decode_known(kind: u8, r: &mut Reader) -> Option<ViewerMsg> {
             fps: r.u8()?,
             hidpi: r.bool()?,
         },
+        0x52 => FitDisplay {
+            w: r.u16()?,
+            h: r.u16()?,
+            fps: r.u8()?,
+        },
         0x51 => VirtualDisplayRemove { display: r.u32()? },
         0x30 if r.0.len() <= MAX_CLIPBOARD => Common(self::Common::Clipboard(r.text()?)),
         0x40 => Common(self::Common::FileBegin {
@@ -272,7 +285,7 @@ impl HostMsg {
                     out.extend_from_slice(&d.id.to_be_bytes());
                     out.extend_from_slice(&d.w.to_be_bytes());
                     out.extend_from_slice(&d.h.to_be_bytes());
-                    out.push(d.main as u8 | (d.is_virtual as u8) << 1);
+                    out.push(d.main as u8 | (d.is_virtual as u8) << 1 | (d.fit as u8) << 2);
                     out.push(n as u8);
                     out.extend_from_slice(&d.name.as_bytes()[..n]);
                 }
@@ -371,11 +384,12 @@ mod tests {
             h: 1080,
             main: true,
             is_virtual: true,
+            fit: true,
             name: "A".into(),
         }]);
         assert_eq!(
             msg.encode(),
-            [0x80, 1, 0, 0, 0, 1, 0x07, 0x80, 0x04, 0x38, 3, 1, b'A']
+            [0x80, 1, 0, 0, 0, 1, 0x07, 0x80, 0x04, 0x38, 7, 1, b'A']
         );
     }
 

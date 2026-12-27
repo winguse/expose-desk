@@ -38,6 +38,7 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 /** Fits the video in the stage, with zoom and pan. Positions are in stage pixels. */
 export class View {
   stage = [1, 1];
+  full = null; // the stage without the soft keyboard. It sets the scale.
   video = [16, 9];
   zoom = 1;
   rect = { x: 0, y: 0, w: 1, h: 1 };
@@ -45,7 +46,8 @@ export class View {
   layout(x = this.rect.x, y = this.rect.y) {
     const [sw, sh] = this.stage;
     const [vw, vh] = this.video;
-    const scale = Math.min(sw / vw, sh / vh) * this.zoom;
+    const [fw, fh] = this.full ?? this.stage;
+    const scale = Math.min(fw / vw, fh / vh) * this.zoom;
     const w = vw * scale;
     const h = vh * scale;
     const place = (pos, size, space) => (size <= space ? (space - size) / 2 : clamp(pos, space - size, 0));
@@ -83,6 +85,15 @@ export class View {
 
 /** A point of the video (0 to 1) to protocol units. */
 export const toRemote = ([x, y]) => ({ x: Math.round(x * 65535), y: Math.round(y * 65535) });
+
+/**
+ * Size in points for a Mac display with the shape of this screen.
+ * Mac windows need some space, so the short side has at least 640 points.
+ */
+export function fitSize([w, h]) {
+  const scale = Math.max(1, 640 / Math.min(w, h));
+  return [w, h].map((v) => Math.min(4096, Math.round((v * scale) / 2) * 2));
+}
 
 const MAX_TYPED = 500; // longer text goes through the clipboard
 const BLANK = '\u200b'; // makes Backspace visible to the input event

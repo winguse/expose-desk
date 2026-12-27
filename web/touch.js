@@ -1,25 +1,29 @@
-// Touch gestures: tap = click, long press = right click, long press and move = drag,
-// one finger = move the pointer, two fingers = scroll or pinch zoom.
+// Touch gestures: tap = click, long press or two-finger tap = right click, long press and move = drag,
+// one finger = move the pointer, two fingers = scroll (x or y) or pinch zoom.
 
 const SLOP = 8; // pixels before a touch becomes a movement
 const PINCH = 24;
 const LONG_PRESS = 450;
 const DOUBLE_TAP = 350;
-const TRACKPAD_SPEED = 1.5;
+const MAX_SPEED = 3; // trackpad: slow movements are exact, fast ones go further
+const FRAME = 16;
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const measure = ([a, b]) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: distance(a, b) });
 
 export class Touch {
   trackpad = false; // false: the pointer goes to the finger
+  cursor = [0.5, 0.5];
   #view;
   #input;
   #redraw;
   #state = 'idle'; // press, armed, move, drag, two, scroll, pinch, done
-  #cursor = [0.5, 0.5];
   #start;
   #last;
   #timer;
+  #axis;
+  #speed; // of the scroll, pixels for each ms
+  #time;
   #tap = { time: -DOUBLE_TAP, x: 0, y: 0, clicks: 0 };
 
   constructor(view, input, redraw) {
@@ -73,12 +77,13 @@ export class Touch {
     if (this.#state === 'move' || this.#state === 'drag') {
       if (this.trackpad) {
         const { w, h } = this.#view.rect;
-        const add = (v, d) => Math.min(1, Math.max(0, v + d * TRACKPAD_SPEED));
-        this.#cursor = [
-          add(this.#cursor[0], (p.x - this.#last.x) / w),
-          add(this.#cursor[1], (p.y - this.#last.y) / h),
+        const speed = Math.min(MAX_SPEED, 1 + distance(p, this.#last) / 12);
+        const add = (v, d) => Math.min(1, Math.max(0, v + d * speed));
+        this.cursor = [
+          add(this.cursor[0], (p.x - this.#last.x) / w),
+          add(this.cursor[1], (p.y - this.#last.y) / h),
         ];
-        this.#view.reveal(this.#cursor);
+        this.#view.reveal(this.cursor);
         this.#redraw();
       }
       this.#last = p;
@@ -89,14 +94,25 @@ export class Touch {
     const m = measure(points);
     if (this.#state === 'two') {
       if (Math.abs(m.d - this.#start.d) > PINCH) this.#state = 'pinch';
-      else if (distance(m, this.#start) > SLOP) this.#state = 'scroll';
+      else if (distance(m, this.#start) > SLOP) {
+        this.#state = 'scroll';
+        this.#axis = Math.abs(m.x - this.#start.x) > Math.abs(m.y - this.#start.y) ? 'x' : 'y';
+        this.#speed = 0;
+        this.#time = performance.now();
+      }
       else return;
     }
     if (this.#state === 'pinch') {
       this.#view.zoomAt(this.#last.x, this.#last.y, m.d / this.#last.d);
       this.#view.pan(m.x - this.#last.x, m.y - this.#last.y);
       this.#redraw();
-    } else if (this.#state === 'scroll') this.#input.scroll(this.#last.x - m.x, this.#last.y - m.y);
+    } else if (this.#state === 'scroll') {
+      const d = this.#last[this.#axis] - m[this.#axis];
+      const now = performance.now();
+      this.#speed = (this.#speed + d / Math.max(4, now - this.#time)) / 2;
+      this.#time = now;
+      this.#scroll(d);
+    }
     this.#last = m;
   }
 
@@ -104,7 +120,9 @@ export class Touch {
     clearTimeout(this.#timer);
     if (this.#state === 'press') this.#click(0);
     else if (this.#state === 'armed') this.#click(2);
+    else if (this.#state === 'two') this.#click(2);
     else if (this.#state === 'drag') this.#input.button(0, false, 1, this.#target(this.#last));
+    else if (this.#state === 'scroll' && performance.now() - this.#time < 50) this.#glide();
     this.#state = points.length ? 'done' : 'idle';
   }
 
@@ -114,9 +132,22 @@ export class Touch {
     this.#state = 'idle';
   }
 
+  #scroll(d) {
+    if (this.#axis === 'x') this.#input.scroll(d, 0);
+    else this.#input.scroll(0, d);
+  }
+
+  /** Continues the scroll after the fingers go up. The next touch stops it. */
+  #glide() {
+    if (Math.abs(this.#speed) < 0.05) return;
+    this.#scroll(this.#speed * FRAME);
+    this.#speed *= 0.95;
+    this.#timer = setTimeout(() => this.#glide(), FRAME);
+  }
+
   #target(p) {
-    if (!this.trackpad) this.#cursor = this.#view.fraction(p.x, p.y);
-    return this.#cursor;
+    if (!this.trackpad) this.cursor = this.#view.fraction(p.x, p.y);
+    return this.cursor;
   }
 
   #click(button) {

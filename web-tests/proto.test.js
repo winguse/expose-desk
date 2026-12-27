@@ -10,9 +10,9 @@ test('same vectors as src/proto.rs', () => {
     encode('PointerButton', { button: 2, down: true, clicks: 2, x: 0x0102, y: 0xffff }),
     bytes(0x21, 2, 1, 2, 1, 2, 0xff, 0xff),
   );
-  assert.deepEqual(decode(bytes(0x80, 1, 0, 0, 0, 1, 0x07, 0x80, 0x04, 0x38, 3, 1, 65)), {
+  assert.deepEqual(decode(bytes(0x80, 1, 0, 0, 0, 1, 0x07, 0x80, 0x04, 0x38, 7, 1, 65)), {
     type: 'Displays',
-    list: [{ id: 1, w: 1920, h: 1080, main: true, virtual: true, name: 'A' }],
+    list: [{ id: 1, w: 1920, h: 1080, main: true, virtual: true, fit: true, name: 'A' }],
   });
   assert.equal(decode(bytes(0x7f, 1, 2)), null);
   const shortName = [0x80, 1, 0, 0, 0, 1, 7, 8, 4, 3, 3, 9, 65];

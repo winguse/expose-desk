@@ -23,6 +23,9 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 17 | *(technical)* H.264 is limited to 3840x2304 | On an M4 Max, the low latency encoder silently drops all frames at 4096x2304. |
 | 18 | *(technical)* Only H.264 uses VideoToolbox low latency mode | It made 4K HEVC slower (19 ms, not 9 ms) and dropped a frame. |
 | 19 | *(technical)* Audio is Opus only | AudioToolbox encodes it, so AAC is not necessary in the host. |
+| 20 | Touch devices start in trackpad mode | Owner request. The setting can turn it off. |
+| 21 | *(technical)* "Fit screen" mirrors all displays to one virtual display with the shape of the viewer's screen | A normal virtual display is an empty desktop. With mirroring, the windows of the user are on it. |
+| 22 | *(technical)* The viewer draws a small dot at the pointer position while a finger moves it | The pointer in the video is late by the network delay. |
 
 ## Known risks
 

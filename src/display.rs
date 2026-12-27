@@ -14,7 +14,10 @@ use objc2_foundation::{NSArray, NSString};
 use std::{
     ffi::{c_char, c_void, CStr},
     ptr::NonNull,
-    sync::{Mutex, MutexGuard},
+    sync::{
+        atomic::{AtomicU32, Ordering::Relaxed},
+        Mutex, MutexGuard,
+    },
     thread::sleep,
     time::Duration,
 };
@@ -35,21 +38,32 @@ fn virtuals() -> MutexGuard<'static, Vec<Virtual>> {
     VIRTUAL.lock().unwrap()
 }
 
-pub fn list() -> Vec<Display> {
+/// The displays that show their own content. A display that mirrors another one is not in the list.
+fn active() -> Vec<u32> {
     let mut ids = [0; 32];
     let mut count = 0;
     // SAFETY: `ids` has the given size.
     unsafe { CGGetActiveDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count) };
     ids[..count as usize]
         .iter()
-        .filter_map(|&id| {
+        .copied()
+        .filter(|&id| CGDisplayMirrorsDisplay(id) == 0)
+        .collect()
+}
+
+pub fn list() -> Vec<Display> {
+    let fit = FIT_ID.load(Relaxed);
+    active()
+        .into_iter()
+        .filter_map(|id| {
             let (w, h) = pixel_size(id)?;
             Some(Display {
                 id,
                 w,
                 h,
                 main: CGDisplayIsMain(id),
-                is_virtual: virtuals().iter().any(|v| v.id == id),
+                is_virtual: id == fit || virtuals().iter().any(|v| v.id == id),
+                fit: id == fit,
                 name: name(id),
             })
         })
@@ -154,13 +168,13 @@ impl Classes {
     fn prepare(
         &self,
         serial: u32,
+        max: (u32, u32),
         w: u16,
         h: u16,
         fps: u8,
         hidpi: bool,
     ) -> (Retained<NSObject>, Retained<NSObject>) {
         let (w, h) = (u32::from(w), u32::from(h));
-        let scale = 1 + u32::from(hidpi);
         // About 110 points for each inch, as on a normal Mac display.
         let mm = |points: u32| f64::from(points) * 25.4 / 110.0;
         // SAFETY: `find` checked the methods, and the argument types are those of the methods.
@@ -174,8 +188,8 @@ impl Classes {
             let _: () = msg_send![&descriptor, setVendorID: 0x4544u32];
             let _: () = msg_send![&descriptor, setProductID: 1u32];
             let _: () = msg_send![&descriptor, setSerialNum: serial];
-            let _: () = msg_send![&descriptor, setMaxPixelsWide: w * scale];
-            let _: () = msg_send![&descriptor, setMaxPixelsHigh: h * scale];
+            let _: () = msg_send![&descriptor, setMaxPixelsWide: max.0];
+            let _: () = msg_send![&descriptor, setMaxPixelsHigh: max.1];
             let _: () = msg_send![&descriptor, setSizeInMillimeters: CGSize::new(mm(w), mm(h))];
             let _: () = msg_send![&descriptor, setDispatchQueue: &*queue];
 
@@ -189,6 +203,37 @@ impl Classes {
             (descriptor, settings)
         }
     }
+
+    fn create(&self, descriptor: &NSObject) -> Result<(Retained<AnyObject>, u32), String> {
+        // SAFETY: as in `prepare`.
+        unsafe {
+            let display: Allocated<AnyObject> = msg_send![self.display, alloc];
+            let display: Option<Retained<AnyObject>> =
+                msg_send![display, initWithDescriptor: descriptor];
+            let display = display.ok_or("macOS did not create the virtual display")?;
+            let id: u32 = msg_send![&display, displayID];
+            Ok((display, id))
+        }
+    }
+}
+
+fn apply(display: &AnyObject, settings: &NSObject) -> Result<(), String> {
+    // SAFETY: `find` checked the method, and `display` is a CGVirtualDisplay.
+    let applied: bool = unsafe { msg_send![display, applySettings: settings] };
+    applied
+        .then_some(())
+        .ok_or("macOS did not accept the size of the virtual display".into())
+}
+
+/// Waits until `done`, at most `ms`.
+fn wait(ms: u64, done: impl Fn() -> bool) -> bool {
+    for _ in 0..ms / 20 {
+        if done() {
+            return true;
+        }
+        sleep(Duration::from_millis(20));
+    }
+    done()
 }
 
 /// Returns the display id. The display exists until `remove` or process exit.
@@ -201,20 +246,11 @@ pub fn add_virtual(w: u16, h: u16, fps: u8, hidpi: bool) -> Result<u32, String> 
     let serial = (1..)
         .find(|n| all.iter().all(|v| v.serial != *n))
         .unwrap_or(1);
-    let (descriptor, settings) = classes.prepare(serial, w, h, fps, hidpi);
-    // SAFETY: as in `prepare`.
-    let (display, id) = unsafe {
-        let display: Allocated<AnyObject> = msg_send![classes.display, alloc];
-        let display: Option<Retained<AnyObject>> =
-            msg_send![display, initWithDescriptor: &*descriptor];
-        let display = display.ok_or("macOS did not create the virtual display")?;
-        let applied: bool = msg_send![&display, applySettings: &*settings];
-        if !applied {
-            return Err("macOS did not accept the size of the virtual display".into());
-        }
-        let id: u32 = msg_send![&display, displayID];
-        (display, id)
-    };
+    let scale = 1 + u32::from(hidpi);
+    let max = (u32::from(w) * scale, u32::from(h) * scale);
+    let (descriptor, settings) = classes.prepare(serial, max, w, h, fps, hidpi);
+    let (display, id) = classes.create(&descriptor)?;
+    apply(&display, &settings)?;
     all.push(Virtual {
         id,
         serial,
@@ -222,17 +258,122 @@ pub fn add_virtual(w: u16, h: u16, fps: u8, hidpi: bool) -> Result<u32, String> 
     });
     // `list` and `remove_virtual` must not wait for the loop below.
     drop(all);
-    for _ in 0..50 {
-        if CGDisplayIsActive(id) {
-            break;
-        }
-        sleep(Duration::from_millis(20));
-    }
+    wait(1000, || CGDisplayIsActive(id));
     Ok(id)
 }
 
 pub fn remove_virtual(id: u32) {
     virtuals().retain(|v| v.id != id);
+}
+
+// ── Fit the viewer's screen ──────────────────────────────────────────────────
+
+/// Not used by `add_virtual`, which counts from 1.
+const FIT_SERIAL: u32 = 1000;
+const FIT_MAX_PIXELS: u32 = 8192;
+
+struct Fit {
+    display: Retained<AnyObject>,
+    id: u32,
+    /// The displays that mirror it, and their positions before that.
+    others: Vec<(u32, i32, i32)>,
+}
+
+// SAFETY: as for `Virtual`. `FIT` permits only one thread at a time.
+unsafe impl Send for Fit {}
+
+static FIT: Mutex<Option<Fit>> = Mutex::new(None);
+/// 0 if there is none. `list` must not wait for `FIT`.
+static FIT_ID: AtomicU32 = AtomicU32::new(0);
+/// Size in points and frame rate.
+static FIT_WANTED: Mutex<Option<(u16, u16, u8)>> = Mutex::new(None);
+
+/// Sets what the next `apply_fit` does. Fast.
+pub fn want_fit(size: Option<(u16, u16, u8)>) {
+    *FIT_WANTED.lock().unwrap() = size.map(|(w, h, fps)| {
+        let limit = |v: u16| v.clamp(320, 4096) & !1;
+        (limit(w), limit(h), fps)
+    });
+}
+
+/// Makes, resizes or removes the display. Can take some seconds. It always uses the newest
+/// `want_fit`, so calls from different threads give the same result in any order.
+pub fn apply_fit() -> Result<(), String> {
+    let mut fit = FIT.lock().unwrap();
+    let wanted = *FIT_WANTED.lock().unwrap();
+    let result = match wanted {
+        Some(size) => fit_to(&mut fit, size),
+        None => Ok(()),
+    };
+    if wanted.is_none() || result.is_err() {
+        if let Some(old) = fit.take() {
+            FIT_ID.store(0, Relaxed);
+            let _ = mirror(&old, false);
+        }
+    }
+    result
+}
+
+fn fit_to(fit: &mut Option<Fit>, (w, h, fps): (u16, u16, u8)) -> Result<(), String> {
+    let classes = Classes::find()?;
+    let max = (FIT_MAX_PIXELS, FIT_MAX_PIXELS);
+    let (descriptor, settings) = classes.prepare(FIT_SERIAL, max, w, h, fps, true);
+    if fit.is_none() {
+        let others = active()
+            .into_iter()
+            .map(|id| (id, CGDisplayBounds(id).origin))
+            .map(|(id, at)| (id, at.x as i32, at.y as i32))
+            .collect();
+        let (display, id) = classes.create(&descriptor)?;
+        *fit = Some(Fit {
+            display,
+            id,
+            others,
+        });
+    }
+    let fit = fit.as_ref().unwrap();
+    apply(&fit.display, &settings)?;
+    if !wait(3000, || pixel_size(fit.id) == Some((w * 2, h * 2))) {
+        return Err("macOS did not show the display for this screen size".into());
+    }
+    mirror(fit, true)?;
+    FIT_ID.store(fit.id, Relaxed);
+    Ok(())
+}
+
+/// Makes the other displays mirror this one, or puts them back.
+/// macOS also puts them back when this process ends.
+fn mirror(fit: &Fit, on: bool) -> Result<(), String> {
+    let mut config = std::ptr::null_mut();
+    // SAFETY: `config` is valid from a successful begin until complete or cancel.
+    unsafe {
+        if CGBeginDisplayConfiguration(&mut config) != CGError::Success {
+            return Err("macOS did not permit a change of the displays".into());
+        }
+        let mut result = CGError::Success;
+        for &(id, x, y) in &fit.others {
+            // A display that is not connected now must not stop the restore.
+            let done = if on {
+                CGConfigureDisplayMirrorOfDisplay(config, id, fit.id)
+            } else {
+                CGConfigureDisplayMirrorOfDisplay(config, id, 0);
+                CGConfigureDisplayOrigin(config, id, x, y);
+                CGError::Success
+            };
+            if done != CGError::Success {
+                result = done;
+            }
+        }
+        if result == CGError::Success {
+            result = CGCompleteDisplayConfiguration(config, CGConfigureOption::ForAppOnly);
+        } else {
+            CGCancelDisplayConfiguration(config);
+        }
+        if result != CGError::Success {
+            return Err("macOS could not mirror the displays".into());
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -255,7 +396,10 @@ mod tests {
     /// Finds the classes and makes the settings, but does not create a display.
     #[test]
     fn virtual_display_classes_work() {
-        let (descriptor, settings) = Classes::find().unwrap().prepare(1, 1512, 982, 120, true);
+        let (descriptor, settings) =
+            Classes::find()
+                .unwrap()
+                .prepare(1, (3024, 1964), 1512, 982, 120, true);
         unsafe {
             let wide: u32 = msg_send![&descriptor, maxPixelsWide];
             let hidpi: u32 = msg_send![&settings, hiDPI];
@@ -277,5 +421,23 @@ mod tests {
         let shown = shown.expect("in the list");
         assert!(shown.is_virtual);
         assert_eq!((shown.w, shown.h), (2560, 1600));
+    }
+
+    /// This changes the screens of the user for some seconds. Run it only when that is acceptable.
+    #[test]
+    #[ignore = "changes the display arrangement"]
+    fn fits_rotates_and_restores() {
+        let before = list();
+        let size = || list().iter().map(|d| (d.w, d.h, d.fit)).collect::<Vec<_>>();
+        want_fit(Some((640, 1248, 60)));
+        let portrait = apply_fit().map(|()| size());
+        want_fit(Some((1248, 640, 60)));
+        let landscape = apply_fit().map(|()| size());
+        want_fit(None);
+        apply_fit().unwrap();
+        wait(3000, || list() == before);
+        assert_eq!(portrait, Ok(vec![(1280, 2496, true)]));
+        assert_eq!(landscape, Ok(vec![(2496, 1280, true)]));
+        assert_eq!(list(), before);
     }
 }

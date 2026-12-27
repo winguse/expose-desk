@@ -375,6 +375,8 @@ struct Desktop<'a> {
     files: Files,
     /// Same channel as `files`, for results from blocking tasks.
     late: mpsc::Sender<HostMsg>,
+    /// The viewer used FitDisplay.
+    fitted: bool,
     list_displays: fn() -> Vec<Display>,
     displays: Vec<Display>,
     next_ping: u64,
@@ -396,6 +398,7 @@ impl Desktop<'_> {
             input: None,
             files: Files::new(files.clone()),
             late: files,
+            fitted: false,
             list_displays,
             displays: Vec::new(),
             next_ping: 0,
@@ -502,6 +505,17 @@ impl Desktop<'_> {
                     }
                 });
             }
+            ViewerMsg::FitDisplay { w, h, fps } => {
+                self.fitted = true;
+                display::want_fit((w > 0).then_some((w, h, fps)));
+                let out = self.late.clone();
+                spawn_blocking(move || {
+                    if let Err(text) = display::apply_fit() {
+                        let code = NOTICE_ERROR;
+                        let _ = out.blocking_send(HostMsg::Notice { code, text });
+                    }
+                });
+            }
             ViewerMsg::VirtualDisplayRemove { display } => {
                 display::remove_virtual(display);
                 self.update_displays();
@@ -562,6 +576,16 @@ impl Desktop<'_> {
                 self.stream = Some(stream);
             }
             Err(text) => self.error(text),
+        }
+    }
+}
+
+impl Drop for Desktop<'_> {
+    fn drop(&mut self) {
+        if self.fitted {
+            display::want_fit(None);
+            // Not a tokio task, because the runtime can be stopping.
+            std::thread::spawn(display::apply_fit);
         }
     }
 }

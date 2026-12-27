@@ -56,18 +56,20 @@ Plaintext = `type u8` + body.
 | `0x46` | FileRequest | empty. Asks for the files that are on the Mac clipboard. |
 | `0x50` | VirtualDisplayAdd | `w u16`, `h u16`, `fps u8`, `hidpi u8` |
 | `0x51` | VirtualDisplayRemove | `display u32` |
+| `0x52` | FitDisplay | `w u16`, `h u16`, `fps u8`. `w` = 0 removes it. |
 
 - `x` and `y`: 0 to 65535 across the streamed display.
 - Caps Lock: send the state after login, after each change, and after ReleaseAll.
 - Mac browsers do not report `keyup` for a key that is released while Command is down. The viewer sends these releases itself when Command goes up.
 - VirtualDisplayAdd: `w` and `h` are points. With `hidpi` = 1, the display has 2 × 2 pixels for each point.
+- FitDisplay: makes one HiDPI virtual display of `w` × `h` points (320 to 4096), or changes its size. All other displays mirror it, so it shows the windows of the user. The host removes it and restores the arrangement when the session ends. `Displays` does not contain displays that mirror another one.
 - `codecs` bits: 1 = H.264, 2 = HEVC 8-bit, 4 = HEVC 10-bit HDR10. The host uses the highest bit that it supports. H.264 is always the fallback.
 
 ### Host → viewer
 
 | Type | Name | Body |
 |---|---|---|
-| `0x80` | Displays | `count u8`, then for each: `id u32`, `w u16`, `h u16`, `flags u8` (1 = main, 2 = virtual), `name_len u8`, `name` |
+| `0x80` | Displays | `count u8`, then for each: `id u32`, `w u16`, `h u16`, `flags u8` (1 = main, 2 = virtual, 4 = made by FitDisplay), `name_len u8`, `name` |
 | `0x81` | VideoConfig | `codec u8` (one `codecs` bit), `display u32`, `w u16`, `h u16`, `fps u8`, then the `avcC` or `hvcC` data |
 | `0x82` | VideoFrame | `frame u32`, `time u64` (µs), `key u8`, then length-prefixed NAL units |
 | `0x83` | AudioConfig | `codec u8` (1 = Opus, 2 = AAC-LC), `rate u32`, `channels u8`, then decoder data |

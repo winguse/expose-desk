@@ -1,7 +1,7 @@
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { Input, KEYS, View, codeForChar, toRemote, wheelPixels } from '../web/input.js';
+import { Input, KEYS, View, codeForChar, fitSize, toRemote, wheelPixels } from '../web/input.js';
 import { Touch } from '../web/touch.js';
 import { Files } from '../web/files.js';
 import { codecString } from '../web/video.js';
@@ -49,6 +49,20 @@ test('letterbox mapping, zoom and pan', () => {
   assert.deepEqual(wheelPixels({ deltaMode: 1, deltaX: 0, deltaY: -3 }, 500), [0, -48]);
 });
 
+test('fit size and soft keyboard', () => {
+  assert.deepEqual(fitSize([390, 760]), [640, 1248]);
+  assert.deepEqual(fitSize([760, 390]), [1248, 640]);
+  assert.deepEqual(fitSize([1440, 900]), [1440, 900]);
+  const v = new View();
+  v.full = [400, 800];
+  v.stage = [400, 400]; // the keyboard covers the lower half
+  v.video = [640, 1280];
+  v.layout();
+  assert.deepEqual(v.rect, { x: 0, y: 0, w: 400, h: 800 });
+  v.reveal([0.5, 1]);
+  assert.equal(v.rect.y, -400);
+});
+
 test('touch gestures', () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   const calls = [];
@@ -83,11 +97,22 @@ test('touch gestures', () => {
   assert.deepEqual(take(), [['down', 0, 1, 0.5, 0.5], ['move', 0.6, 0.5], ['up', 0, 1, 0.6, 0.5]]);
 
   touch.start([p(100, 100), p(200, 100)]);
-  touch.move([p(100, 80), p(200, 80)]);
+  touch.move([p(104, 80), p(204, 80)]); // mostly vertical, so x is not used
   touch.end([p(100, 80)]);
   touch.move([p(300, 80)]);
   touch.end([]);
-  assert.deepEqual(take(), [['scroll', 0, 20]]);
+  const scrolls = take();
+  assert.deepEqual(scrolls[0], ['scroll', 0, 20]);
+  assert.ok(scrolls.length > 1 && scrolls.every(([type, dx, dy]) => type === 'scroll' && dx === 0 && dy > 0), 'glides');
+  touch.start([p(1, 1)]); // stops the glide
+  mock.timers.tick(100);
+  assert.deepEqual(take(), []);
+  touch.cancel();
+
+  touch.start([p(400, 500), p(600, 500)]);
+  touch.end([p(400, 500)]);
+  touch.end([]);
+  assert.deepEqual(take().map((c) => c.slice(0, 2)), [['down', 2], ['up', 2]]);
 
   touch.start([p(400, 500), p(600, 500)]);
   touch.move([p(300, 500), p(700, 500)]);
@@ -96,12 +121,28 @@ test('touch gestures', () => {
   assert.deepEqual(take(), []);
   view.zoomAt(0, 0, 0.1);
 
-  touch.trackpad = true; // starts from the last pointer position, x = 0.6
+  touch.trackpad = true;
+  touch.cursor = [0.5, 0.5];
   touch.start([p(10, 10)]);
   touch.move([p(110, 10)]);
   touch.end([]);
   const [[, x, y]] = take();
-  assert.ok(Math.abs(x - 0.75) < 1e-9 && y === 0.5);
+  assert.ok(Math.abs(x - 0.8) < 1e-9 && y === 0.5); // fast: 3 times the 100 pixels
+  // Tap, right click and drag happen at the pointer, not at the finger.
+  touch.start([p(900, 900)]);
+  touch.end([]);
+  touch.start([p(900, 900)]);
+  mock.timers.tick(500);
+  touch.end([]);
+  touch.start([p(900, 900)]);
+  mock.timers.tick(500);
+  touch.move([p(888, 900)]);
+  touch.end([]);
+  const at = take().map(([type, a, b, c]) => (type === 'move' ? [type, a.toFixed(3)] : [type, a, c.toFixed(3)]));
+  assert.deepEqual(at, [
+    ['down', 0, '0.800'], ['up', 0, '0.800'], ['down', 2, '0.800'], ['up', 2, '0.800'],
+    ['down', 0, '0.800'], ['move', '0.776'], ['up', 0, '0.776'],
+  ]);
   mock.timers.reset();
 });
 

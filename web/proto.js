@@ -25,6 +25,7 @@ const SPEC = {
   FileRequest: [0x46, ''],
   VirtualDisplayAdd: [0x50, 'w u16 h u16 fps u8 hidpi bool'],
   VirtualDisplayRemove: [0x51, 'display u32'],
+  FitDisplay: [0x52, 'w u16 h u16 fps u8'],
   Ping: [0x60, 'value big'],
   Pong: [0x61, 'value big'],
   Displays: [0x80, 'list displays'],
@@ -90,7 +91,7 @@ export function decode(bytes) {
       Array.from({ length: read.u8() }, () => {
         const d = { id: read.u32(), w: read.u16(), h: read.u16() };
         const flags = read.u8();
-        return { ...d, main: !!(flags & 1), virtual: !!(flags & 2), name: read.text(read.u8()) };
+        return { ...d, main: !!(flags & 1), virtual: !!(flags & 2), fit: !!(flags & 4), name: read.text(read.u8()) };
       }),
   };
   const known = byType.get(view.getUint8(0));

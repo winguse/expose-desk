@@ -9,7 +9,7 @@
 </head>
 <body>
 <main id="app">
-  <div id="stage"><canvas id="screen" aria-label="Mac screen"></canvas></div>
+  <div id="stage"><canvas id="screen" aria-label="Mac screen"></canvas><div id="pointer"></div></div>
 
   <form id="card">
     <h1>expose-desk</h1>
@@ -69,6 +69,7 @@
         <ul id="transfers" aria-label="Transfers"></ul>
       </div>
     </details>
+    <button id="fit" type="button" aria-pressed="false" title="Give the Mac a display with the shape of this screen">Fit screen</button>
     <button id="audio" type="button" aria-pressed="false">Audio</button>
     <button id="keyboard" type="button" aria-pressed="false">Keys</button>
     <button id="fullscreen" type="button">Full screen</button>

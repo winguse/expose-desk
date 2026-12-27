@@ -4,7 +4,7 @@ import { MAX_CLIPBOARD, decode, encode } from './proto.js';
 import { Session } from './crypto.js';
 import { Video, supportedCodecs } from './video.js';
 import { Audio, audioSupported } from './audio.js';
-import { Input, View } from './input.js';
+import { Input, View, fitSize } from './input.js';
 import { Touch } from './touch.js';
 import { Files } from './files.js';
 
@@ -21,6 +21,7 @@ let display = 0; // requested, 0 = main
 let shown = 0; // streamed now
 let displays = [];
 let audioOn = false;
+let fitted = false; // the user wants a Mac display with the shape of this screen
 
 const ready = () => !!current?.session?.ready;
 const send = (type, values) => ready() && current.session.send(encode(type, values));
@@ -87,6 +88,7 @@ function opened(c) {
     send('Ping', { value: Math.round(performance.now()) });
   }, 5000);
   requestStream();
+  if (fitted) sendFit(); // the Mac removed it with the old connection
 }
 
 /** Stops everything that belongs to this connection. Returns false if it was already stopped. */
@@ -175,13 +177,22 @@ function receive(msg) {
       return video.configure(msg);
     case 'AudioConfig':
       return audio.configure(msg);
-    case 'Displays':
+    case 'Displays': {
+      const old = displays.find((d) => d.fit);
       displays = msg.list;
+      const fit = displays.find((d) => d.fit);
+      $('fit').setAttribute('aria-pressed', !!fit);
+      if (fit && (fit.id !== old?.id || fit.w !== old.w || fit.h !== old.h)) {
+        display = fit.id;
+        view.zoom = 1;
+        requestStream();
+      }
       if (display && !displays.some((d) => d.id === display)) {
         display = 0;
         requestStream();
       }
       return showDisplays();
+    }
     case 'Notice':
       return toast(msg.text, msg.code === 1 ? 5000 : 12000);
     case 'Clipboard':
@@ -214,10 +225,21 @@ const view = new View();
 const draw = () => {
   const { x, y, w, h } = view.rect;
   Object.assign($('screen').style, { width: `${w}px`, height: `${h}px`, transform: `translate(${x}px, ${y}px)` });
+  $('pointer').style.transform = `translate(${x + touch.cursor[0] * w}px, ${y + touch.cursor[1] * h}px)`;
 };
+/** Shows where the pointer goes, before the video shows it. */
+function moved() {
+  draw();
+  $('pointer').classList.add('on');
+  clearTimeout(moved.timer);
+  moved.timer = setTimeout(() => $('pointer').classList.remove('on'), 400);
+}
 new ResizeObserver(() => {
   view.stage = [$('stage').clientWidth || 1, $('stage').clientHeight || 1];
+  // The soft keyboard covers a part of the picture, but does not make it smaller.
+  if (!input.soft || view.full?.[0] !== view.stage[0]) view.full = view.stage;
   view.layout();
+  if (input.soft) view.reveal(touch.cursor);
   draw();
 }).observe($('stage'));
 
@@ -240,7 +262,7 @@ const audio = new Audio(() => {
 
 const input = new Input(send, { busy: () => buffered() > 64 << 10, paste: toMac, sticky: showSticky });
 input.attach($('stage'), $('sink'), view);
-const touch = new Touch(view, input, draw);
+const touch = new Touch(view, input, () => (touch.trackpad ? moved() : draw()));
 touch.attach($('stage'));
 
 const files = new Files(send, buffered, {
@@ -356,6 +378,25 @@ $('virtual-add').addEventListener('click', () => {
 });
 $('virtual-remove').addEventListener('click', () => send('VirtualDisplayRemove', { display: shown }));
 
+function sendFit() {
+  const [w, h] = fitted ? fitSize(view.full) : [0, 0];
+  send('FitDisplay', { w, h, fps: Number($('fps').value) });
+}
+$('fit').addEventListener('click', () => {
+  fitted = !displays.some((d) => d.fit);
+  toggleKeys(false);
+  toast(fitted ? 'Fitting the Mac to this screen…' : 'Restoring the Mac displays…');
+  sendFit();
+});
+function refit() {
+  if (!fitted) return;
+  toggleKeys(false);
+  clearTimeout(refit.timer);
+  refit.timer = setTimeout(sendFit, 600); // after the page has its new size
+}
+screen.orientation?.addEventListener('change', refit);
+document.addEventListener('fullscreenchange', refit);
+
 function setAudio(on) {
   audioOn = on;
   $('audio').setAttribute('aria-pressed', on);
@@ -417,6 +458,7 @@ addEventListener('drop', (e) => {
 // Saved settings
 $('swap').checked = !/Mac|iPhone|iPad/.test(navigator.platform);
 $('hidpi').checked = devicePixelRatio > 1;
+$('trackpad').checked = coarse;
 for (const el of document.querySelectorAll('[data-save]')) {
   const key = 'expose-desk ' + el.id;
   const field = el.type === 'checkbox' ? 'checked' : 'value';
