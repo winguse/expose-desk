@@ -42,6 +42,7 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
   position: absolute; z-index: 3; left: 50%; top: 40%; transform: translate(-50%, -50%);
   width: min(340px, calc(100% - 32px)); padding: 20px; display: grid; gap: 12px;
 }
+#pop { position: absolute; z-index: 2; left: 50%; top: 45%; transform: translate(-50%, -50%); padding: 16px 20px; border-radius: 12px; box-shadow: var(--shadow); }
 #card h1 { margin: 0; font-size: 18px; }
 #card p { margin: 0; }
 #camera { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; background: #000; }

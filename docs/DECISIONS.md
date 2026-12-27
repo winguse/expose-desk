@@ -44,11 +44,12 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 38 | HDR is automatic: it is on if the browser, its screen and the shown display support it | Owner request. No setting. It needs macOS 15. |
 | 39 | *(technical)* The HDR video has false colour tags (sRGB), and the viewer decodes the PQ curve with WebGPU | Measured in Chrome 159: a 2D canvas and a video with true tags lose everything that is brighter than white. With this method, a display showed 19 times white. |
 | 40 | Picture in picture is a normal video window that only shows the picture | Owner request. It also works while the tab is hidden. Browsers give a small window that accepts input only on desktop Chrome. |
+| 41 | In a home screen app on iOS, picture in picture opens Safari with the password in the link | Owner request. The user must tap one time in Safari, because a browser starts picture in picture only after a tap. |
 
 ## Known risks
 
 - **HDR:** it depends on WebGPU in the browser. If the GPU stops, for example in the background on a phone, the session continues without HDR until the page loads again.
-- **Picture in picture:** iOS does not permit it in a home screen app, only in Safari ([WebKit bug 303885](https://bugs.webkit.org/show_bug.cgi?id=303885)). The button stays, so that it works when Apple changes this.
+- **Picture in picture:** iOS does not permit it in a home screen app, only in Safari ([WebKit bug 303885](https://bugs.webkit.org/show_bug.cgi?id=303885)). See decision 41.
 - **Virtual display:** private Apple API. A macOS update can break it. Not possible in the Mac App Store.
 - **Permissions:** macOS connects permissions to the code signature. Ad-hoc signed builds lose them after each rebuild. `make cert` makes a local certificate against this. The Keychain still asks after each build, because it keeps the hash of each build without a certificate from Apple. With an Apple Development certificate it keeps the team. The GitHub releases are ad-hoc signed without the `SIGN_CERT` secret.
 - **Packet loss:** TCP stops all later data until the lost packet arrives. Expect lag spikes on bad networks.

@@ -23,6 +23,7 @@ The expose server and any proxy cannot read or change a session without detectio
 - The app makes codes only while the window shows the QR code (a new one each 15 seconds), and for `start` and `link` in the CLI. A new password makes all codes invalid.
 - The viewer reads the fragment, removes it from the address bar with `history.replaceState`, and keeps the secret in `sessionStorage`. A failed login clears it.
 - The user can select "Remember the password on this device". Then it is also in `localStorage`, without encryption. The default is off.
+- Picture in picture in a home screen app on iOS opens `x-safari-https://<host>/?pip=<display>#<secret>`, because Safari does not share the storage of the app. This link has the real password. The page removes the fragment as usual, and Safari then has the password for that tab. The server sees only `?pip=<display>`.
 - No fragment and no saved secret: show the password page. Its **Scan QR code** button opens the camera. The page reads the QR code itself, and sends no picture. It accepts only a link with its own origin, then continues as with a link.
 - A QR code never contains the password, only a one-time code.
 

@@ -18,10 +18,13 @@ const hdrScreen = matchMedia('(dynamic-range: high)');
 let secret = '';
 let remember = localStorage.getItem(SECRET) !== null;
 let codecs = 0;
+// The home screen app opened this page in Safari for picture in picture. The value is the display.
+let popDisplay = new URLSearchParams(location.search).get('pip');
+if (popDisplay !== null) history.replaceState(null, '', location.pathname + location.hash);
 let current = null; // the connection: { ws, session, timer, unanswered }
 let retry = 0;
 let retryTimer = 0;
-let display = 0; // requested, 0 = main
+let display = Number(popDisplay); // requested, 0 = main
 let shown = 0; // streamed now
 let displays = [];
 let audioOn = false;
@@ -125,7 +128,7 @@ function stop(c) {
   toggleKeys(false);
   toggleMenu(false);
   showPrivacy(false); // the Mac sends the state again if it is on
-  $('menu').hidden = $('stats').hidden = true;
+  $('menu').hidden = $('stats').hidden = $('pop').hidden = true;
   wakeLock?.release();
   wakeLock = null;
   if (document.fullscreenElement && !retryTimer) document.exitFullscreen();
@@ -377,6 +380,7 @@ const video = new Video($('screen'), send, {
     view.video = [w, h];
     view.layout();
     draw();
+    $('pop').hidden = popDisplay === null;
   },
   canvas: () => document.pictureInPictureElement && fillSmall(),
   fallback() {
@@ -678,19 +682,27 @@ function fillSmall() {
   send('KeyframeRequest'); // a static screen has no new picture
   return $('small').play();
 }
+/** iOS permits picture in picture only in Safari, not in a home screen app. Safari does not share the password. */
+function popInSafari() {
+  toast('Opening Safari… If nothing happens, open this page in Safari yourself.', 8000);
+  const id = showsFit() ? fitSource : shown; // the fitted display ends with this session
+  location.href = `x-safari-${location.origin}/?pip=${id}#${encodeURIComponent(secret)}`;
+}
+// A browser starts picture in picture only after a tap.
+$('pop').addEventListener('click', () => {
+  popDisplay = null;
+  $('pop').hidden = true;
+  $('pip').click();
+});
 $('pip').addEventListener('click', async () => {
+  if (navigator.standalone && navigator.maxTouchPoints) return popInSafari();
   if (document.pictureInPictureElement) return document.exitPictureInPicture();
   try {
     await fillSmall();
     await $('small').requestPictureInPicture();
   } catch (e) {
     $('small').srcObject = null;
-    toast(
-      navigator.standalone && e.name === 'NotSupportedError'
-        ? 'iOS does not permit picture in picture in a home screen app. Open this page in Safari.'
-        : `Picture in picture does not work: ${e.message}`,
-      8000,
-    );
+    toast(`Picture in picture does not work: ${e.message}`);
   }
 });
 $('small').addEventListener('enterpictureinpicture', () => $('pip').setAttribute('aria-pressed', true));
