@@ -64,7 +64,7 @@ Text that the user copies from a field, and the link from **Copy**, have the con
 
 ## Menu bar
 
-The symbol has a different shape for each state. Its tooltip and accessibility label contain the state.
+The item always shows the shape of the app icon. To its right is a symbol with a different shape for each state. The tooltip and accessibility label contain the state.
 
 | State | Symbol |
 |---|---|
@@ -79,3 +79,4 @@ Closing the window does not stop the app.
 ## Icon
 
 The source is `packaging/icon.svg`. `packaging/icon.sh` makes `packaging/AppIcon.icns` and `web/icon.png` from it. The results are in git.
+The app icon has no background. The phone icon has one, because phones show transparent parts as black.

@@ -35,5 +35,6 @@ One person or agent does the integration, and owns `Cargo.toml`, `src/lib.rs`, `
 - Home screen app on a phone: a saved password is useful only if the user sets a password. The random one changes at each app start.
 - Android: a word possibly reaches the Mac only when it is complete.
 - Fit screen: mirroring, phone rotation, and restore after disconnect. The automatic test `fits_rotates_and_restores` is ignored, because it changes the real displays.
+- Locked Mac: does the picture continue? Input to the lock screen needs a root service, which is out of scope (decision 9).
 - After Fit screen, macOS can leave windows smaller or in a different position.
 - `CGDisplayBounds` after a change of the display arrangement.

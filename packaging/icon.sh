@@ -14,8 +14,9 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$set" -o AppIcon.icns
 
-# The phone cuts the corners itself, so the background fills the full square.
-sed 's| id="back".*| width="1024" height="1024" fill="#0b7a85"/>|' icon.svg > "$tmp/web.svg"
+# Phones show transparent parts as black, so this icon has a background, and space for the round corners.
+sed -e 's|^<svg .*|&<rect width="1024" height="1024" fill="#0b7a85"/>|' -e 's|scale(1.4)|scale(1)|' \
+	-e 's|#0e94a1|#fff|' icon.svg > "$tmp/web.svg"
 sips -s format png "$tmp/web.svg" --out "$tmp/web.png" >/dev/null
 sips -s format bmp -z 512 512 "$tmp/web.png" --out "$tmp/web.bmp" >/dev/null
 # sips always writes an alpha channel. This writes RGB.

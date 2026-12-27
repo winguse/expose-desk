@@ -10,6 +10,14 @@ const LINK: &str = "https://desk.example.com/#q7Rk2mZx9LpT4vWcY1sNfA";
 /// Must run on the main thread.
 pub fn render(dir: &Path) {
     let mtm = MainThreadMarker::new().expect("main thread");
+    for symbol in [STOPPED, "ellipsis.circle", "display", "eye.fill"] {
+        let tiff = menu_image(symbol, 68.0).TIFFRepresentation();
+        std::fs::write(
+            dir.join(format!("menu-{symbol}.tiff")),
+            tiff.expect("TIFF").to_vec(),
+        )
+        .expect("write");
+    }
     let online = |viewer| {
         Some(Status {
             tunnel: TunnelState::Online,

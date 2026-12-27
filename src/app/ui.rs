@@ -470,8 +470,7 @@ impl Delegate {
         ui.menu_status.setTitle(&status);
         ui.menu_disconnect.setEnabled(viewer);
         if let Some(button) = self.ivars().item.get().and_then(|i| i.button(self.mtm())) {
-            // A symbol is a template image, so it is correct in light and dark menu bars.
-            button.setImage(symbol_image(symbol, 15.0).as_deref());
+            button.setImage(Some(&menu_image(symbol, 17.0)));
             let text = NSString::from_str(&format!("expose-desk: {status}"));
             button.setToolTip(Some(&text));
             button.setAccessibilityLabel(Some(&text));
@@ -823,6 +822,69 @@ fn symbol_image(name: &str, size: f64) -> Option<Retained<NSImage>> {
         .imageWithSymbolConfiguration(
             &NSImageSymbolConfiguration::configurationWithPointSize_weight(size, weight),
         )
+}
+
+/// The shape of the app icon, and the symbol of the state to its right.
+fn menu_image(symbol: &str, height: f64) -> Retained<NSImage> {
+    // Position and size of the shape in packaging/icon.svg.
+    const LEFT: f64 = 234.0;
+    const TOP: f64 = 222.0;
+    const WIDTH: f64 = 556.0;
+    const HEIGHT: f64 = 614.0;
+    let scale = height / HEIGHT;
+    let state = symbol_image(symbol, height * 0.65);
+    let state_size = state.as_ref().map_or(NSSize::ZERO, |s| s.size());
+    let state_x = WIDTH * scale + height * 0.2;
+    let draw = RcBlock::new(move |_: NSRect| {
+        let at = |x: f64, y: f64| NSPoint::new((x - LEFT) * scale, (y - TOP) * scale);
+        NSColor::blackColor().set();
+        let arch = NSBezierPath::new();
+        arch.setLineWidth(76.0 * scale);
+        arch.setLineCapStyle(NSLineCapStyle::Round);
+        arch.moveToPoint(at(272.0, 744.0));
+        arch.appendBezierPathWithArcWithCenter_radius_startAngle_endAngle(
+            at(512.0, 500.0),
+            240.0 * scale,
+            180.0,
+            360.0,
+        );
+        arch.lineToPoint(at(752.0, 744.0));
+        arch.stroke();
+        let pointer = NSBezierPath::new();
+        pointer.moveToPoint(at(400.0, 414.0));
+        for (x, y) in [
+            (400.0, 786.0),
+            (490.0, 704.0),
+            (549.0, 836.0),
+            (626.0, 801.0),
+            (568.0, 673.0),
+            (692.0, 663.0),
+        ] {
+            pointer.lineToPoint(at(x, y));
+        }
+        pointer.closePath();
+        pointer.fill();
+        if let Some(state) = &state {
+            let origin = NSPoint::new(state_x, (height - state_size.height) / 2.0);
+            // SAFETY: there are no hints.
+            unsafe {
+                state.drawInRect_fromRect_operation_fraction_respectFlipped_hints(
+                    NSRect::new(origin, state_size),
+                    NSRect::ZERO,
+                    NSCompositingOperation::SourceOver,
+                    1.0,
+                    true,
+                    None,
+                )
+            };
+        }
+        Bool::YES
+    });
+    let size = NSSize::new(state_x + state_size.width, height);
+    let image = NSImage::imageWithSize_flipped_drawingHandler(size, true, &draw);
+    // macOS gives a template image the correct color in light and dark menu bars.
+    image.setTemplate(true);
+    image
 }
 
 fn add_item(

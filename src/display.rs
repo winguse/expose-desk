@@ -10,7 +10,7 @@ use objc2::{
 };
 use objc2_core_foundation::{CFDictionary, CFRetained, CFString, CFType, CGSize};
 use objc2_core_graphics::*;
-use objc2_foundation::{NSArray, NSString};
+use objc2_foundation::{NSArray, NSPoint, NSString};
 use std::{
     ffi::{c_char, c_void, CStr},
     ptr::NonNull,
@@ -272,12 +272,20 @@ pub fn remove_virtual(id: u32) {
 const FIT_SERIAL: u32 = 1000;
 const FIT_MAX_PIXELS: u32 = 8192;
 
+/// How a display was before it mirrored the fitted one.
+struct Other {
+    id: u32,
+    x: i32,
+    y: i32,
+    mode: Option<CFRetained<CGDisplayMode>>,
+}
+
 struct Fit {
     display: Retained<AnyObject>,
     id: u32,
     size: (u16, u16, u8),
     /// The displays that mirror it, and their positions before that.
-    others: Vec<(u32, i32, i32)>,
+    others: Vec<Other>,
 }
 
 // SAFETY: as for `Virtual`. `FIT` permits only one thread at a time.
@@ -292,8 +300,8 @@ static FIT_WANTED: Mutex<Option<(u16, u16, u8)>> = Mutex::new(None);
 /// Counts the calls of `want_fit`.
 static FIT_CALLS: AtomicU32 = AtomicU32::new(0);
 
-/// Removes the display after `delay`, if nobody calls `want_fit` before that. Does not wait.
-pub fn release_fit(delay: Duration) {
+/// Removes all virtual displays after `delay`, if nobody calls `want_fit` before that. Does not wait.
+pub fn release(delay: Duration) {
     let calls = FIT_CALLS.load(Relaxed);
     // Not a tokio task, because the runtime can be stopping.
     std::thread::spawn(move || {
@@ -301,6 +309,7 @@ pub fn release_fit(delay: Duration) {
         if FIT_CALLS.load(Relaxed) == calls {
             want_fit(None);
             let _ = apply_fit();
+            virtuals().clear();
         }
     });
 }
@@ -326,7 +335,7 @@ pub fn apply_fit() -> Result<(), String> {
     if wanted.is_none() || result.is_err() {
         if let Some(old) = fit.take() {
             FIT_ID.store(0, Relaxed);
-            let _ = mirror(&old, false);
+            restore(old);
         }
     }
     result
@@ -343,8 +352,15 @@ fn fit_to(fit: &mut Option<Fit>, size: (u16, u16, u8)) -> Result<(), String> {
     if fit.is_none() {
         let others = active()
             .into_iter()
-            .map(|id| (id, CGDisplayBounds(id).origin))
-            .map(|(id, at)| (id, at.x as i32, at.y as i32))
+            .map(|id| {
+                let NSPoint { x, y } = CGDisplayBounds(id).origin;
+                Other {
+                    id,
+                    x: x as i32,
+                    y: y as i32,
+                    mode: CGDisplayCopyDisplayMode(id),
+                }
+            })
             .collect();
         let (display, id) = classes.create(&descriptor)?;
         *fit = Some(Fit {
@@ -365,6 +381,24 @@ fn fit_to(fit: &mut Option<Fit>, size: (u16, u16, u8)) -> Result<(), String> {
     Ok(())
 }
 
+/// Removes the display, and puts the others back as they were.
+fn restore(fit: Fit) {
+    let failed = mirror(&fit, false).is_err();
+    let Fit {
+        display, others, ..
+    } = fit;
+    drop(display);
+    let is_back = |o: &Other| {
+        let at = CGDisplayBounds(o.id).origin;
+        !CGDisplayIsOnline(o.id)
+            || CGDisplayMirrorsDisplay(o.id) == 0 && (at.x as i32, at.y as i32) == (o.x, o.y)
+    };
+    if !wait(2000, || others.iter().all(is_back)) || failed {
+        // Uses the arrangement that macOS saved.
+        CGRestorePermanentDisplayConfiguration();
+    }
+}
+
 /// Makes the other displays mirror this one, or puts them back.
 /// macOS also puts them back when this process ends.
 fn mirror(fit: &Fit, on: bool) -> Result<(), String> {
@@ -375,12 +409,14 @@ fn mirror(fit: &Fit, on: bool) -> Result<(), String> {
             return Err("macOS did not permit a change of the displays".into());
         }
         let mut result = CGError::Success;
-        for &(id, x, y) in &fit.others {
+        for &Other { id, x, y, ref mode } in &fit.others {
             // A display that is not connected now must not stop the restore.
             let done = if on {
                 CGConfigureDisplayMirrorOfDisplay(config, id, fit.id)
             } else {
                 CGConfigureDisplayMirrorOfDisplay(config, id, 0);
+                // Mirroring can change the resolution of the display.
+                CGConfigureDisplayWithDisplayMode(config, id, mode.as_deref(), None);
                 CGConfigureDisplayOrigin(config, id, x, y);
                 CGError::Success
             };

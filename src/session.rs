@@ -39,12 +39,14 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
 const PING_INTERVAL: Duration = Duration::from_secs(5);
 /// Without a message from the viewer.
 const VIEWER_TIMEOUT: Duration = Duration::from_secs(15);
-/// Keep the display of FitDisplay for a viewer that connects again.
-const FIT_GRACE: Duration = Duration::from_secs(30);
+/// Keep the virtual displays for a viewer that lost its connection.
+const DISPLAY_GRACE: Duration = Duration::from_secs(30);
 const TICK: Duration = Duration::from_millis(500);
 
 /// Standard WebSocket codes.
 const CLOSE_NORMAL: u16 = 1000;
+/// The viewer closed the session. A lost connection gives `CLOSE_NORMAL`.
+const CLOSE_LEFT: u16 = 1001;
 const CLOSE_TRY_LATER: u16 = 1013;
 
 const MEDIA_QUEUE: usize = 32;
@@ -140,7 +142,7 @@ async fn serve(
             Some(()) = closing.next() => {}
             Some(Command::DisconnectViewer) = commands.recv() => {
                 end_with = Some(CLOSE_BY_HOST);
-                display::release_fit(Duration::ZERO);
+                display::release(Duration::ZERO);
             }
             (ws, code) = async {
                 match &mut active {
@@ -235,7 +237,8 @@ async fn receive(
         match ws.next().await {
             Some(Ok(Message::Binary(bytes))) => return Ok(bytes.into()),
             Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
-            Some(Ok(Message::Close(_))) | None => return Err(CLOSE_NORMAL),
+            Some(Ok(Message::Close(_))) => return Err(CLOSE_LEFT),
+            None => return Err(CLOSE_NORMAL),
             Some(_) => return Err(CLOSE_PROTOCOL),
         }
     }
@@ -347,7 +350,10 @@ async fn exchange(
                 last_message = Instant::now();
                 let message = match record {
                     Ok(record) => channel.from_viewer.open(record).ok_or(()),
-                    Err(code) => return code,
+                    Err(code) => {
+                        desktop.left = code == CLOSE_LEFT;
+                        return code;
+                    }
                 };
                 match message.and_then(|m| decode_viewer(&m)) {
                     Ok(Some(message)) => desktop.handle(message),
@@ -380,8 +386,10 @@ struct Desktop<'a> {
     files: Files,
     /// Same channel as `files`, for results from blocking tasks.
     late: mpsc::Sender<HostMsg>,
-    /// The viewer used FitDisplay.
-    fitted: bool,
+    /// The viewer used FitDisplay or VirtualDisplayAdd.
+    changed_displays: bool,
+    /// The viewer closed the session.
+    left: bool,
     list_displays: fn() -> Vec<Display>,
     displays: Vec<Display>,
     next_ping: u64,
@@ -403,7 +411,8 @@ impl Desktop<'_> {
             input: None,
             files: Files::new(files.clone()),
             late: files,
-            fitted: false,
+            changed_displays: false,
+            left: false,
             list_displays,
             displays: Vec::new(),
             next_ping: 0,
@@ -501,6 +510,7 @@ impl Desktop<'_> {
                 }
             }
             ViewerMsg::VirtualDisplayAdd { w, h, fps, hidpi } => {
+                self.changed_displays = true;
                 // This can take 1 s. The next tick finds the new display.
                 let out = self.late.clone();
                 spawn_blocking(move || {
@@ -511,7 +521,7 @@ impl Desktop<'_> {
                 });
             }
             ViewerMsg::FitDisplay { w, h, fps } => {
-                self.fitted = true;
+                self.changed_displays = true;
                 display::want_fit((w > 0).then_some((w, h, fps)));
                 let out = self.late.clone();
                 spawn_blocking(move || {
@@ -587,8 +597,12 @@ impl Desktop<'_> {
 
 impl Drop for Desktop<'_> {
     fn drop(&mut self) {
-        if self.fitted {
-            display::release_fit(FIT_GRACE);
+        if self.changed_displays {
+            display::release(if self.left {
+                Duration::ZERO
+            } else {
+                DISPLAY_GRACE
+            });
         }
     }
 }

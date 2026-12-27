@@ -293,6 +293,7 @@ new ResizeObserver(() => {
   if (!input.soft || view.full?.[0] !== view.stage[0]) view.full = view.stage;
   view.layout();
   if (input.soft) view.reveal(touch.cursor);
+  placeDock();
   draw();
 }).observe($('stage'));
 
@@ -405,8 +406,50 @@ function toggleMenu(open) {
   $('bar').hidden = !open;
   $('menu').setAttribute('aria-expanded', open);
   if (stats.delay !== null && ready()) showStats();
+  placeDock();
 }
-$('menu').addEventListener('click', () => toggleMenu($('bar').hidden));
+$('menu').addEventListener('click', () => (drag?.moved ? (drag = null) : toggleMenu($('bar').hidden)));
+
+// The dock is at the left or right side, at any height. The user can drag it by the menu button.
+const DOCK = 'expose-desk dock';
+const EDGE = 6;
+const BUTTON = 42;
+let spot = JSON.parse(localStorage.getItem(DOCK)) ?? { right: true, y: 0 }; // y: 0 = top, 1 = bottom
+let drag = null;
+
+function placeDock() {
+  const { offsetLeft: left, offsetTop: top, clientWidth: w, clientHeight: h } = $('stage');
+  const y = EDGE + spot.y * Math.max(0, h - BUTTON - 2 * EDGE);
+  const up = y > h / 2;
+  const space = (up ? y : h - y - BUTTON) - $('bar').offsetHeight - 4 * EDGE;
+  $('dock').className = `${spot.right ? 'right' : ''} ${up ? 'up' : ''}`;
+  $('dock').style.left = `${left + (spot.right ? w - BUTTON - EDGE : EDGE)}px`;
+  $('dock').style.top = `${top + y}px`;
+  $('dock').style.setProperty('--space', `${Math.max(120, space)}px`);
+}
+$('menu').addEventListener('pointerdown', (e) => {
+  const { left, top } = $('dock').getBoundingClientRect();
+  drag = { x: e.clientX, y: e.clientY, dx: e.clientX - left, dy: e.clientY - top, moved: false };
+  $('menu').setPointerCapture(e.pointerId);
+});
+$('menu').addEventListener('pointermove', (e) => {
+  if (!drag || !$('menu').hasPointerCapture(e.pointerId)) return;
+  drag.moved ||= Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 8;
+  if (!drag.moved) return;
+  const app = $('app').getBoundingClientRect();
+  $('dock').style.left = `${e.clientX - drag.dx - app.left}px`;
+  $('dock').style.top = `${e.clientY - drag.dy - app.top}px`;
+});
+$('menu').addEventListener('lostpointercapture', () => {
+  if (!drag?.moved) return;
+  const stage = $('stage').getBoundingClientRect();
+  const { left, top } = $('dock').getBoundingClientRect();
+  const y = (top - stage.top - EDGE) / Math.max(1, stage.height - BUTTON - 2 * EDGE);
+  spot = { right: left + BUTTON / 2 > stage.left + stage.width / 2, y: Math.min(1, Math.max(0, y)) };
+  localStorage.setItem(DOCK, JSON.stringify(spot));
+  placeDock();
+  setTimeout(() => (drag = null)); // after the click event of this drag
+});
 
 // After a mouse click on a button, keys go to the Mac again. Keyboard users stay in the toolbar.
 $('bar').addEventListener('click', (e) => e.detail && !coarse && ready() && e.target.closest('button') && focusMac());
