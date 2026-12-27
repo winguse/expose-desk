@@ -13,6 +13,7 @@ const ITERATIONS: NonZeroU32 = NonZeroU32::new(600_000).unwrap();
 const PUBLIC_KEY_LEN: usize = 65;
 
 /// The password, as the salt and the slow key that the spec calls `pw_key`.
+#[derive(Clone)]
 pub struct Auth {
     salt: [u8; 16],
     key: hmac::Key,
@@ -24,6 +25,11 @@ impl Auth {
         let mut salt = [0; 16];
         random(&mut salt);
         Auth::with_salt(password, salt)
+    }
+
+    /// The same salt with a different password. Slow, as `new`.
+    pub fn with_password(&self, password: &str) -> Auth {
+        Auth::with_salt(password, self.salt)
     }
 
     fn with_salt(password: &str, salt: [u8; 16]) -> Auth {

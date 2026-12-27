@@ -22,6 +22,8 @@ pub enum Request {
     Set(Values),
     Status,
     Link,
+    /// A link with a one-time code, for a QR code.
+    Code,
     Disconnect,
     /// Has no reply. The connection closes when the app stops.
     Stop,
@@ -39,6 +41,7 @@ impl Request {
             Request::Set(v) => ("set", Some(v)),
             Request::Status => ("status", None),
             Request::Link => ("link", None),
+            Request::Code => ("code", None),
             Request::Disconnect => ("disconnect", None),
             Request::Stop => ("stop", None),
         };
@@ -56,6 +59,7 @@ impl Request {
             "set" => Request::Set(values),
             "status" => Request::Status,
             "link" => Request::Link,
+            "code" => Request::Code,
             "disconnect" => Request::Disconnect,
             "stop" => Request::Stop,
             _ => return Err("Unknown request".into()),

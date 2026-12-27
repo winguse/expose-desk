@@ -5,7 +5,7 @@
 //! so nothing here can reach the input, clipboard or file modules.
 
 use expose_desk::{
-    session::{run_with, Channel, Command, Settings, Status},
+    session::{run_with, Channel, Codes, Command, Settings, Status},
     tunnel::TunnelState,
 };
 use futures_util::{SinkExt, StreamExt};
@@ -52,13 +52,16 @@ async fn echo(channel: &mut Channel, _: &Settings) -> u16 {
 }
 
 struct Host {
+    codes: Codes,
     status: watch::Receiver<Status>,
     commands: mpsc::Sender<Command>,
     task: JoinHandle<()>,
 }
 
 fn host(server_url: String) -> Host {
+    let codes = Codes::default();
     let settings = Settings {
+        codes: codes.clone(),
         server_url,
         password: PASSWORD.into(),
         fps: 60,
@@ -74,6 +77,7 @@ fn host(server_url: String) -> Host {
     let (commands, commands_rx) = mpsc::channel(1);
     let task = tokio::spawn(run_with(settings, status_tx, commands_rx, echo));
     Host {
+        codes,
         status,
         commands,
         task,
@@ -159,7 +163,7 @@ struct Viewer {
 }
 
 /// The error is the close code.
-async fn login(addr: SocketAddr, password: &'static str) -> Result<Viewer, u16> {
+async fn login(addr: SocketAddr, password: &str) -> Result<Viewer, u16> {
     let mut ws = connect(addr, &format!("http://{addr}")).await.unwrap();
     let private =
         agreement::EphemeralPrivateKey::generate(&agreement::ECDH_P256, &SystemRandom::new())
@@ -187,6 +191,7 @@ async fn login(addr: SocketAddr, password: &'static str) -> Result<Viewer, u16> 
     let (mut seal, mut open) = (Key::new(&okm[..32]), Key::new(&okm[32..]));
 
     let salt = message2[66..].to_vec();
+    let password = password.to_owned();
     let pw_key = tokio::task::spawn_blocking(move || {
         let mut key = [0; 32];
         pbkdf2::derive(
@@ -268,6 +273,23 @@ async fn wrong_password_does_not_disturb_the_viewer() {
         .unwrap();
     assert_eq!(next(&mut viewer.ws).await, Err(4000));
     host.wait(|s| !s.viewer).await;
+}
+
+#[tokio::test]
+async fn one_time_code_gives_the_password_once() {
+    let addr = server().await;
+    let host = online_host(addr).await;
+    host.codes.add();
+    let code = host.codes.add();
+    let mut viewer = login(addr, &code).await.unwrap();
+    let message = next(&mut viewer.ws).await.unwrap();
+    let message = viewer.open.open(message);
+    assert_eq!(message, [&[0x86], PASSWORD.as_bytes()].concat());
+    viewer.echo(b"one").await;
+    assert_eq!(login(addr, &code).await.err(), Some(4001));
+    viewer.echo(b"two").await;
+    // With the password, there is no such message.
+    login(addr, PASSWORD).await.unwrap().echo(b"three").await;
 }
 
 #[tokio::test]

@@ -6,6 +6,7 @@ use super::engine::Snapshot;
 use crate::config::{self, Kind, Values, KEYS};
 use crate::control::{Call, Request};
 use crate::privacy;
+use crate::session::CODE_LIFE;
 use crate::tunnel::TunnelState;
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
@@ -35,6 +36,9 @@ const SERVER: usize = 0;
 const STOPPED: &str = "exclamationmark.triangle";
 /// Seconds between the changes of the menu bar icon while a viewer is connected.
 const FLASH: f64 = 0.8;
+/// Seconds between new QR codes. A code is valid for twice this time, so that a person who scans it
+/// has time to connect.
+const NEW_CODE: f64 = CODE_LIFE.as_secs() as f64 / 2.0;
 
 struct Ui {
     window: Retained<NSWindow>,
@@ -96,7 +100,8 @@ struct Ivars {
     flash: RefCell<Option<Retained<NSTimer>>>,
     editor: OnceCell<Retained<Editor>>,
     snapshot: RefCell<Snapshot>,
-    link_shown: Cell<bool>,
+    /// Makes new QR codes while the window shows them.
+    codes: RefCell<Option<Retained<NSTimer>>>,
     server_shown: Cell<bool>,
     background: bool,
 }
@@ -193,6 +198,11 @@ define_class!(
             self.refresh();
         }
 
+        #[unsafe(method(windowWillClose:))]
+        fn will_close(&self, _: &NSNotification) {
+            self.show_code(false);
+        }
+
         #[unsafe(method_id(windowWillReturnFieldEditor:toObject:))]
         fn field_editor(
             &self,
@@ -220,9 +230,8 @@ define_class!(
 
         #[unsafe(method(toggleLink:))]
         fn toggle_link_action(&self, _: Option<&AnyObject>) {
-            let shown = &self.ivars().link_shown;
-            shown.set(!shown.get());
-            self.refresh();
+            let hidden = self.ivars().codes.borrow().is_none();
+            self.show_code(hidden);
         }
 
         #[unsafe(method(copyLink:))]
@@ -332,7 +341,7 @@ impl Delegate {
             flash: RefCell::new(None),
             editor: OnceCell::new(),
             snapshot: RefCell::default(),
-            link_shown: Cell::new(false),
+            codes: RefCell::new(None),
             server_shown: Cell::new(false),
             background,
         });
@@ -360,6 +369,39 @@ impl Delegate {
         // Keep text that the user types now, if only the status changed.
         if old.values != self.ivars().snapshot.borrow().values {
             self.fill_fields();
+        }
+        let snapshot = self.ivars().snapshot.borrow();
+        let connected = snapshot.viewer() && !old.viewer();
+        let shown = self.ivars().codes.borrow().is_some();
+        // A new session does not know the old codes.
+        if shown && snapshot.link.is_some() && snapshot.code.is_none() {
+            self.send(Request::Code);
+        }
+        drop(snapshot);
+        if shown && connected {
+            // The code is used, and the viewer must not see a new one.
+            self.show_code(false);
+        } else {
+            self.refresh();
+        }
+    }
+
+    /// Shows the QR code, with a new one-time code at regular times.
+    fn show_code(&self, shown: bool) {
+        if let Some(timer) = self.ivars().codes.take() {
+            timer.invalidate();
+        }
+        if shown {
+            self.send(Request::Code);
+            let calls = self.ivars().calls.clone();
+            let renew = RcBlock::new(move |_: NonNull<NSTimer>| {
+                let _ = calls.send((Request::Code, None));
+            });
+            // SAFETY: the timer runs the block on this thread.
+            let timer = unsafe {
+                NSTimer::scheduledTimerWithTimeInterval_repeats_block(NEW_CODE, true, &renew)
+            };
+            self.ivars().codes.replace(Some(timer));
         }
         self.refresh();
     }
@@ -502,24 +544,31 @@ impl Delegate {
         }
 
         let link = snapshot.link.as_deref();
-        let shown = link.filter(|_| self.ivars().link_shown.get());
+        let shown = link.is_some() && self.ivars().codes.borrow().is_some();
         ui.link.setStringValue(&NSString::from_str(match link {
-            Some(_) => shown.unwrap_or("The link gives full control of this Mac. Keep it secret."),
+            Some(_) if shown => {
+                "Scan it with the camera of your phone. Each code works once, for 30 seconds at most."
+            }
+            Some(_) => "The link gives full control of this Mac. Keep it secret.",
             None if no_server => {
                 "Enter the URL of your expose-rs server in Settings, then select Save. \
                  The QR code comes here."
             }
             None => "No link. The tunnel is stopped.",
         }));
-        let image = shown.and_then(qr_image);
+        let image = snapshot
+            .code
+            .as_deref()
+            .filter(|_| shown)
+            .and_then(qr_image);
         ui.qr.setAccessibilityLabel(Some(if image.is_some() {
-            ns_string!("QR code of the link")
+            ns_string!("QR code with a one-time code")
         } else {
             ns_string!("QR code, hidden")
         }));
         let image = image.or_else(|| symbol_image("qrcode", 110.0));
         ui.qr.setImage(image.as_deref());
-        set_show_title(&ui.show, shown.is_some(), "the link and QR code");
+        set_show_title(&ui.show, shown, "the QR code");
         ui.show.setEnabled(link.is_some());
         ui.copy.setEnabled(link.is_some());
         ui.menu_copy.setEnabled(link.is_some());

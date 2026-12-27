@@ -64,14 +64,15 @@ pub fn render(dir: &Path) {
         let (calls, _) = tokio::sync::mpsc::unbounded_channel();
         let delegate = Delegate::new(mtm, calls, None, true);
         delegate.ivars().ui.set(delegate.build()).ok();
-        delegate.ivars().link_shown.set(shown);
         delegate.update(Snapshot {
             status,
             link: status.map(|_| LINK.into()),
+            code: status.map(|_| LINK.into()),
             values: Some([("server", server.into())].into()),
             error: error.map(Into::into),
         });
         delegate.show_server(shown);
+        delegate.show_code(shown);
         let ui = delegate.ivars().ui.get().expect("set above");
         if name == "error" {
             ui.invalid.setStringValue(ns_string!(

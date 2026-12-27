@@ -25,6 +25,7 @@ host_proof   = HMAC-SHA256(pw_key, "host" || th)
 ```
 
 - `salt` is random at each app start and when the password changes. The host computes `pw_key` once for each salt.
+- The viewer can use a one-time code as `password`. The host tries the password first, then each valid code with the same `salt`, and uses the key that matched for `host_proof`. After step 4, it sends `Password`.
 - The iteration count is fixed. The host does not send it, so nobody can lower it.
 - The host checks step 3 in constant time **before** it sends step 4. On failure it closes with code 4001.
 - The viewer checks step 4 **before** it sends input or shows data. On failure it stops.
@@ -76,6 +77,7 @@ Plaintext = `type u8` + body.
 | `0x83` | AudioConfig | `codec u8` (1 = Opus, 2 = AAC-LC), `rate u32`, `channels u8`, then decoder data |
 | `0x84` | AudioFrame | `time u64` (µs), then one encoded packet |
 | `0x85` | Privacy | `on u8`. Sent when the state changes. After login, the viewer starts with "off". |
+| `0x86` | Password | text. Sent first after a login with a one-time code. The viewer uses it for the next logins. |
 | `0x8F` | Notice | `code u8`, then text to show. Codes: 1 information, 2 error, 3 permission missing. |
 
 - After login, the host sends one Notice with code 3 for each missing permission (Screen Recording, Accessibility).
@@ -114,7 +116,7 @@ This does not limit an idle user, because the page answers Ping by itself.
 | Code | Meaning |
 |---|---|
 | 4000 | Protocol error or login timeout |
-| 4001 | Wrong password |
+| 4001 | Wrong password, or a one-time code that is used or old |
 | 4002 | Replaced by a new viewer |
 | 4003 | Disconnected by the user of the Mac, also with Esc on the privacy screen |
 | 1013 | Too many connections in the login state |

@@ -1,7 +1,7 @@
 //! Login, viewer replacement, message dispatch, send priority, rate control.
 
 use crate::{
-    app, clipboard,
+    app, clipboard, config,
     crypto::{self, Auth, Cipher},
     display,
     files::Files,
@@ -68,6 +68,57 @@ pub struct Settings {
     pub audio: bool,
     pub files: bool,
     pub clipboard: bool,
+    pub codes: Codes,
+}
+
+/// How long a one-time code is valid.
+pub const CODE_LIFE: Duration = Duration::from_secs(30);
+/// Each wrong login checks all valid codes, and that is slow.
+const MAX_CODES: usize = 4;
+
+/// One-time codes for the QR code. A viewer that logs in with one gets the password.
+#[derive(Clone, Default)]
+pub struct Codes(Arc<std::sync::Mutex<Vec<(String, Instant)>>>);
+
+impl Codes {
+    pub fn add(&self) -> String {
+        let code = config::random_password();
+        let mut codes = self.valid();
+        codes.push((code.clone(), Instant::now()));
+        if codes.len() > MAX_CODES {
+            codes.remove(0);
+        }
+        code
+    }
+
+    /// Removes the old ones.
+    fn valid(&self) -> std::sync::MutexGuard<'_, Vec<(String, Instant)>> {
+        let mut codes = self.0.lock().unwrap();
+        codes.retain(|(_, made)| made.elapsed() < CODE_LIFE);
+        codes
+    }
+
+    /// True if the code is valid. It is not valid after this.
+    fn take(&self, code: &str) -> bool {
+        let mut codes = self.valid();
+        let found = codes.iter().position(|(c, _)| c == code);
+        found.map(|i| codes.remove(i)).is_some()
+    }
+
+    /// Finds the code that the viewer used, and uses it up.
+    async fn check(&self, auth: &Auth, th: [u8; 32], proof: Vec<u8>) -> Option<Auth> {
+        let keys = self.valid().clone();
+        let base = auth.clone();
+        let (code, auth) = spawn_blocking(move || {
+            keys.into_iter()
+                .map(|(code, _)| (base.with_password(&code), code))
+                .find(|(auth, _)| auth.check_viewer(&th, &proof))
+                .map(|(auth, code)| (code, auth))
+        })
+        .await
+        .expect("key derivation does not panic")?;
+        self.take(&code).then_some(auth)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -135,7 +186,7 @@ async fn serve(
         let mut end_with = None;
         let mut next = None;
         tokio::select! {
-            Some(stream) = streams.recv() => visitors.push(visit(stream, auth, &limits)),
+            Some(stream) = streams.recv() => visitors.push(visit(stream, auth, settings, &limits)),
             Some(login) = visitors.next() => if let Some(channel) = login {
                 end_with = Some(CLOSE_REPLACED);
                 next = Some(channel);
@@ -248,10 +299,15 @@ async fn receive(
 type WsResult = Result<Message, tokio_tungstenite::tungstenite::Error>;
 
 /// Serves one connection. Returns a channel if it becomes a viewer.
-async fn visit(stream: DuplexStream, auth: &Auth, limits: &Limits) -> Option<Channel> {
+async fn visit(
+    stream: DuplexStream,
+    auth: &Auth,
+    settings: &Settings,
+    limits: &Limits,
+) -> Option<Channel> {
     let mut ws = http::serve(stream).await?;
     let result = match limits.logins.try_acquire() {
-        Ok(_slot) => login(&mut ws, auth, limits).await,
+        Ok(_slot) => login(&mut ws, auth, settings, limits).await,
         Err(_) => Err(CLOSE_TRY_LATER),
     };
     match result {
@@ -267,7 +323,12 @@ async fn visit(stream: DuplexStream, auth: &Auth, limits: &Limits) -> Option<Cha
     }
 }
 
-async fn login(ws: &mut Ws, auth: &Auth, limits: &Limits) -> Result<(Cipher, Cipher), u16> {
+async fn login(
+    ws: &mut Ws,
+    auth: &Auth,
+    settings: &Settings,
+    limits: &Limits,
+) -> Result<(Cipher, Cipher), u16> {
     let (mut handshake, proof) = timeout(limits.timeout, async {
         let mut handshake = crypto::accept(&receive(ws).await?, auth).ok_or(CLOSE_PROTOCOL)?;
         let reply = std::mem::take(&mut handshake.reply);
@@ -284,12 +345,21 @@ async fn login(ws: &mut Ws, auth: &Auth, limits: &Limits) -> Result<(Cipher, Cip
         sleep_until(*next_proof).await;
         *next_proof = Instant::now() + PROOF_INTERVAL;
     }
-    if !auth.check_viewer(&handshake.th, &proof) {
-        return Err(CLOSE_PASSWORD);
+    let th = handshake.th;
+    let mut messages = Vec::new();
+    if auth.check_viewer(&th, &proof) {
+        messages.push(auth.host_proof(&th));
+    } else {
+        let code = settings.codes.check(auth, th, proof).await;
+        messages.push(code.ok_or(CLOSE_PASSWORD)?.host_proof(&th));
+        let text = settings.password.clone();
+        messages.push(HostMsg::Password { text }.encode());
     }
-    let record = handshake.to_viewer.seal(auth.host_proof(&handshake.th));
-    let sent = ws.send(Message::Binary(record.into())).await;
-    sent.map_err(|_| CLOSE_NORMAL)?;
+    for message in messages {
+        let record = handshake.to_viewer.seal(message);
+        let sent = ws.send(Message::Binary(record.into())).await;
+        sent.map_err(|_| CLOSE_NORMAL)?;
+    }
     Ok((handshake.from_viewer, handshake.to_viewer))
 }
 
@@ -794,7 +864,23 @@ mod tests {
             audio: false,
             files: false,
             clipboard: false,
+            codes: Codes::default(),
         }
+    }
+
+    #[test]
+    fn codes_work_once_and_not_after_their_life() {
+        let codes = Codes::default();
+        let code = codes.add();
+        assert!(!codes.take("other"));
+        assert!(codes.take(&code));
+        assert!(!codes.take(&code));
+        let old = Instant::now().checked_sub(CODE_LIFE).unwrap();
+        codes.0.lock().unwrap().push(("old".into(), old));
+        assert!(!codes.take("old"));
+        let first = codes.add();
+        (0..MAX_CODES).for_each(|_| drop(codes.add()));
+        assert!(!codes.take(&first));
     }
 
     #[test]
@@ -919,6 +1005,7 @@ mod tests {
 
     #[tokio::test]
     async fn silent_login_ends_with_a_protocol_error() {
+        let settings = settings();
         let limits = Limits {
             logins: Semaphore::new(1),
             next_proof: Mutex::new(Instant::now()),
@@ -941,7 +1028,7 @@ mod tests {
                 other => panic!("unexpected {other:?}"),
             }
         };
-        let (channel, ()) = tokio::join!(visit(host, &auth, &limits), silent);
+        let (channel, ()) = tokio::join!(visit(host, &auth, &settings, &limits), silent);
         assert!(channel.is_none());
     }
 

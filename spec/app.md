@@ -16,9 +16,9 @@ As a result, macOS gives permissions to expose-desk and not to the terminal.
 
 | Command | Action |
 |---|---|
-| `start [options]` | Open the app if necessary, start the tunnel, print the link and QR code |
+| `start [options]` | Open the app if necessary, start the tunnel, print the link and a QR code |
 | `status` | Tunnel, viewer, permissions. Does not print the secret. |
-| `link` | Print the link and QR code again |
+| `link` | Print the link and a new QR code. The QR code works once, for 30 seconds |
 | `disconnect` | Disconnect the viewer |
 | `stop` | Stop the tunnel and quit the app |
 | `config` | Print the settings. Secrets are hidden. |
@@ -52,7 +52,7 @@ A saved change also replaces the option for that key, and restarts the session.
 It has a fixed width. All text is available to VoiceOver.
 
 - Status: a colored symbol, the state, and the last error or a short help text. **Disconnect Viewer** is visible only with a viewer.
-- Link: QR code, link, **Show** and **Copy**. The link and QR code are hidden until the user selects **Show**, because both contain the secret.
+- Link: QR code, **Show** and **Copy**. The QR code contains a one-time code, see [security.md](security.md). It is hidden until the user selects **Show**. It hides again when a viewer connects or the window closes. **Copy** copies the link with the password. The window never shows that link.
 - Settings: a form for the table above. It shows the values in use, also those from `start`. **Save** saves only the changed values, and starts the tunnel if it is stopped. A value that is not valid shows an error next to **Save**.
 - Server URL: the token is masked, for example `wss://host/••••••/domain`, and the field is read-only. **Show** shows the full URL and permits changes. **Hide** drops a change that is not saved.
 - Password: hidden. **New** makes and saves a random one immediately. This disconnects the viewer, and the old link stops working.

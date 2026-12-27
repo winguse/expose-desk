@@ -2,6 +2,7 @@
 
 use crate::config::{self, Kind, Values, KEYS};
 use crate::control::{self, Request};
+use crate::session::CODE_LIFE;
 use qrcodegen::{QrCode, QrCodeEcc};
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
@@ -11,9 +12,10 @@ use std::time::Duration;
 const USAGE: &str = "\
 Usage: expose-desk <command>
 
-  start [--key value]...    Start the tunnel, print the link and QR code
+  start [--key value]...    Start the tunnel, print the link and a QR code
   status                    Print the state of the tunnel, viewer and permissions
-  link                      Print the link and QR code
+  link                      Print the link and a new QR code
+                            The QR code works once, for 30 seconds.
   disconnect                Disconnect the viewer
   stop                      Stop the tunnel and quit the app
   config                    Print the settings
@@ -121,11 +123,11 @@ fn execute(action: Action) -> Result<String, String> {
     let reply = control::call(stream, &request)?;
     match request {
         Request::Start(_) => {
-            let text = link_text(&reply);
-            let _ = std::io::stdout().write_all(text.as_bytes());
-            wait_online()
+            let _ = writeln!(std::io::stdout(), "{reply}\n");
+            // The QR code is valid for a short time, so make it last.
+            Ok(wait_online()? + &code_text()?)
         }
-        Request::Link => Ok(link_text(&reply)),
+        Request::Link => Ok(format!("{reply}\n{}", code_text()?)),
         Request::Status => Ok(reply + "\n"),
         _ => Ok(String::new()),
     }
@@ -212,11 +214,17 @@ fn wait_online() -> Result<String, String> {
     Err("The tunnel is not connected yet. The app continues to try. Check the server URL.".into())
 }
 
-fn link_text(link: &str) -> String {
-    match QrCode::encode_text(link, QrCodeEcc::Medium) {
-        Ok(qr) => format!("{link}\n\n{}\n", qr_text(&qr)),
-        Err(_) => format!("{link}\n\nThe link is too long for a QR code.\n"),
-    }
+/// A new QR code with a one-time code.
+fn code_text() -> Result<String, String> {
+    let stream = control::connect(&config::dir()).ok_or("The app stopped")?;
+    let link = control::call(stream, &Request::Code)?;
+    let qr = QrCode::encode_text(&link, QrCodeEcc::Medium)
+        .map_err(|_| "The link is too long for a QR code.")?;
+    let life = CODE_LIFE.as_secs();
+    Ok(format!(
+        "\n{}\nThe QR code works once, for {life} seconds. For a new one: expose-desk link\n",
+        qr_text(&qr)
+    ))
 }
 
 /// Two modules for each character. Sets both colors, so that it is correct on all terminals.

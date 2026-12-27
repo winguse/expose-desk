@@ -138,7 +138,7 @@ function ended(c, code, error) {
   if (current !== c) return;
   const text = {
     4000: 'The connection was closed because of a protocol error.',
-    4001: 'Wrong password. If you used a link, it is possibly old.',
+    4001: 'Wrong password, or the link or QR code is old. Scan the new QR code on the Mac.',
     4002: 'Another viewer connected to this Mac.',
     4003: 'The user of the Mac disconnected you.',
   }[code];
@@ -214,6 +214,9 @@ function receive(msg) {
       }
       return showDisplays();
     }
+    case 'Password': // the secret was a one-time code
+      secret = msg.text;
+      return keepSecret();
     case 'Privacy':
       if (msg.on !== privacy) {
         toast(

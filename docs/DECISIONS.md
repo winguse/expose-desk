@@ -32,6 +32,7 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 26 | *(technical)* An external display that is not from Apple goes off only while Fit screen replaces it | Then it only copies the fitted display. Without that, macOS would move its windows. A private function disables it, and only for the life of the app. |
 | 27 | A `v*` tag builds a GitHub release | Owner request. Apple Silicon only, ad-hoc signed. |
 | 28 | The random password stays until the user makes a new one | Owner request. A saved link or home screen app continues to work. |
+| 29 | The QR code contains a one-time code that is valid for 30 seconds | Owner request. A photo of the screen must not give permanent access. |
 
 ## Known risks
 

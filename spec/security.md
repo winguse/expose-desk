@@ -18,7 +18,9 @@ The expose server and any proxy cannot read or change a session without detectio
 | Not set | Random 128 bits, base64url without padding (22 characters). Saved in the Keychain, so the link stays the same until the user makes a new one. |
 | Set by user | Minimum 12 characters. Saved in Keychain. |
 
-- Link: `https://<host>/#<secret>`, percent-encoded. It is also the QR code.
+- Link: `https://<host>/#<secret>`, percent-encoded.
+- QR code: the same form, but the secret is a one-time code (128 random bits). It is valid for 30 seconds, or until one viewer uses it. That viewer then gets the password through the encrypted session. So a photo of the QR code is useless after that.
+- The app makes codes only while the window shows the QR code (a new one each 15 seconds), and for `start` and `link` in the CLI. A new password makes all codes invalid.
 - The viewer reads the fragment, removes it from the address bar with `history.replaceState`, and keeps the secret in `sessionStorage`. A failed login clears it.
 - The user can select "Remember the password on this device". Then it is also in `localStorage`, without encryption. The default is off.
 - No fragment and no saved secret: show the password page.

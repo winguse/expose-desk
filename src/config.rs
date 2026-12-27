@@ -1,6 +1,6 @@
 //! Settings file, Keychain, validation and the viewer link. See "Settings" in `spec/app.md`.
 
-use crate::session::Settings;
+use crate::session::{Codes, Settings};
 use objc2_core_foundation::{kCFBooleanTrue, CFData, CFDictionary, CFRetained, CFString, CFType};
 use objc2_security::{
     errSecItemNotFound, errSecSuccess, kSecAttrAccount, kSecAttrService, kSecClass,
@@ -163,6 +163,7 @@ pub fn resolve(values: &Values) -> Result<(Settings, String), String> {
         audio: on("audio"),
         files: on("files"),
         clipboard: on("clipboard"),
+        codes: Codes::default(),
     };
     Ok((settings, link))
 }

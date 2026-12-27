@@ -35,6 +35,7 @@ const SPEC = {
   AudioConfig: [0x83, 'codec u8 rate u32 channels u8 description bytes'],
   AudioFrame: [0x84, 'time u64 data bytes'],
   Privacy: [0x85, 'on bool'],
+  Password: [0x86, 'text text'],
   Notice: [0x8f, 'code u8 text text'],
 };
 

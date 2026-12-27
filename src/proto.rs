@@ -112,6 +112,10 @@ pub enum ViewerMsg {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum HostMsg {
+    /// After a login with a one-time code.
+    Password {
+        text: String,
+    },
     Displays(Vec<Display>),
     VideoConfig {
         codec: u8,
@@ -340,6 +344,7 @@ impl HostMsg {
             }
             HostMsg::AudioFrame { time, data } => put!(0x84, time.to_be_bytes(), data),
             HostMsg::Privacy { on } => put!(0x85, [*on as u8]),
+            HostMsg::Password { text } => put!(0x86, text),
             HostMsg::Notice { code, text } => put!(0x8F, [*code], text),
             HostMsg::Common(c) => match c {
                 Common::Clipboard(text) => put!(0x30, text),

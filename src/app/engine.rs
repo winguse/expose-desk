@@ -2,7 +2,7 @@
 
 use crate::config::{self, Values};
 use crate::control::{Call, Reply, Request};
-use crate::session::{Command, Settings, Status};
+use crate::session::{Codes, Command, Settings, Status};
 use crate::tunnel::TunnelState;
 use std::{future::Future, pin::Pin};
 use tokio::sync::{mpsc, watch};
@@ -25,6 +25,8 @@ pub struct Snapshot {
     /// `None` if no session runs.
     pub status: Option<Status>,
     pub link: Option<String>,
+    /// The newest link with a one-time code. It can be old.
+    pub code: Option<String>,
     /// The saved values and the options of `start`. `None` until the settings are loaded.
     pub values: Option<Values>,
     pub error: Option<String>,
@@ -47,6 +49,8 @@ impl Snapshot {
 struct Running {
     values: Values,
     link: String,
+    codes: Codes,
+    code: Option<String>,
     task: JoinHandle<()>,
     status: watch::Receiver<Status>,
     commands: mpsc::Sender<Command>,
@@ -128,6 +132,15 @@ impl Engine {
                 Some(r) => Ok(r.link.clone()),
                 None => Err("The tunnel is not started. Use: expose-desk start".into()),
             },
+            Request::Code => match &mut self.running {
+                Some(r) => {
+                    let origin = r.link.split('#').next().unwrap_or_default();
+                    let link = format!("{origin}#{}", r.codes.add());
+                    r.code = Some(link.clone());
+                    Ok(link)
+                }
+                None => Err("The tunnel is not started. Use: expose-desk start".into()),
+            },
             Request::Disconnect => {
                 if let Some(r) = &self.running {
                     let _ = r.commands.try_send(Command::DisconnectViewer);
@@ -166,6 +179,8 @@ impl Engine {
         self.running = Some(Running {
             values,
             link: link.clone(),
+            codes: settings.codes.clone(),
+            code: None,
             task: tokio::task::spawn_local((self.hooks.session)(settings, status_tx, commands_rx)),
             status,
             commands,
@@ -206,6 +221,7 @@ impl Engine {
         Snapshot {
             status: self.running.as_ref().map(|r| *r.status.borrow()),
             link: self.running.as_ref().map(|r| r.link.clone()),
+            code: self.running.as_ref().and_then(|r| r.code.clone()),
             values: self.values(),
             error: self.error.clone(),
         }
@@ -336,6 +352,8 @@ mod tests {
             assert!(link.starts_with("https://h/#"));
             assert_eq!(send(Request::Start(Values::new())), Ok(link.clone()));
             assert_eq!(send(Request::Link), Ok(link.clone()));
+            let code = send(Request::Code).unwrap();
+            assert!(code.starts_with("https://h/#") && code != link);
             wait_for(send, "Tunnel: online\nViewer: connected");
             send(Request::Disconnect).unwrap();
             wait_for(send, "Viewer: not connected");

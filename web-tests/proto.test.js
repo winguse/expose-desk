@@ -15,6 +15,7 @@ test('same vectors as src/proto.rs', () => {
     list: [{ id: 1, w: 1920, h: 1080, main: true, virtual: true, fit: true, name: 'A' }],
   });
   assert.deepEqual(decode(bytes(0x85, 1)), { type: 'Privacy', on: true });
+  assert.deepEqual(decode(bytes(0x86, 0x61, 0x62)), { type: 'Password', text: 'ab' });
   assert.deepEqual([...encode('SetPrivacy', { on: true })], [0x53, 1]);
   assert.equal(decode(bytes(0x7f, 1, 2)), null);
   const shortName = [0x80, 1, 0, 0, 0, 1, 7, 8, 4, 3, 3, 9, 65];

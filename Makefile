@@ -23,7 +23,7 @@ stop: ## Stop the tunnel and quit the app
 status: ## Show the tunnel, viewer and permissions
 	$(BIN) status
 
-link: ## Show the link and QR code again
+link: ## Show the link and a new QR code
 	$(BIN) link
 
 check: fmt clippy test test-web ## Run all checks (faster: make -j4 check)
