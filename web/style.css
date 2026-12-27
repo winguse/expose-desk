@@ -13,7 +13,8 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: #000; }
-#app { position: fixed; inset: 0 0 auto; height: 100%; display: flex; flex-direction: column; color: var(--fg); }
+#app { position: fixed; inset: 0 0 auto; height: 100%; display: flex; flex-direction: column; color: var(--fg);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 
 #stage { flex: 1; min-height: 0; position: relative; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
 #screen { position: absolute; left: 0; top: 0; }
@@ -40,7 +41,7 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
 }
 #card h1 { margin: 0; font-size: 18px; }
 #card p { margin: 0; }
-#card input { display: block; width: 100%; margin-top: 4px; font-size: 16px; }
+#password { display: block; width: 100%; margin-top: 4px; font-size: 16px; }
 
 #menu { position: absolute; z-index: 2; top: max(6px, env(safe-area-inset-top)); right: 6px; opacity: .45; }
 #menu:hover, #menu:focus-visible, #menu[aria-expanded=true] { opacity: 1; }
@@ -50,11 +51,20 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
 }
 #bar > * { pointer-events: auto; }
 .panel {
-  position: absolute; right: 0; margin-top: 6px; padding: 12px; width: min(300px, 100%);
+  position: absolute; right: 0; top: 100%; margin-top: 6px; padding: 12px; width: min(300px, 100%);
   display: grid; gap: 10px; max-height: 70vh; overflow: auto;
 }
 .panel fieldset { border: 1px solid var(--line); border-radius: 6px; display: grid; gap: 8px; }
 .panel select { max-width: 100%; }
+.panel small { opacity: .7; margin-top: -6px; }
+.shortcuts { grid-template-columns: 1fr 1fr; }
+#stats {
+  position: absolute; z-index: 1; right: 6px; bottom: 6px; padding: 1px 7px;
+  border-radius: 6px; font-size: 11px; font-variant-numeric: tabular-nums; color: #fff; background: #0009; pointer-events: none;
+}
+#stats::before { content: '● '; color: #4cd964; }
+#stats.slow::before { content: '▲ '; color: #ffcc00; }
+#stats.bad::before { content: '■ '; color: #ff5b50; }
 #transfers { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 #transfers span { display: block; overflow-wrap: anywhere; }
 #transfers progress { width: 60%; margin-right: 8px; accent-color: var(--accent); }

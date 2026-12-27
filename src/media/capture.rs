@@ -36,6 +36,11 @@ const GATE_POLL: Duration = Duration::from_millis(5);
 /// How often to look for a changed display, and to start again after an error.
 const DISPLAY_POLL: Duration = Duration::from_secs(1);
 
+/// When the screen stops changing, encode the last image this many times again. At a low bitrate,
+/// the image after a fast movement is not sharp, and ScreenCaptureKit sends no more images.
+const REFINE_COUNT: u8 = 5;
+const REFINE_TIME: Duration = Duration::from_millis(150);
+
 /// Frame numbers do not start again with a new stream, so an old `FrameAck` cannot match a new frame.
 static NEXT_FRAME: AtomicU32 = AtomicU32::new(0);
 
@@ -72,6 +77,11 @@ struct State {
     waiting: bool,
     force_key: bool,
     polling: bool,
+    /// How many times to encode `latest` again.
+    refine: u8,
+    refining: bool,
+    /// An image arrived in the current refine time.
+    moving: bool,
     last_time: u64,
     /// The viewer knows about the current error.
     reported: bool,
@@ -379,6 +389,24 @@ impl Engine {
             self.gate.skipped.fetch_add(1, Relaxed);
         }
         self.pump(&mut state);
+        state.refine = REFINE_COUNT;
+        state.moving = true;
+        if !std::mem::replace(&mut state.refining, true) {
+            self.after(REFINE_TIME, Self::refine);
+        }
+    }
+
+    fn refine(self: &Arc<Self>) {
+        let mut state = self.state();
+        if !std::mem::take(&mut state.moving) {
+            state.refine -= 1;
+            state.waiting = true;
+            self.pump(&mut state);
+        }
+        state.refining = state.refine > 0;
+        if state.refining {
+            self.after(REFINE_TIME, Self::refine);
+        }
     }
 
     fn blocked(&self) -> bool {
@@ -663,6 +691,14 @@ mod tests {
         assert_eq!(next(messages, 200), None);
     }
 
+    /// The last image comes again some times, and then nothing.
+    fn expect_refined(messages: &mut Receiver<HostMsg>) {
+        for _ in 0..REFINE_COUNT {
+            expect_frame(messages, false);
+        }
+        expect_nothing(messages);
+    }
+
     #[test]
     fn sends_config_then_frames_and_a_keyframe_on_request() {
         let (engine, mut messages) = engine(8);
@@ -674,7 +710,7 @@ mod tests {
         // The screen is static now.
         engine.retry(true);
         expect_frame(&mut messages, true);
-        expect_nothing(&mut messages);
+        expect_refined(&mut messages);
     }
 
     #[test]
@@ -689,7 +725,7 @@ mod tests {
         engine.gate.closed.store(false, Relaxed);
         expect_config(&mut messages);
         expect_frame(&mut messages, true);
-        expect_nothing(&mut messages);
+        expect_refined(&mut messages);
     }
 
     #[test]

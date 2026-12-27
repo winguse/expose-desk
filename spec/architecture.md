@@ -52,6 +52,7 @@ The tunnel can hold about 4 MiB for each stream. That is seconds of old video, s
 - In-flight limit = bitrate × (minimum round-trip time + 100 ms), and at least one frame.
 - Above the limit: skip the captured frame **before** encoding.
 - If skips continue: reduce the bitrate quickly. If there are none: increase it slowly, up to the viewer's limit.
+- When the screen stops changing, encode the last image 5 times again, so that it becomes sharp.
 - Send priority: control, audio, video, then files. Send a file chunk only when no video waits.
 - The host sends a `Ping` after each file chunk. At most half of the in-flight limit can be file data without `Pong`. This keeps the delay of video low.
 - Capture and encoding run only while a viewer is logged in.

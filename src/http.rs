@@ -18,7 +18,7 @@ const MAX_HEAD: usize = 16 << 10;
 /// For the full request and response.
 const TIMEOUT: Duration = Duration::from_secs(30);
 
-const HEADERS: &str = "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'\r\n\
+const HEADERS: &str = "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'\r\n\
     Referrer-Policy: no-referrer\r\n\
     X-Content-Type-Options: nosniff\r\n\
     Cache-Control: no-store\r\n\
@@ -36,6 +36,8 @@ macro_rules! files {
 }
 
 files! {
+    "/manifest.json" "manifest.json" "application/manifest+json",
+    "/icon.png" "icon.png" "image/png",
     "/" "index.html" "text/html; charset=utf-8",
     "/style.css" "style.css" "text/css; charset=utf-8",
     "/app.js" "app.js" "text/javascript; charset=utf-8",

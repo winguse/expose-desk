@@ -13,6 +13,7 @@ const SECRET = 'expose-desk secret';
 const coarse = matchMedia('(pointer: coarse)').matches;
 
 let secret = '';
+let remember = localStorage.getItem(SECRET) !== null;
 let codecs = 0;
 let current = null; // the connection: { ws, session, timer, unanswered }
 let retry = 0;
@@ -39,14 +40,22 @@ function takeSecret() {
   } catch {
     secret = raw;
   }
-  sessionStorage.setItem(SECRET, secret);
+  keepSecret();
   return true;
+}
+
+/** This tab always keeps the secret. The device keeps it only if the user wants that. */
+function keepSecret() {
+  sessionStorage.setItem(SECRET, secret);
+  if (remember) localStorage.setItem(SECRET, secret);
+  else localStorage.removeItem(SECRET);
 }
 
 function card(message, button) {
   $('card').hidden = false;
   $('message').textContent = message;
   $('password-row').hidden = !button || !!secret;
+  $('remember-row').hidden = $('password-row').hidden;
   $('password').disabled = !button || !!secret; // a hidden required field blocks submit
   $('connect').hidden = !button;
   $('connect').textContent = button ?? '';
@@ -68,6 +77,7 @@ function connect() {
       onReady: () => opened(c),
       onMessage: (bytes) => {
         c.unanswered = 0;
+        stats.bytes += bytes.length;
         const msg = decode(bytes);
         if (msg) receive(msg);
       },
@@ -83,12 +93,16 @@ function opened(c) {
   $('menu').hidden = false;
   input.start();
   if (!coarse) focusMac();
-  c.timer = setInterval(() => {
-    if (c.unanswered++ >= 3) return lost(c);
+  const ping = () => {
+    if (c.unanswered++ >= 7) return lost(c);
     send('Ping', { value: Math.round(performance.now()) });
-  }, 5000);
+    showStats();
+  };
+  c.timer = setInterval(ping, 2000);
+  ping();
   requestStream();
-  if (fitted) sendFit(); // the Mac removed it with the old connection
+  sendFit(); // without `fitted`, this removes the display of a viewer before this one
+  stayAwake();
 }
 
 /** Stops everything that belongs to this connection. Returns false if it was already stopped. */
@@ -103,7 +117,9 @@ function stop(c) {
   files.reset();
   toggleKeys(false);
   toggleMenu(false);
-  $('menu').hidden = true;
+  $('menu').hidden = $('stats').hidden = true;
+  wakeLock?.release();
+  wakeLock = null;
   if (document.fullscreenElement && !retryTimer) document.exitFullscreen();
   return true;
 }
@@ -133,6 +149,7 @@ function ended(c, code, error) {
 function forget() {
   secret = '';
   sessionStorage.removeItem(SECRET);
+  localStorage.removeItem(SECRET);
 }
 
 $('card').addEventListener('submit', (e) => {
@@ -140,7 +157,7 @@ $('card').addEventListener('submit', (e) => {
   if (!secret) {
     secret = $('password').value;
     $('password').value = '';
-    sessionStorage.setItem(SECRET, secret);
+    keepSecret();
   }
   retry = 0;
   connect();
@@ -168,6 +185,7 @@ addEventListener('hashchange', () => {
 function receive(msg) {
   switch (msg.type) {
     case 'VideoFrame':
+      stats.frames++;
       return video.receive(msg);
     case 'AudioFrame':
       return audio.receive(msg);
@@ -197,12 +215,47 @@ function receive(msg) {
       return toast(msg.text, msg.code === 1 ? 5000 : 12000);
     case 'Clipboard':
       return fromMac(msg.text);
+    case 'Pong':
+      stats.delay = Math.round(performance.now()) - Number(msg.value);
+      return showStats();
     case 'Ping':
       return send('Pong', { value: msg.value });
     default:
       if (msg.type.startsWith('File')) files.handle(msg);
   }
 }
+
+// Delay and data rate since the last ping
+const stats = { bytes: 0, frames: 0, delay: null, since: 0, text: '' };
+
+/** Called at each ping, and when its answer arrives. */
+function showStats() {
+  const now = performance.now();
+  const seconds = (now - stats.since) / 1000;
+  if (seconds > 1.5) {
+    stats.text = `${((stats.bytes * 8) / seconds / 1e6).toFixed(1)} Mbps · ${Math.round(stats.frames / seconds)} fps`;
+    Object.assign(stats, { bytes: 0, frames: 0, since: now });
+  }
+  const { delay } = stats;
+  $('stats').hidden = delay === null;
+  $('stats').className = delay > 250 ? 'bad' : delay > 100 ? 'slow' : '';
+  // The menu shows all values. Without it, only the delay.
+  $('stats').textContent = `${delay} ms` + ($('bar').hidden ? '' : ` · ${stats.text}`);
+}
+
+let wakeLock = null;
+/** Keeps the screen of this device on. The browser releases it when the page is hidden. */
+async function stayAwake() {
+  try {
+    const lock = await navigator.wakeLock?.request('screen');
+    if (!lock) return;
+    if (!ready()) return lock.release();
+    wakeLock = lock;
+  } catch {
+    // Not permitted, for example at low battery.
+  }
+}
+document.addEventListener('visibilitychange', () => !document.hidden && ready() && stayAwake());
 
 function requestStream() {
   const [kbps, limit] = $('quality').value.split(' ').map(Number);
@@ -351,6 +404,7 @@ const focusMac = () => $('sink').focus({ preventScroll: true });
 function toggleMenu(open) {
   $('bar').hidden = !open;
   $('menu').setAttribute('aria-expanded', open);
+  if (stats.delay !== null && ready()) showStats();
 }
 $('menu').addEventListener('click', () => toggleMenu($('bar').hidden));
 
@@ -438,6 +492,18 @@ $('keys').addEventListener('click', ({ target: { dataset } }) => {
   else if (dataset.key) input.tap(dataset.key);
 });
 
+for (const b of document.querySelectorAll('[data-combo]')) {
+  b.addEventListener('click', () => input.shortcut(...b.dataset.combo.split(' ')));
+}
+$('paste').addEventListener('click', async () => {
+  try {
+    if (!toMac(await navigator.clipboard.readText())) return;
+  } catch {
+    // Not permitted. Paste what the Mac has.
+  }
+  input.shortcut('MetaLeft', 'KeyV');
+});
+
 $('pick').addEventListener('click', () => $('picker').click());
 $('picker').addEventListener('change', () => {
   files.upload([...$('picker').files]);
@@ -456,6 +522,15 @@ addEventListener('drop', (e) => {
 });
 
 // Saved settings
+for (const el of document.querySelectorAll('[data-remember]')) {
+  el.checked = remember;
+  el.addEventListener('change', () => {
+    remember = el.checked;
+    for (const other of document.querySelectorAll('[data-remember]')) other.checked = remember;
+    if (secret) keepSecret();
+    else if (!remember) localStorage.removeItem(SECRET);
+  });
+}
 $('swap').checked = !/Mac|iPhone|iPad/.test(navigator.platform);
 $('hidpi').checked = devicePixelRatio > 1;
 $('trackpad').checked = coarse;
@@ -486,7 +561,7 @@ visualViewport.addEventListener('scroll', fit);
 // ---- Start ----
 
 const fromLink = takeSecret();
-if (!fromLink) secret = sessionStorage.getItem(SECRET) ?? '';
+if (!fromLink) secret = sessionStorage.getItem(SECRET) ?? localStorage.getItem(SECRET) ?? '';
 if (!isSecureContext) card('This page needs HTTPS.');
 else if (!(codecs = await supportedCodecs())) {
   card('This browser cannot show the video (WebCodecs with H.264 or HEVC). Use a current version of Chrome, Edge, Safari or Firefox.');

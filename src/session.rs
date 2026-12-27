@@ -39,6 +39,8 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
 const PING_INTERVAL: Duration = Duration::from_secs(5);
 /// Without a message from the viewer.
 const VIEWER_TIMEOUT: Duration = Duration::from_secs(15);
+/// Keep the display of FitDisplay for a viewer that connects again.
+const FIT_GRACE: Duration = Duration::from_secs(30);
 const TICK: Duration = Duration::from_millis(500);
 
 /// Standard WebSocket codes.
@@ -136,7 +138,10 @@ async fn serve(
                 next = Some(channel);
             },
             Some(()) = closing.next() => {}
-            Some(Command::DisconnectViewer) = commands.recv() => end_with = Some(CLOSE_BY_HOST),
+            Some(Command::DisconnectViewer) = commands.recv() => {
+                end_with = Some(CLOSE_BY_HOST);
+                display::release_fit(Duration::ZERO);
+            }
             (ws, code) = async {
                 match &mut active {
                     Some((_, session)) => session.await,
@@ -583,9 +588,7 @@ impl Desktop<'_> {
 impl Drop for Desktop<'_> {
     fn drop(&mut self) {
         if self.fitted {
-            display::want_fit(None);
-            // Not a tokio task, because the runtime can be stopping.
-            std::thread::spawn(display::apply_fit);
+            display::release_fit(FIT_GRACE);
         }
     }
 }

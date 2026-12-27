@@ -62,7 +62,7 @@ Plaintext = `type u8` + body.
 - Caps Lock: send the state after login, after each change, and after ReleaseAll.
 - Mac browsers do not report `keyup` for a key that is released while Command is down. The viewer sends these releases itself when Command goes up.
 - VirtualDisplayAdd: `w` and `h` are points. With `hidpi` = 1, the display has 2 × 2 pixels for each point.
-- FitDisplay: makes one HiDPI virtual display of `w` × `h` points (320 to 4096), or changes its size. All other displays mirror it, so it shows the windows of the user. The host removes it and restores the arrangement when the session ends. `Displays` does not contain displays that mirror another one.
+- FitDisplay: makes one HiDPI virtual display of `w` × `h` points (320 to 4096), or changes its size. All other displays mirror it, so it shows the windows of the user. The host removes it and restores the arrangement 30 s after the session ends, so that a viewer can connect again. It does this immediately if the user of the Mac disconnects the viewer. The viewer sends FitDisplay after each login, with `w` = 0 if it does not want one. `Displays` does not contain displays that mirror another one.
 - `codecs` bits: 1 = H.264, 2 = HEVC 8-bit, 4 = HEVC 10-bit HDR10. The host uses the highest bit that it supports. H.264 is always the fallback.
 
 ### Host → viewer

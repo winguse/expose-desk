@@ -20,6 +20,7 @@ The expose server and any proxy cannot read or change a session without detectio
 
 - Link: `https://<host>/#<secret>`, percent-encoded. It is also the QR code.
 - The viewer reads the fragment, removes it from the address bar with `history.replaceState`, and keeps the secret in `sessionStorage`. A failed login clears it.
+- The user can select "Remember the password on this device". Then it is also in `localStorage`, without encryption. The default is off.
 - No fragment and no saved secret: show the password page.
 
 ## Login attempts
@@ -38,6 +39,6 @@ The expose server and any proxy cannot read or change a session without detectio
 
 ## HTTP headers
 
-`Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'`,
+`Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'`,
 `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`.
 `/ws` rejects a request if the `Origin` host is not equal to `Host`.

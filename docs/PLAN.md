@@ -31,7 +31,8 @@ One person or agent does the integration, and owns `Cargo.toml`, `src/lib.rs`, `
 ## Open points for the live test
 
 - Two pointers: the video contains the Mac pointer, and a mouse user also sees the local one.
-- A static screen can stay blurry after fast motion at a low bitrate. If so, encode the last image again.
+- A static screen must become sharp in about one second after fast motion.
+- Home screen app on a phone: a saved password is useful only if the user sets a password. The random one changes at each app start.
 - Android: a word possibly reaches the Mac only when it is complete.
 - Fit screen: mirroring, phone rotation, and restore after disconnect. The automatic test `fits_rotates_and_restores` is ignored, because it changes the real displays.
 - After Fit screen, macOS can leave windows smaller or in a different position.

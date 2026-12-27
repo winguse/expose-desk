@@ -5,11 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>expose-desk</title>
 <link rel="stylesheet" href="style.css">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <script type="module" src="app.js"></script>
 </head>
 <body>
 <main id="app">
-  <div id="stage"><canvas id="screen" aria-label="Mac screen"></canvas><div id="pointer"></div></div>
+  <div id="stage"><canvas id="screen" aria-label="Mac screen"></canvas><div id="pointer"></div><output id="stats" hidden></output></div>
 
   <form id="card">
     <h1>expose-desk</h1>
@@ -17,6 +23,7 @@
     <label id="password-row" hidden>Password
       <input id="password" type="password" autocomplete="current-password" autocapitalize="off" required>
     </label>
+    <label id="remember-row" hidden><input type="checkbox" data-remember> Remember the password on this device</label>
     <button id="connect" hidden>Connect</button>
     <button id="cancel" type="button" hidden>Cancel</button>
     <noscript>This page needs JavaScript.</noscript>
@@ -44,6 +51,8 @@
         </label>
         <label><input id="swap" type="checkbox" data-save> Ctrl key acts as Cmd</label>
         <label><input id="trackpad" type="checkbox" data-save> Touch works as a trackpad</label>
+        <label><input type="checkbox" data-remember> Remember the password on this device</label>
+        <small>Anyone who can use this device can then control the Mac.</small>
         <fieldset>
           <legend>Virtual display</legend>
           <label>Size
@@ -67,6 +76,17 @@
         <button id="send-clipboard" type="button">Send clipboard text</button>
         <input id="picker" type="file" multiple hidden>
         <ul id="transfers" aria-label="Transfers"></ul>
+      </div>
+    </details>
+    <details name="panel">
+      <summary>Shortcuts</summary>
+      <div class="panel shortcuts">
+        <button type="button" data-combo="MetaLeft KeyC">Copy</button>
+        <button id="paste" type="button">Paste</button>
+        <button type="button" data-combo="MetaLeft KeyZ">Undo</button>
+        <button type="button" data-combo="MetaLeft Tab">Last app</button>
+        <button type="button" data-combo="ControlLeft ArrowUp">Mission Control</button>
+        <button type="button" data-combo="MetaLeft Space">Spotlight</button>
       </div>
     </details>
     <button id="fit" type="button" aria-pressed="false" title="Give the Mac a display with the shape of this screen">Fit screen</button>

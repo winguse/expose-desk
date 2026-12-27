@@ -275,6 +275,7 @@ const FIT_MAX_PIXELS: u32 = 8192;
 struct Fit {
     display: Retained<AnyObject>,
     id: u32,
+    size: (u16, u16, u8),
     /// The displays that mirror it, and their positions before that.
     others: Vec<(u32, i32, i32)>,
 }
@@ -288,8 +289,25 @@ static FIT_ID: AtomicU32 = AtomicU32::new(0);
 /// Size in points and frame rate.
 static FIT_WANTED: Mutex<Option<(u16, u16, u8)>> = Mutex::new(None);
 
+/// Counts the calls of `want_fit`.
+static FIT_CALLS: AtomicU32 = AtomicU32::new(0);
+
+/// Removes the display after `delay`, if nobody calls `want_fit` before that. Does not wait.
+pub fn release_fit(delay: Duration) {
+    let calls = FIT_CALLS.load(Relaxed);
+    // Not a tokio task, because the runtime can be stopping.
+    std::thread::spawn(move || {
+        sleep(delay);
+        if FIT_CALLS.load(Relaxed) == calls {
+            want_fit(None);
+            let _ = apply_fit();
+        }
+    });
+}
+
 /// Sets what the next `apply_fit` does. Fast.
 pub fn want_fit(size: Option<(u16, u16, u8)>) {
+    FIT_CALLS.fetch_add(1, Relaxed);
     *FIT_WANTED.lock().unwrap() = size.map(|(w, h, fps)| {
         let limit = |v: u16| v.clamp(320, 4096) & !1;
         (limit(w), limit(h), fps)
@@ -314,7 +332,11 @@ pub fn apply_fit() -> Result<(), String> {
     result
 }
 
-fn fit_to(fit: &mut Option<Fit>, (w, h, fps): (u16, u16, u8)) -> Result<(), String> {
+fn fit_to(fit: &mut Option<Fit>, size: (u16, u16, u8)) -> Result<(), String> {
+    if fit.as_ref().is_some_and(|f| f.size == size) {
+        return Ok(());
+    }
+    let (w, h, fps) = size;
     let classes = Classes::find()?;
     let max = (FIT_MAX_PIXELS, FIT_MAX_PIXELS);
     let (descriptor, settings) = classes.prepare(FIT_SERIAL, max, w, h, fps, true);
@@ -328,15 +350,17 @@ fn fit_to(fit: &mut Option<Fit>, (w, h, fps): (u16, u16, u8)) -> Result<(), Stri
         *fit = Some(Fit {
             display,
             id,
+            size: (0, 0, 0),
             others,
         });
     }
-    let fit = fit.as_ref().unwrap();
+    let fit = fit.as_mut().unwrap();
     apply(&fit.display, &settings)?;
     if !wait(3000, || pixel_size(fit.id) == Some((w * 2, h * 2))) {
         return Err("macOS did not show the display for this screen size".into());
     }
     mirror(fit, true)?;
+    fit.size = size;
     FIT_ID.store(fit.id, Relaxed);
     Ok(())
 }
