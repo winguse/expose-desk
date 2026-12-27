@@ -28,7 +28,7 @@ The expose server and any proxy cannot read or change a session without detectio
 The viewer can turn it on. It covers all screens of the Mac and blocks its keyboard, mouse and trackpad. The viewer sees and controls the Mac as before.
 
 - It stays on after the viewer disconnects, until a viewer turns it off. While it is on, the Mac does not lock or sleep because it is idle.
-- A person at the Mac can hold Esc for 5 seconds. This disconnects the viewer and really locks the Mac. The privacy screen ends only when the Mac is locked.
+- A person at the Mac can hold Esc for 3 seconds. The cover shows a countdown. This disconnects the viewer and really locks the Mac. The privacy screen ends only when the Mac is locked.
 - It also ends when the Mac is locked in a different way, or a different user starts to use the Mac.
 - It is not a real lock. It ends without a lock if the app quits or crashes. While a password field is active, macOS does not let the app block the keyboard. The power button always works.
 - The viewer does not see the windows of expose-desk while it is on.

@@ -216,7 +216,7 @@ function receive(msg) {
       if (msg.on !== privacy) {
         toast(
           msg.on
-            ? 'Privacy screen on. It stays on after you disconnect. At the Mac, hold Esc for 5 seconds to lock it.'
+            ? 'Privacy screen on. It stays on after you disconnect. At the Mac, hold Esc for 3 seconds to lock it.'
             : 'Privacy screen off. People at the Mac can see and use it.',
           8000,
         );

@@ -9,7 +9,7 @@ use objc2::{rc::Retained, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::*;
 use objc2_core_foundation::*;
 use objc2_core_graphics::*;
-use objc2_foundation::{ns_string, NSPoint, NSRect, NSSize};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use std::{
     cell::{Cell, OnceCell, RefCell},
     ffi::{c_char, c_int, c_void},
@@ -25,7 +25,7 @@ use std::{
 /// `input` puts this in its events, so that they are not blocked.
 pub const MARK: i64 = 0x6578_706f_7365;
 const ESCAPE: i64 = 53;
-const HOLD: Duration = Duration::from_secs(5);
+const HOLD: Duration = Duration::from_secs(3);
 /// Seconds between looks at the Esc key, the displays and the lock state.
 const POLL: f64 = 0.25;
 
@@ -109,10 +109,15 @@ fn run(lock: LockFunction, started: mpsc::Sender<Result<(), String>>) {
     cover(screens.clone());
     ON.store(true, Relaxed);
     let _ = started.send(Ok(()));
+    let mut shown = None;
     while is_on() {
         CFRunLoop::run_in_mode(mode, POLL, false);
-        let held = tap.escape_since.get().is_some_and(|t| t.elapsed() >= HOLD);
-        if held {
+        let left = tap.escape_since.get().map(|t| seconds_left(t.elapsed()));
+        if left != shown {
+            shown = left;
+            show(left);
+        }
+        if left == Some(0) {
             tap.escape_since.set(None);
             EXITS.fetch_add(1, Relaxed);
             // SAFETY: the function has no arguments. The cover stays until the Mac is locked.
@@ -174,6 +179,11 @@ fn is_blocked(kind: CGEventType, event: &CGEvent, escape_since: &Cell<Option<Ins
     true
 }
 
+/// Rounds up, so that 0 means that the hold is complete.
+fn seconds_left(held: Duration) -> u64 {
+    HOLD.saturating_sub(held).as_millis().div_ceil(1000) as u64
+}
+
 type LockFunction = unsafe extern "C" fn() -> c_int;
 
 /// A private function that locks the Mac immediately.
@@ -225,11 +235,31 @@ fn screens() -> Vec<NSRect> {
     ids.map(|id| to_cocoa(CGDisplayBounds(id))).collect()
 }
 
+thread_local! {
+    /// The windows of the cover, with their text. Only the main thread uses them.
+    static COVER: RefCell<Vec<(Retained<NSWindow>, Retained<NSTextField>)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// Shows how long a person must still hold Esc. `None`: Esc is not down.
+fn show(left: Option<u64>) {
+    DispatchQueue::main().exec_async(move || {
+        let text = NSString::from_str(&message(left));
+        COVER.with_borrow(|c| c.iter().for_each(|(_, label)| label.setStringValue(&text)));
+    });
+}
+
+fn message(left: Option<u64>) -> String {
+    let line = match left {
+        None => format!("Hold Esc for {} seconds to lock it.", HOLD.as_secs()),
+        Some(0) => "Locking…".into(),
+        Some(n) => format!("Keep holding Esc: {n}"),
+    };
+    format!("This Mac is in remote use.\n{line}")
+}
+
 /// Puts a black window on each screen, and removes the old ones. `media` does not capture them.
 fn cover(screens: Vec<NSRect>) {
-    thread_local! {
-        static WINDOWS: RefCell<Vec<Retained<NSWindow>>> = const { RefCell::new(Vec::new()) };
-    }
     DispatchQueue::main().exec_async(move || {
         let mtm = MainThreadMarker::new().expect("main queue");
         if !screens.is_empty() {
@@ -241,13 +271,16 @@ fn cover(screens: Vec<NSRect>) {
             }
         }
         let new = screens.iter().map(|&r| black_window(r, mtm)).collect();
-        for old in WINDOWS.replace(new) {
+        for (old, _) in COVER.replace(new) {
             old.orderOut(None);
         }
     });
 }
 
-fn black_window(frame: NSRect, mtm: MainThreadMarker) -> Retained<NSWindow> {
+fn black_window(
+    frame: NSRect,
+    mtm: MainThreadMarker,
+) -> (Retained<NSWindow>, Retained<NSTextField>) {
     // SAFETY: `setReleasedWhenClosed(false)` gives the ownership to `Retained`.
     let window = unsafe {
         let window = NSWindow::initWithContentRect_styleMask_backing_defer(
@@ -270,22 +303,22 @@ fn black_window(frame: NSRect, mtm: MainThreadMarker) -> Retained<NSWindow> {
             | NSWindowCollectionBehavior::FullScreenAuxiliary
             | NSWindowCollectionBehavior::IgnoresCycle,
     );
-    let text = ns_string!("This Mac is in remote use.\nHold Esc for 5 seconds to lock it.");
-    let label = NSTextField::labelWithString(text, mtm);
+    let label = NSTextField::labelWithString(&NSString::from_str(&message(None)), mtm);
     label.setTextColor(Some(&NSColor::grayColor()));
     label.setFont(Some(&NSFont::systemFontOfSize(20.0)));
     label.setAlignment(NSTextAlignment::Center);
     label.sizeToFit();
-    let NSSize { width, height } = label.frame().size;
-    label.setFrameOrigin(NSPoint::new(
-        (frame.size.width - width) / 2.0,
-        (frame.size.height - height) / 2.0,
+    // The full width, because the text changes.
+    let height = label.frame().size.height;
+    label.setFrame(NSRect::new(
+        NSPoint::new(0.0, (frame.size.height - height) / 2.0),
+        NSSize::new(frame.size.width, height),
     ));
     if let Some(content) = window.contentView() {
         content.addSubview(&label);
     }
     window.orderFrontRegardless();
-    window
+    (window, label)
 }
 
 #[cfg(test)]
@@ -320,6 +353,15 @@ mod tests {
             escape.get(),
             None,
             "the viewer cannot lock the Mac with Esc"
+        );
+    }
+
+    #[test]
+    fn counts_down() {
+        let at = |ms| seconds_left(Duration::from_millis(ms));
+        assert_eq!(
+            [at(0), at(1), at(2000), at(2999), at(3000), at(9000)],
+            [3, 3, 1, 1, 0, 0]
         );
     }
 
