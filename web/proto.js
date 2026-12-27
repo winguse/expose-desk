@@ -25,7 +25,7 @@ const SPEC = {
   FileRequest: [0x46, ''],
   VirtualDisplayAdd: [0x50, 'w u16 h u16 fps u8 hidpi bool'],
   VirtualDisplayRemove: [0x51, 'display u32'],
-  FitDisplay: [0x52, 'w u16 h u16 fps u8'],
+  FitDisplay: [0x52, 'display u32 w u16 h u16 fps u8'],
   SetPrivacy: [0x53, 'on bool'],
   Ping: [0x60, 'value big'],
   Pong: [0x61, 'value big'],

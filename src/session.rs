@@ -545,9 +545,9 @@ impl Desktop<'_> {
                     }
                 });
             }
-            ViewerMsg::FitDisplay { w, h, fps } => {
+            ViewerMsg::FitDisplay { display, w, h, fps } => {
                 self.changed_displays = true;
-                display::want_fit((w > 0).then_some((w, h, fps)));
+                display::want_fit((w > 0).then_some((display, (w, h, fps))));
                 let out = self.late.clone();
                 spawn_blocking(move || {
                     if let Err(text) = display::apply_fit() {

@@ -99,6 +99,7 @@ pub enum ViewerMsg {
     },
     /// `w` = 0 removes it.
     FitDisplay {
+        display: u32,
         w: u16,
         h: u16,
         fps: u8,
@@ -244,6 +245,7 @@ fn decode_known(kind: u8, r: &mut Reader) -> Option<ViewerMsg> {
         },
         0x53 => Privacy { on: r.bool()? },
         0x52 => FitDisplay {
+            display: r.u32()?,
             w: r.u16()?,
             h: r.u16()?,
             fps: r.u8()?,

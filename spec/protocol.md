@@ -57,13 +57,13 @@ Plaintext = `type u8` + body.
 | `0x50` | VirtualDisplayAdd | `w u16`, `h u16`, `fps u8`, `hidpi u8` |
 | `0x51` | VirtualDisplayRemove | `display u32` |
 | `0x53` | SetPrivacy | `on u8` |
-| `0x52` | FitDisplay | `w u16`, `h u16`, `fps u8`. `w` = 0 removes it. |
+| `0x52` | FitDisplay | `display u32`, `w u16`, `h u16`, `fps u8`. `w` = 0 removes it. |
 
 - `x` and `y`: 0 to 65535 across the streamed display.
 - Caps Lock: send the state after login, after each change, and after ReleaseAll.
 - Mac browsers do not report `keyup` for a key that is released while Command is down. The viewer sends these releases itself when Command goes up.
 - VirtualDisplayAdd: `w` and `h` are points. With `hidpi` = 1, the display has 2 × 2 pixels for each point.
-- FitDisplay: makes one HiDPI virtual display of `w` × `h` points (320 to 4096), or changes its size. All other displays mirror it, so it shows the windows of the user. When the session ends, the host removes all virtual displays and restores the arrangement and resolution of the others. It does this immediately if the viewer closes the WebSocket or the user of the Mac disconnects it, and after 30 s if the connection was lost, so that the viewer can connect again. The viewer sends FitDisplay after each login, with `w` = 0 if it does not want one. `Displays` does not contain displays that mirror another one.
+- FitDisplay: makes one HiDPI virtual display of `w` × `h` points (320 to 4096), or changes its size. Only `display` mirrors it, so it shows the windows of that display. The other displays do not change, but macOS can move them to close a gap. If there is one already and `display` is a different display of the list, the host restores the old one first. If `display` is not in the list, the host keeps the current one, or uses the main display. When the session ends, the host removes all virtual displays and restores the arrangement and resolution of the others. It does this immediately if the viewer closes the WebSocket or the user of the Mac disconnects it, and after 30 s if the connection was lost, so that the viewer can connect again. The viewer sends FitDisplay after each login, with `w` = 0 if it does not want one. `Displays` does not contain displays that mirror another one.
 - `codecs` bits: 1 = H.264, 2 = HEVC 8-bit, 4 = HEVC 10-bit HDR10. The host uses the highest bit that it supports. H.264 is always the fallback.
 
 ### Host → viewer

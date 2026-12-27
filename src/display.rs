@@ -64,7 +64,12 @@ pub fn list() -> Vec<Display> {
                 main: CGDisplayIsMain(id),
                 is_virtual: id == fit || virtuals().iter().any(|v| v.id == id),
                 fit: id == fit,
-                name: name(id),
+                // The name of the display that it replaces.
+                name: name(if id == fit {
+                    FIT_SOURCE.load(Relaxed)
+                } else {
+                    id
+                }),
             })
         })
         .collect()
@@ -272,22 +277,21 @@ pub fn remove_virtual(id: u32) {
 const FIT_SERIAL: u32 = 1000;
 const FIT_MAX_PIXELS: u32 = 8192;
 
-/// How a display was before it mirrored the fitted one.
-struct Other {
-    id: u32,
-    x: i32,
-    y: i32,
-    mode: Option<CFRetained<CGDisplayMode>>,
-}
+/// The size in points and the frame rate.
+type FitSize = (u16, u16, u8);
 
 struct Fit {
     display: Retained<AnyObject>,
     id: u32,
-    size: (u16, u16, u8),
-    /// The displays that mirror it, and their positions before that.
-    others: Vec<Other>,
-    /// The displays that `update_dark` turned off.
-    off: Vec<u32>,
+    size: FitSize,
+    /// The display that mirrors it, so that it shows the windows of that display.
+    source: u32,
+    /// The mode of `source` before that. Mirroring can change it.
+    mode: Option<CFRetained<CGDisplayMode>>,
+    /// All displays and their positions before that.
+    positions: Vec<(u32, i32, i32)>,
+    /// `update_dark` turned `source` off.
+    off: bool,
 }
 
 // SAFETY: as for `Virtual`. `FIT` permits only one thread at a time.
@@ -296,8 +300,8 @@ unsafe impl Send for Fit {}
 static FIT: Mutex<Option<Fit>> = Mutex::new(None);
 /// 0 if there is none. `list` must not wait for `FIT`.
 static FIT_ID: AtomicU32 = AtomicU32::new(0);
-/// Size in points and frame rate.
-static FIT_WANTED: Mutex<Option<(u16, u16, u8)>> = Mutex::new(None);
+static FIT_SOURCE: AtomicU32 = AtomicU32::new(0);
+static FIT_WANTED: Mutex<Option<(u32, FitSize)>> = Mutex::new(None);
 
 /// Counts the calls of `want_fit`.
 static FIT_CALLS: AtomicU32 = AtomicU32::new(0);
@@ -316,12 +320,12 @@ pub fn release(delay: Duration) {
     });
 }
 
-/// Sets what the next `apply_fit` does. Fast.
-pub fn want_fit(size: Option<(u16, u16, u8)>) {
+/// Sets what the next `apply_fit` does: the display to fit, and the size. Fast.
+pub fn want_fit(wanted: Option<(u32, FitSize)>) {
     FIT_CALLS.fetch_add(1, Relaxed);
-    *FIT_WANTED.lock().unwrap() = size.map(|(w, h, fps)| {
+    *FIT_WANTED.lock().unwrap() = wanted.map(|(source, (w, h, fps))| {
         let limit = |v: u16| v.clamp(320, 4096) & !1;
-        (limit(w), limit(h), fps)
+        (source, (limit(w), limit(h), fps))
     });
 }
 
@@ -331,20 +335,23 @@ pub fn apply_fit() -> Result<(), String> {
     let mut fit = FIT.lock().unwrap();
     let wanted = *FIT_WANTED.lock().unwrap();
     let result = match wanted {
-        Some(size) => fit_to(&mut fit, size),
+        Some((source, size)) => fit_to(&mut fit, source, size),
         None => Ok(()),
     };
     if wanted.is_none() || result.is_err() {
-        if let Some(old) = fit.take() {
-            FIT_ID.store(0, Relaxed);
-            restore(old);
-        }
+        restore(&mut fit);
     }
     update_dark(&mut fit);
     result
 }
 
-fn fit_to(fit: &mut Option<Fit>, size: (u16, u16, u8)) -> Result<(), String> {
+fn fit_to(fit: &mut Option<Fit>, source: u32, size: FitSize) -> Result<(), String> {
+    // The old source is not in this list, because it is a mirror now.
+    let displays = active();
+    let moves = |f: &Fit| source != f.id && displays.contains(&source);
+    if fit.as_ref().is_some_and(moves) {
+        restore(fit);
+    }
     if fit.as_ref().is_some_and(|f| f.size == size) {
         return Ok(());
     }
@@ -353,25 +360,27 @@ fn fit_to(fit: &mut Option<Fit>, size: (u16, u16, u8)) -> Result<(), String> {
     let max = (FIT_MAX_PIXELS, FIT_MAX_PIXELS);
     let (descriptor, settings) = classes.prepare(FIT_SERIAL, max, w, h, fps, true);
     if fit.is_none() {
-        let others = active()
-            .into_iter()
-            .map(|id| {
-                let NSPoint { x, y } = CGDisplayBounds(id).origin;
-                Other {
-                    id,
-                    x: x as i32,
-                    y: y as i32,
-                    mode: CGDisplayCopyDisplayMode(id),
-                }
-            })
-            .collect();
+        let displays = active();
+        let source = if displays.contains(&source) {
+            source
+        } else {
+            CGMainDisplayID()
+        };
+        let positions = displays.into_iter().map(|id| {
+            let NSPoint { x, y } = CGDisplayBounds(id).origin;
+            (id, x as i32, y as i32)
+        });
+        let positions = positions.collect();
+        let mode = CGDisplayCopyDisplayMode(source);
         let (display, id) = classes.create(&descriptor)?;
         *fit = Some(Fit {
             display,
             id,
             size: (0, 0, 0),
-            others,
-            off: Vec::new(),
+            source,
+            mode,
+            positions,
+            off: false,
         });
     }
     let fit = fit.as_mut().unwrap();
@@ -379,52 +388,69 @@ fn fit_to(fit: &mut Option<Fit>, size: (u16, u16, u8)) -> Result<(), String> {
     if !wait(3000, || pixel_size(fit.id) == Some((w * 2, h * 2))) {
         return Err("macOS did not show the display for this screen size".into());
     }
-    mirror(fit, true)?;
-    fit.size = size;
+    // Before the mirroring, so that `list` always has one of the two.
+    FIT_SOURCE.store(fit.source, Relaxed);
     FIT_ID.store(fit.id, Relaxed);
+    mirror(fit)?;
+    fit.size = size;
     Ok(())
 }
 
-/// Removes the display, and puts the others back as they were.
-fn restore(mut fit: Fit) {
-    turn_on(&mut fit);
-    let failed = mirror(&fit, false).is_err() || !fit.off.is_empty();
-    let Fit {
-        display, others, ..
-    } = fit;
-    drop(display);
-    let is_back = |o: &Other| {
-        let at = CGDisplayBounds(o.id).origin;
-        !CGDisplayIsOnline(o.id)
-            || CGDisplayMirrorsDisplay(o.id) == 0 && (at.x as i32, at.y as i32) == (o.x, o.y)
-    };
-    if !wait(2000, || others.iter().all(is_back)) || failed {
-        // Uses the arrangement that macOS saved.
-        CGRestorePermanentDisplayConfiguration();
-    }
-}
-
-/// Makes the other displays mirror this one, or puts them back.
-fn mirror(fit: &Fit, on: bool) -> Result<(), String> {
+/// Puts the fitted display in the place of its source. The other displays keep their content.
+fn mirror(fit: &Fit) -> Result<(), String> {
     // SAFETY: `configure` gives a valid configuration.
     configure(|config| unsafe {
-        let mut result = CGError::Success;
-        for &Other { id, x, y, ref mode } in &fit.others {
-            // A display that is not connected now must not stop the change.
-            if !on {
-                CGConfigureDisplayMirrorOfDisplay(config, id, 0);
-                // Mirroring can change the resolution of the display.
-                CGConfigureDisplayWithDisplayMode(config, id, mode.as_deref(), None);
-                CGConfigureDisplayOrigin(config, id, x, y);
-            } else if CGDisplayIsOnline(id) {
-                let done = CGConfigureDisplayMirrorOfDisplay(config, id, fit.id);
-                if done != CGError::Success {
-                    result = done;
-                }
-            }
+        if !CGDisplayIsOnline(fit.source) {
+            return CGError::Success;
+        }
+        let result = CGConfigureDisplayMirrorOfDisplay(config, fit.source, fit.id);
+        if let Some(&(_, x, y)) = fit.positions.iter().find(|p| p.0 == fit.source) {
+            CGConfigureDisplayOrigin(config, fit.id, x, y);
         }
         result
     })
+}
+
+/// Removes the display, and puts the others back as they were.
+fn restore(fit: &mut Option<Fit>) {
+    let Some(mut fit) = fit.take() else { return };
+    FIT_ID.store(0, Relaxed);
+    turn_on(&mut fit);
+    let Fit {
+        display,
+        id,
+        source,
+        mode,
+        positions,
+        ..
+    } = fit;
+    // An error is not a problem here, because the check below finds it.
+    // SAFETY: `configure` gives a valid configuration.
+    let _ = configure(|config| unsafe {
+        CGConfigureDisplayMirrorOfDisplay(config, source, 0);
+        CGConfigureDisplayWithDisplayMode(config, source, mode.as_deref(), None);
+        CGError::Success
+    });
+    drop(display);
+    // While it is there, its place is not free.
+    wait(1000, || !CGDisplayIsOnline(id));
+    // SAFETY: as above.
+    let _ = configure(|config| unsafe {
+        for &(id, x, y) in &positions {
+            // A display that is not connected now must not stop the restore.
+            CGConfigureDisplayOrigin(config, id, x, y);
+        }
+        CGError::Success
+    });
+    let is_back = |&(id, x, y): &(u32, i32, i32)| {
+        let at = CGDisplayBounds(id).origin;
+        !CGDisplayIsOnline(id)
+            || CGDisplayMirrorsDisplay(id) == 0 && (at.x as i32, at.y as i32) == (x, y)
+    };
+    if !wait(2000, || positions.iter().all(is_back)) || fit.off {
+        // Uses the arrangement that macOS saved.
+        CGRestorePermanentDisplayConfiguration();
+    }
 }
 
 /// macOS puts the displays back when this process ends.
@@ -450,12 +476,12 @@ fn configure(change: impl FnOnce(CGDisplayConfigRef) -> CGError) -> Result<(), S
         .ok_or("macOS could not change the displays".into())
 }
 
-// ── Turn external displays off ───────────────────────────────────────────────
+// ── Turn an external display off ───────────────────────────────────────────────
 
 static DARK: AtomicBool = AtomicBool::new(false);
 
-/// With "Fit screen", the external displays only copy the fitted one, so they can be off while the
-/// privacy screen is dark. Without it they stay on, because macOS would move their windows.
+/// With "Fit screen", the source only copies the fitted display. So an external source can be off
+/// while the privacy screen is dark. The others stay on, because macOS would move their windows.
 /// Sets what the next `apply_dark` does. Fast.
 pub fn want_dark(dark: bool) {
     DARK.store(dark, Relaxed);
@@ -469,26 +495,23 @@ pub fn apply_dark() {
 fn update_dark(fit: &mut Option<Fit>) {
     let Some(fit) = fit else { return };
     if DARK.load(Relaxed) {
-        let made: Vec<u32> = virtuals().iter().map(|v| v.id).collect();
-        let ids = fit.others.iter().map(|o| o.id);
-        let on: Vec<u32> = ids
-            .filter(|id| CGDisplayIsOnline(*id) && !CGDisplayIsBuiltin(*id) && !made.contains(id))
-            .collect();
-        if !on.is_empty() && enable(&on, false).is_ok() {
-            fit.off = on;
+        let id = fit.source;
+        let made = virtuals().iter().any(|v| v.id == id);
+        if CGDisplayIsOnline(id) && !CGDisplayIsBuiltin(id) && !made {
+            fit.off = enable(id, false).is_ok();
         }
     } else if turn_on(fit) {
-        let _ = mirror(fit, true);
+        let _ = mirror(fit);
     }
 }
 
-/// True if there was a display to turn on.
+/// True if the source was off and is on now.
 fn turn_on(fit: &mut Fit) -> bool {
-    if fit.off.is_empty() || enable(&fit.off, true).is_err() {
+    if !fit.off || enable(fit.source, true).is_err() {
         return false;
     }
-    wait(5000, || fit.off.iter().all(|id| CGDisplayIsOnline(*id)));
-    fit.off.clear();
+    wait(5000, || CGDisplayIsOnline(fit.source));
+    fit.off = false;
     true
 }
 
@@ -504,15 +527,10 @@ fn enable_function() -> Option<Enable> {
 }
 
 /// A display that is not enabled gets no signal, so it goes to standby.
-fn enable(ids: &[u32], on: bool) -> Result<(), String> {
+fn enable(id: u32, on: bool) -> Result<(), String> {
     let f = enable_function().ok_or("This macOS version cannot turn displays off")?;
     // SAFETY: `configure` gives a valid configuration.
-    configure(|config| {
-        let mut results = ids.iter().map(|&id| unsafe { f(config, id, on) });
-        results
-            .find(|r| *r != CGError::Success)
-            .unwrap_or(CGError::Success)
-    })
+    configure(|config| unsafe { f(config, id, on) })
 }
 
 #[cfg(test)]
@@ -571,18 +589,40 @@ mod tests {
     /// This changes the screens of the user for some seconds. Run it only when that is acceptable.
     #[test]
     #[ignore = "changes the display arrangement"]
-    fn fits_rotates_and_restores() {
+    fn fits_one_display_and_restores() {
+        let start = list();
+        let main = CGMainDisplayID();
+        let other = add_virtual(1280, 800, 60, true).unwrap();
         let before = list();
-        let size = || list().iter().map(|d| (d.w, d.h, d.fit)).collect::<Vec<_>>();
-        want_fit(Some((640, 1248, 60)));
-        let portrait = apply_fit().map(|()| size());
-        want_fit(Some((1248, 640, 60)));
-        let landscape = apply_fit().map(|()| size());
+        let sizes = || {
+            let mut all: Vec<_> = list().iter().map(|d| (d.w, d.h, d.fit)).collect();
+            all.sort();
+            all
+        };
+        let with_fit = |source, fitted| {
+            let mut all: Vec<_> = before.iter().filter(|d| d.id != source).collect::<Vec<_>>();
+            all.sort_by_key(|d| (d.w, d.h));
+            let mut all: Vec<_> = all.iter().map(|d| (d.w, d.h, false)).collect();
+            all.push(fitted);
+            all.sort();
+            all
+        };
+        let mut results = Vec::new();
+        for (source, w, h) in [(main, 640, 1248), (main, 1248, 640), (other, 640, 1248)] {
+            want_fit(Some((source, (w, h, 60))));
+            let result = apply_fit().map(|()| sizes());
+            results.push((result, Ok(with_fit(source, (w * 2, h * 2, true)))));
+        }
         want_fit(None);
         apply_fit().unwrap();
         wait(3000, || list() == before);
-        assert_eq!(portrait, Ok(vec![(1280, 2496, true)]));
-        assert_eq!(landscape, Ok(vec![(2496, 1280, true)]));
-        assert_eq!(list(), before);
+        let after = list();
+        remove_virtual(other);
+        wait(3000, || list() == start);
+        for (result, expected) in results {
+            assert_eq!(result, expected);
+        }
+        assert_eq!(after, before);
+        assert_eq!(list(), start);
     }
 }

@@ -24,12 +24,12 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 18 | *(technical)* Only H.264 uses VideoToolbox low latency mode | It made 4K HEVC slower (19 ms, not 9 ms) and dropped a frame. |
 | 19 | *(technical)* Audio is Opus only | AudioToolbox encodes it, so AAC is not necessary in the host. |
 | 20 | Touch devices start in trackpad mode | Owner request. The setting can turn it off. |
-| 21 | *(technical)* "Fit screen" mirrors all displays to one virtual display with the shape of the viewer's screen | A normal virtual display is an empty desktop. With mirroring, the windows of the user are on it. |
+| 21 | *(technical)* "Fit screen" mirrors only the display that the viewer shows, to one virtual display with the shape of the viewer's screen | A normal virtual display is an empty desktop. With mirroring, the windows of the user are on it. Owner decision: the other displays do not change. |
 | 22 | *(technical)* The viewer draws a small dot at the pointer position while a finger moves it | The pointer in the video is late by the network delay. |
 | 23 | The privacy screen stays on after a disconnect | Owner decision. The Mac stays protected and available. |
 | 24 | *(technical)* The privacy screen lets only marked events pass | The input of the viewer goes through the same event path as the real keyboard. |
 | 25 | The privacy screen is dark until a person touches the Mac | Owner request: no text that is always in one place, and less power. A display that sleeps cannot be captured, so only the backlight goes off. |
-| 26 | *(technical)* Other external displays go off only with Fit screen | Then they only copy the fitted display. Without it, macOS would move their windows. A private function disables them, and only for the life of the app. |
+| 26 | *(technical)* An external display that is not from Apple goes off only while Fit screen replaces it | Then it only copies the fitted display. Without that, macOS would move its windows. A private function disables it, and only for the life of the app. |
 | 27 | A `v*` tag builds a GitHub release | Owner request. Apple Silicon only, ad-hoc signed. |
 
 ## Known risks

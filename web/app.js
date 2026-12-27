@@ -23,6 +23,7 @@ let shown = 0; // streamed now
 let displays = [];
 let audioOn = false;
 let fitted = false; // the user wants a Mac display with the shape of this screen
+let fitSource = 0; // the display that it replaces
 
 const ready = () => !!current?.session?.ready;
 const send = (type, values) => ready() && current.session.send(encode(type, values));
@@ -200,14 +201,15 @@ function receive(msg) {
       const old = displays.find((d) => d.fit);
       displays = msg.list;
       const fit = displays.find((d) => d.fit);
-      $('fit').setAttribute('aria-pressed', !!fit);
-      if (fit && (fit.id !== old?.id || fit.w !== old.w || fit.h !== old.h)) {
+      // After a rotation of the phone, stay on the display that the user looks at.
+      if (fit && (fit.id !== old?.id || (fit.id === display && (fit.w !== old.w || fit.h !== old.h)))) {
         display = fit.id;
         view.zoom = 1;
         requestStream();
       }
-      if (display && !displays.some((d) => d.id === display)) {
-        display = 0;
+      const has = (id) => displays.some((d) => d.id === id);
+      if (display && !has(display)) {
+        display = fit?.id ?? (has(fitSource) ? fitSource : 0);
         requestStream();
       }
       return showDisplays();
@@ -470,6 +472,7 @@ function showDisplays() {
     ...displays.map((d) => new Option(`${d.name || 'Display'} (${d.w} × ${d.h})${d.virtual ? ', virtual' : ''}`, d.id)),
   );
   $('display').value = shown;
+  $('fit').setAttribute('aria-pressed', showsFit());
   $('next-display').hidden = displays.length < 2;
   $('virtual-remove').disabled = !displays.some((d) => d.id === shown && d.virtual);
 }
@@ -500,14 +503,16 @@ function showPrivacy(on) {
 }
 $('privacy').addEventListener('click', () => send('SetPrivacy', { on: !privacy }));
 
+const showsFit = () => displays.some((d) => d.fit && d.id === shown);
 function sendFit() {
   const [w, h] = fitted ? fitSize(view.full) : [0, 0];
-  send('FitDisplay', { w, h, fps: Number($('fps').value) });
+  send('FitDisplay', { display: fitSource, w, h, fps: Number($('fps').value) });
 }
 $('fit').addEventListener('click', () => {
-  fitted = !displays.some((d) => d.fit);
+  fitted = !showsFit();
+  if (fitted) fitSource = shown;
   toggleKeys(false);
-  toast(fitted ? 'Fitting the Mac to this screen…' : 'Restoring the Mac displays…');
+  toast(fitted ? 'Fitting this display to your screen…' : 'Restoring the display…');
   sendFit();
 });
 function refit() {
