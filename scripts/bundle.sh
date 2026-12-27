@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds dist/expose-desk.app. Signs with $SIGN_IDENTITY, or ad-hoc if it is not set.
+# Builds dist/expose-desk.app. Signs with $SIGN_IDENTITY, or the certificate of cert.sh, or ad-hoc.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -13,6 +13,8 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "${CARGO_TARGET_DIR:-target}/release/expose-desk" "$app/Contents/MacOS/"
 sed "s/VERSION/$version/" packaging/Info.plist > "$app/Contents/Info.plist"
 cp packaging/AppIcon.icns "$app/Contents/Resources/"
-codesign --force --options runtime --sign "${SIGN_IDENTITY:--}" "$app"
+local="expose-desk local"
+security find-certificate -c "$local" >/dev/null 2>&1 || local=-
+codesign --force --options runtime --sign "${SIGN_IDENTITY:-$local}" "$app"
 
 echo "$app: binary $(stat -f %z "$app/Contents/MacOS/expose-desk") bytes"

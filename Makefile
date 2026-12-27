@@ -2,14 +2,18 @@ APP := dist/expose-desk.app
 BIN := $(APP)/Contents/MacOS/expose-desk
 SRC := Cargo.toml Cargo.lock scripts/bundle.sh $(shell find src web packaging -type f)
 
-.PHONY: help bundle run stop status link check fmt clippy test test-web clean
+.PHONY: help cert bundle run stop status link check fmt clippy test test-web clean
 
 help: ## Show this list
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / { printf "  make %-9s %s\n", $$1, $$2 }' Makefile
 
+cert: ## Make a certificate one time, so that new builds keep the macOS permissions
+	./scripts/cert.sh
+	@touch scripts/bundle.sh # the next build must sign again
+
 bundle: $(BIN) ## Build dist/expose-desk.app (set SIGN_IDENTITY to sign it)
 
-# Rebuilds only after a change, because a new ad-hoc signature can lose the macOS permissions.
+# Rebuilds only after a change, because without `make cert` a new build loses the macOS permissions.
 $(BIN): $(SRC)
 	./scripts/bundle.sh
 
