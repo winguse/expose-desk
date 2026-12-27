@@ -48,6 +48,7 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 ## Known risks
 
 - **HDR:** it depends on WebGPU in the browser. If the GPU stops, for example in the background on a phone, the session continues without HDR until the page loads again.
+- **Picture in picture:** iOS does not permit it in a home screen app, only in Safari ([WebKit bug 303885](https://bugs.webkit.org/show_bug.cgi?id=303885)). The button stays, so that it works when Apple changes this.
 - **Virtual display:** private Apple API. A macOS update can break it. Not possible in the Mac App Store.
 - **Permissions:** macOS connects permissions to the code signature. Ad-hoc signed builds lose them after each rebuild. `make cert` makes a local certificate against this. The Keychain still asks after each build, because it keeps the hash of each build without a certificate from Apple. With an Apple Development certificate it keeps the team. The GitHub releases are ad-hoc signed without the `SIGN_CERT` secret.
 - **Packet loss:** TCP stops all later data until the lost packet arrives. Expect lag spikes on bad networks.

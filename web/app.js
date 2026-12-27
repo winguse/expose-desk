@@ -685,7 +685,12 @@ $('pip').addEventListener('click', async () => {
     await $('small').requestPictureInPicture();
   } catch (e) {
     $('small').srcObject = null;
-    toast(`Picture in picture does not work: ${e.message}`);
+    toast(
+      navigator.standalone && e.name === 'NotSupportedError'
+        ? 'iOS does not permit picture in picture in a home screen app. Open this page in Safari.'
+        : `Picture in picture does not work: ${e.message}`,
+      8000,
+    );
   }
 });
 $('small').addEventListener('enterpictureinpicture', () => $('pip').setAttribute('aria-pressed', true));
