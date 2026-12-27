@@ -37,6 +37,9 @@ The expose server and any proxy cannot read or change a session without detectio
 | Other settings | `~/Library/Application Support/expose-desk/config` |
 | Control socket | Same folder, `control.sock`, mode `0600`, folder mode `0700` |
 
+The window masks the tunnel token in the server URL until the user selects Show.
+Text copied from the window has the marker `org.nspasteboard.ConcealedType`.
+
 ## HTTP headers
 
 `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'`,
