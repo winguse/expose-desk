@@ -39,7 +39,7 @@ fn virtuals() -> MutexGuard<'static, Vec<Virtual>> {
 }
 
 /// The displays that show their own content. A display that mirrors another one is not in the list.
-fn active() -> Vec<u32> {
+pub(crate) fn active() -> Vec<u32> {
     let mut ids = [0; 32];
     let mut count = 0;
     // SAFETY: `ids` has the given size.

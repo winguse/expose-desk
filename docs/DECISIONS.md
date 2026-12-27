@@ -26,6 +26,8 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 20 | Touch devices start in trackpad mode | Owner request. The setting can turn it off. |
 | 21 | *(technical)* "Fit screen" mirrors all displays to one virtual display with the shape of the viewer's screen | A normal virtual display is an empty desktop. With mirroring, the windows of the user are on it. |
 | 22 | *(technical)* The viewer draws a small dot at the pointer position while a finger moves it | The pointer in the video is late by the network delay. |
+| 23 | The privacy screen stays on after a disconnect | Owner decision. The Mac stays protected and available. |
+| 24 | *(technical)* The privacy screen lets only marked events pass | The input of the viewer goes through the same event path as the real keyboard. |
 
 ## Known risks
 

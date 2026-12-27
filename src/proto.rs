@@ -94,6 +94,9 @@ pub enum ViewerMsg {
         fps: u8,
         hidpi: bool,
     },
+    Privacy {
+        on: bool,
+    },
     /// `w` = 0 removes it.
     FitDisplay {
         w: u16,
@@ -132,6 +135,9 @@ pub enum HostMsg {
     AudioFrame {
         time: u64,
         data: Vec<u8>,
+    },
+    Privacy {
+        on: bool,
     },
     Notice {
         code: u8,
@@ -179,7 +185,7 @@ impl<'a> Reader<'a> {
 pub fn decode_viewer(msg: &[u8]) -> Result<Option<ViewerMsg>, ()> {
     let mut r = Reader(msg);
     let kind = r.u8().ok_or(())?;
-    if !matches!(kind, 0x10..=0x12 | 0x20..=0x25 | 0x30 | 0x40..=0x44 | 0x46 | 0x50..=0x52 | 0x60 | 0x61)
+    if !matches!(kind, 0x10..=0x12 | 0x20..=0x25 | 0x30 | 0x40..=0x44 | 0x46 | 0x50..=0x53 | 0x60 | 0x61)
     {
         return Ok(None);
     }
@@ -236,6 +242,7 @@ fn decode_known(kind: u8, r: &mut Reader) -> Option<ViewerMsg> {
             fps: r.u8()?,
             hidpi: r.bool()?,
         },
+        0x53 => Privacy { on: r.bool()? },
         0x52 => FitDisplay {
             w: r.u16()?,
             h: r.u16()?,
@@ -330,6 +337,7 @@ impl HostMsg {
                 put!(0x83, [*codec], rate.to_be_bytes(), [*channels], description)
             }
             HostMsg::AudioFrame { time, data } => put!(0x84, time.to_be_bytes(), data),
+            HostMsg::Privacy { on } => put!(0x85, [*on as u8]),
             HostMsg::Notice { code, text } => put!(0x8F, [*code], text),
             HostMsg::Common(c) => match c {
                 Common::Clipboard(text) => put!(0x30, text),

@@ -23,6 +23,7 @@ One process, one binary, one crate.
 | `src/media/` | `capture.rs` (ScreenCaptureKit), `video.rs` (VideoToolbox), `audio.rs` |
 | `src/display.rs` | Display list, virtual display |
 | `src/input.rs` | CGEvent mouse, scroll, keyboard, text |
+| `src/privacy.rs` | Privacy screen: black windows, block of local input |
 | `src/clipboard.rs`, `src/files.rs`, `src/power.rs` | Clipboard text, file transfer, stay awake |
 | `src/config.rs` | Settings file and Keychain |
 | `src/control.rs`, `src/cli.rs` | Unix control socket, CLI |

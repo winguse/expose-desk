@@ -56,6 +56,7 @@ Plaintext = `type u8` + body.
 | `0x46` | FileRequest | empty. Asks for the files that are on the Mac clipboard. |
 | `0x50` | VirtualDisplayAdd | `w u16`, `h u16`, `fps u8`, `hidpi u8` |
 | `0x51` | VirtualDisplayRemove | `display u32` |
+| `0x53` | SetPrivacy | `on u8` |
 | `0x52` | FitDisplay | `w u16`, `h u16`, `fps u8`. `w` = 0 removes it. |
 
 - `x` and `y`: 0 to 65535 across the streamed display.
@@ -74,6 +75,7 @@ Plaintext = `type u8` + body.
 | `0x82` | VideoFrame | `frame u32`, `time u64` (µs), `key u8`, then length-prefixed NAL units |
 | `0x83` | AudioConfig | `codec u8` (1 = Opus, 2 = AAC-LC), `rate u32`, `channels u8`, then decoder data |
 | `0x84` | AudioFrame | `time u64` (µs), then one encoded packet |
+| `0x85` | Privacy | `on u8`. Sent when the state changes. After login, the viewer starts with "off". |
 | `0x8F` | Notice | `code u8`, then text to show. Codes: 1 information, 2 error, 3 permission missing. |
 
 - After login, the host sends one Notice with code 3 for each missing permission (Screen Recording, Accessibility).
@@ -114,7 +116,7 @@ This does not limit an idle user, because the page answers Ping by itself.
 | 4000 | Protocol error or login timeout |
 | 4001 | Wrong password |
 | 4002 | Replaced by a new viewer |
-| 4003 | Disconnected by the user of the Mac |
+| 4003 | Disconnected by the user of the Mac, also with Esc on the privacy screen |
 | 1013 | Too many connections in the login state |
 
 For all other codes, the viewer tries to connect again.

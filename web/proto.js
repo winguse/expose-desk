@@ -26,6 +26,7 @@ const SPEC = {
   VirtualDisplayAdd: [0x50, 'w u16 h u16 fps u8 hidpi bool'],
   VirtualDisplayRemove: [0x51, 'display u32'],
   FitDisplay: [0x52, 'w u16 h u16 fps u8'],
+  SetPrivacy: [0x53, 'on bool'],
   Ping: [0x60, 'value big'],
   Pong: [0x61, 'value big'],
   Displays: [0x80, 'list displays'],
@@ -33,6 +34,7 @@ const SPEC = {
   VideoFrame: [0x82, 'frame u32 time u64 key bool data bytes'],
   AudioConfig: [0x83, 'codec u8 rate u32 channels u8 description bytes'],
   AudioFrame: [0x84, 'time u64 data bytes'],
+  Privacy: [0x85, 'on bool'],
   Notice: [0x8f, 'code u8 text text'],
 };
 

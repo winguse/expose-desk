@@ -1,6 +1,6 @@
 //! Mouse, scroll, keyboard and text through CGEvent.
 
-use crate::proto::ViewerMsg;
+use crate::{privacy, proto::ViewerMsg};
 use objc2_core_foundation::{CFRetained, CGPoint, CGRect};
 use objc2_core_graphics::{
     CGDisplayBounds, CGEvent, CGEventField, CGEventFlags, CGEventSource, CGEventSourceStateID,
@@ -178,6 +178,8 @@ impl Input {
     /// Posts with the held modifiers, for example for Command-click.
     fn post(&self, event: CFRetained<CGEvent>) {
         CGEvent::set_flags(Some(&event), self.flags());
+        let field = CGEventField::EventSourceUserData;
+        CGEvent::set_integer_value_field(Some(&event), field, privacy::MARK);
         post(event);
     }
 }

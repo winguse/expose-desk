@@ -117,6 +117,7 @@ function stop(c) {
   files.reset();
   toggleKeys(false);
   toggleMenu(false);
+  showPrivacy(false); // the Mac sends the state again if it is on
   $('menu').hidden = $('stats').hidden = true;
   wakeLock?.release();
   wakeLock = null;
@@ -211,6 +212,16 @@ function receive(msg) {
       }
       return showDisplays();
     }
+    case 'Privacy':
+      if (msg.on !== privacy) {
+        toast(
+          msg.on
+            ? 'Privacy screen on. It stays on after you disconnect. At the Mac, hold Esc for 5 seconds to lock it.'
+            : 'Privacy screen off. People at the Mac can see and use it.',
+          8000,
+        );
+      }
+      return showPrivacy(msg.on);
     case 'Notice':
       return toast(msg.text, msg.code === 1 ? 5000 : 12000);
     case 'Clipboard':
@@ -474,6 +485,13 @@ $('virtual-add').addEventListener('click', () => {
   send('VirtualDisplayAdd', { w, h, fps: Number($('fps').value), hidpi: $('hidpi').checked });
 });
 $('virtual-remove').addEventListener('click', () => send('VirtualDisplayRemove', { display: shown }));
+
+let privacy = false;
+function showPrivacy(on) {
+  privacy = on;
+  $('privacy').setAttribute('aria-pressed', on);
+}
+$('privacy').addEventListener('click', () => send('SetPrivacy', { on: !privacy }));
 
 function sendFit() {
   const [w, h] = fitted ? fitSize(view.full) : [0, 0];

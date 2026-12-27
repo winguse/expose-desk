@@ -9,6 +9,7 @@ use crate::{
     input::Input,
     media::{Gate, Stream},
     power::Awake,
+    privacy,
     proto::*,
     tunnel::{self, TunnelState},
 };
@@ -338,7 +339,13 @@ async fn exchange(
         }
         tokio::select! {
             biased;
-            _ = tick.tick() => desktop.tick(),
+            _ = tick.tick() => {
+                if desktop.exits != privacy::exits() {
+                    desktop.left = true;
+                    return CLOSE_BY_HOST;
+                }
+                desktop.tick()
+            }
             sent = ws_tx.flush(), if sending => {
                 if sent.is_err() {
                     return CLOSE_NORMAL;
@@ -388,8 +395,11 @@ struct Desktop<'a> {
     late: mpsc::Sender<HostMsg>,
     /// The viewer used FitDisplay or VirtualDisplayAdd.
     changed_displays: bool,
-    /// The viewer closed the session.
+    /// The viewer closed the session, or a person at the Mac did.
     left: bool,
+    /// What the viewer knows. It starts with "off".
+    privacy: bool,
+    exits: u32,
     list_displays: fn() -> Vec<Display>,
     displays: Vec<Display>,
     next_ping: u64,
@@ -413,6 +423,8 @@ impl Desktop<'_> {
             late: files,
             changed_displays: false,
             left: false,
+            privacy: false,
+            exits: privacy::exits(),
             list_displays,
             displays: Vec::new(),
             next_ping: 0,
@@ -452,6 +464,10 @@ impl Desktop<'_> {
 
     fn tick(&mut self) {
         self.update_displays();
+        let on = privacy::is_on();
+        if std::mem::replace(&mut self.privacy, on) != on {
+            self.send(HostMsg::Privacy { on });
+        }
         if let Some(stream) = &self.stream {
             let skipped = self.gate.skipped.swap(0, Relaxed) > 0;
             if let Some(kbps) = self.rate.adjust(skipped) {
@@ -515,6 +531,15 @@ impl Desktop<'_> {
                 let out = self.late.clone();
                 spawn_blocking(move || {
                     if let Err(text) = display::add_virtual(w, h, fps, hidpi) {
+                        let code = NOTICE_ERROR;
+                        let _ = out.blocking_send(HostMsg::Notice { code, text });
+                    }
+                });
+            }
+            ViewerMsg::Privacy { on } => {
+                let out = self.late.clone();
+                spawn_blocking(move || {
+                    if let Err(text) = privacy::set(on) {
                         let code = NOTICE_ERROR;
                         let _ = out.blocking_send(HostMsg::Notice { code, text });
                     }

@@ -10,6 +10,7 @@ pub mod http;
 pub mod input;
 pub mod media;
 pub mod power;
+pub mod privacy;
 pub mod proto;
 pub mod session;
 pub mod tunnel;

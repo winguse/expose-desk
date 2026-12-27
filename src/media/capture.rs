@@ -6,6 +6,7 @@
 use super::{audio, video, Gate};
 use crate::{
     display::pixel_size,
+    privacy,
     proto::{HostMsg, StreamRequest, AUDIO_OPUS, CODEC_H264, NOTICE_ERROR, NOTICE_INFO},
 };
 use block2::RcBlock;
@@ -49,6 +50,8 @@ struct Target {
     display: u32,
     w: u16,
     h: u16,
+    /// The windows of this app are not captured, because they cover the screen.
+    privacy: bool,
 }
 
 pub struct Engine {
@@ -229,7 +232,12 @@ impl Engine {
         [self.request.display, main].into_iter().find_map(|id| {
             let display = if id == 0 { main } else { id };
             let (w, h) = fit(pixel_size(display)?, max);
-            Some(Target { display, w, h })
+            Some(Target {
+                display,
+                w,
+                h,
+                privacy: privacy::is_on(),
+            })
         })
     }
 
@@ -270,9 +278,18 @@ impl Engine {
                 .iter()
                 .find(|d| d.displayID() == target.display)
                 .ok_or("The display is not available")?;
-            let filter = SCContentFilter::initWithDisplay_excludingWindows(
+            let own: Vec<_> = content
+                .applications()
+                .iter()
+                .filter(|a| target.privacy && a.processID() == std::process::id() as i32)
+                .collect();
+            if target.privacy && own.is_empty() {
+                return Err("macOS cannot hide the privacy screen from the viewer".into());
+            }
+            let filter = SCContentFilter::initWithDisplay_excludingApplications_exceptingWindows(
                 SCContentFilter::alloc(),
                 &display,
+                &NSArray::from_retained_slice(&own),
                 &NSArray::new(),
             );
             let config = SCStreamConfiguration::new();
@@ -359,7 +376,7 @@ impl Engine {
     fn encoder(self: &Arc<Self>, target: Target) -> Result<video::Encoder, String> {
         let codec = video::pick_codec(self.request.codecs);
         let fps = self.fps();
-        let Target { display, w, h } = target;
+        let Target { display, w, h, .. } = target;
         let engine = Arc::downgrade(self);
         let output = move |result| {
             let Some(engine) = engine.upgrade() else {
@@ -651,6 +668,7 @@ mod tests {
             display: 1,
             w: 640,
             h: 360,
+            privacy: false,
         });
         engine.state().encoder = Some(encoder.unwrap());
         (engine, messages)
