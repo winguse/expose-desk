@@ -68,9 +68,32 @@
           </select>
         </label>
         <label><input id="swap" type="checkbox" data-save> Ctrl key acts as Cmd</label>
-        <label><input id="trackpad" type="checkbox" data-save> Touch works as a trackpad</label>
         <label><input type="checkbox" data-remember> Remember the password on this device</label>
         <small>Anyone who can use this device can then control the Mac.</small>
+        <fieldset id="touch">
+          <legend>Touch</legend>
+          <label>Scroll speed
+            <select id="scroll-speed" data-save>
+              <option value="1">Slow</option>
+              <option value="3" selected>Normal</option>
+              <option value="6">Fast</option>
+              <option value="12">Very fast</option>
+            </select>
+          </label>
+          <label><input id="trackpad" type="checkbox" data-save> Touch works as a trackpad</label>
+          <dl>
+            <dt>Tap</dt><dd>Click</dd>
+            <dt>Tap with 2 fingers, or hold</dt><dd>Right click</dd>
+            <dt>Tap, then touch and move</dt><dd>Drag</dd>
+            <dt>Hold, then move</dt><dd>Drag</dd>
+            <dt>Move 2 fingers</dt><dd>Scroll</dd>
+            <dt>Pinch</dt><dd>Zoom</dd>
+            <dt>Tap with 3 fingers</dt><dd>Keyboard on or off</dd>
+            <dt>Swipe up with 3 fingers</dt><dd>Mission Control</dd>
+            <dt>Swipe down with 3 fingers</dt><dd>Windows of the app</dd>
+            <dt>Swipe left or right with 3 fingers</dt><dd>Next or previous space</dd>
+          </dl>
+        </fieldset>
         <fieldset>
           <legend>Virtual display</legend>
           <label>Size

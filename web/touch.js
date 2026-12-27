@@ -1,8 +1,11 @@
-// Touch gestures: tap = click, long press or two-finger tap = right click, long press and move = drag,
-// one finger = move the pointer, two fingers = scroll (x or y) or pinch zoom.
+// Touch gestures: tap = click, long press or two-finger tap = right click, one finger = move the pointer,
+// long press and move = drag, tap then touch and move = drag, two fingers = scroll (x or y) or pinch zoom,
+// three fingers = tap or swipe, app.js selects the action. index.html has the list for the user.
 
 const SLOP = 8; // pixels before a touch becomes a movement
 const PINCH = 24;
+const SWIPE = 40;
+const LANDING = 150; // ms for three fingers to arrive, also if the first ones move already
 const LONG_PRESS = 450;
 const DOUBLE_TAP = 350;
 const MAX_SPEED = 3; // trackpad: slow movements are exact, fast ones go further
@@ -10,14 +13,19 @@ const FRAME = 16;
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const measure = ([a, b]) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: distance(a, b) });
+const middle = ([a, b, c]) => ({ x: (a.x + b.x + c.x) / 3, y: (a.y + b.y + c.y) / 3 });
 
 export class Touch {
   trackpad = false; // false: the pointer goes to the finger
+  scrollSpeed = 1;
   cursor = [0.5, 0.5];
   #view;
   #input;
   #redraw;
-  #state = 'idle'; // press, armed, move, drag, two, scroll, pinch, done
+  #three;
+  #state = 'idle'; // press, armed, move, drag, two, scroll, pinch, three, done
+  #began; // time of the first finger
+  #again; // this touch comes directly after a tap at the same place
   #start;
   #last;
   #timer;
@@ -26,10 +34,12 @@ export class Touch {
   #time;
   #tap = { time: -DOUBLE_TAP, x: 0, y: 0, clicks: 0 };
 
-  constructor(view, input, redraw) {
+  /** `three` gets 'tap', 'up', 'down', 'left' or 'right' for three fingers. */
+  constructor(view, input, redraw, three) {
     this.#view = view;
     this.#input = input;
     this.#redraw = redraw;
+    this.#three = three;
   }
 
   attach(stage) {
@@ -52,9 +62,12 @@ export class Touch {
   start(points) {
     clearTimeout(this.#timer);
     if (this.#state === 'drag') return;
+    const now = performance.now();
+    if (this.#state === 'idle') this.#began = now;
     if (points.length === 1) {
       this.#state = 'press';
       this.#start = this.#last = points[0];
+      this.#again = now - this.#tap.time < DOUBLE_TAP && distance(this.#start, this.#tap) < 30;
       this.#timer = setTimeout(() => {
         this.#state = 'armed';
         globalThis.navigator?.vibrate?.(10);
@@ -62,6 +75,12 @@ export class Touch {
     } else if (points.length === 2 && this.#state !== 'done') {
       this.#state = 'two';
       this.#start = this.#last = measure(points);
+    } else if (
+      points.length === 3 &&
+      (['idle', 'press', 'two'].includes(this.#state) || (this.#state !== 'done' && now - this.#began < LANDING))
+    ) {
+      this.#state = 'three';
+      this.#start = middle(points);
     } else this.#state = 'done';
   }
 
@@ -70,7 +89,7 @@ export class Touch {
     if (this.#state === 'press' || this.#state === 'armed') {
       if (distance(p, this.#start) < SLOP) return;
       clearTimeout(this.#timer);
-      const drag = this.#state === 'armed';
+      const drag = this.#state === 'armed' || this.#again;
       this.#state = drag ? 'drag' : 'move';
       if (drag) this.#input.button(0, true, 1, this.#target(this.#start));
     }
@@ -88,6 +107,14 @@ export class Touch {
       }
       this.#last = p;
       this.#input.move(this.#target(p));
+      return;
+    }
+    if (this.#state === 'three') {
+      const m = middle(points);
+      const [dx, dy] = [m.x - this.#start.x, m.y - this.#start.y];
+      if (Math.hypot(dx, dy) < SWIPE) return;
+      this.#state = 'done';
+      this.#three(Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'up' : 'down');
       return;
     }
     if (points.length < 2) return;
@@ -121,6 +148,7 @@ export class Touch {
     if (this.#state === 'press') this.#click(0);
     else if (this.#state === 'armed') this.#click(2);
     else if (this.#state === 'two') this.#click(2);
+    else if (this.#state === 'three') this.#three('tap');
     else if (this.#state === 'drag') this.#input.button(0, false, 1, this.#target(this.#last));
     else if (this.#state === 'scroll' && performance.now() - this.#time < 50) this.#glide();
     this.#state = points.length ? 'done' : 'idle';
@@ -133,6 +161,7 @@ export class Touch {
   }
 
   #scroll(d) {
+    d *= this.scrollSpeed;
     if (this.#axis === 'x') this.#input.scroll(d, 0);
     else this.#input.scroll(0, d);
   }
@@ -153,8 +182,7 @@ export class Touch {
   #click(button) {
     const time = performance.now();
     const { x, y } = this.#start;
-    const again = button === 0 && time - this.#tap.time < DOUBLE_TAP && distance(this.#start, this.#tap) < 30;
-    const clicks = again ? this.#tap.clicks + 1 : 1;
+    const clicks = button === 0 && this.#again ? this.#tap.clicks + 1 : 1;
     this.#tap = { time: button === 0 ? time : -DOUBLE_TAP, x, y, clicks };
     const target = this.#target(this.#start);
     this.#input.button(button, true, clicks, target);

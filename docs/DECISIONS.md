@@ -35,6 +35,7 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 29 | The QR code contains a one-time code that is valid for 30 seconds | Owner request. A photo of the screen must not give permanent access. |
 | 30 | The password page can scan the QR code | Owner request. A home screen app does not get the link from the camera app of the phone. |
 | 31 | WebAssembly only for the QR code reader (`rqrr`) | Owner request: WebAssembly where it helps. Measured: the browser already decrypts (0.02 ms for a frame), decodes and draws with native code, and the JS for a frame takes less than 0.001 ms. WebAssembly would only add copies. |
+| 32 | Scroll speed setting for touch (normal = 3 times the finger), and gestures as on a Mac trackpad | Owner request. The settings page lists the gestures. |
 
 ## Known risks
 

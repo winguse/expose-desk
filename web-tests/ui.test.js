@@ -75,7 +75,7 @@ test('touch gestures', () => {
     move: ([x, y]) => calls.push(['move', x, y]),
     scroll: (x, y) => calls.push(['scroll', x, y]),
   };
-  const touch = new Touch(view, input, () => {});
+  const touch = new Touch(view, input, () => {}, (gesture) => calls.push([gesture]));
   const take = () => calls.splice(0);
   const p = (x, y) => ({ x, y });
 
@@ -120,6 +120,43 @@ test('touch gestures', () => {
   assert.equal(view.zoom, 2);
   assert.deepEqual(take(), []);
   view.zoomAt(0, 0, 0.1);
+
+  // Tap, then touch and move: drag. The first tap is a normal click.
+  touch.start([p(300, 300)]);
+  touch.end([]);
+  touch.start([p(300, 300)]);
+  touch.move([p(400, 300)]);
+  touch.end([]);
+  assert.deepEqual(take(), [
+    ['down', 0, 1, 0.3, 0.3], ['up', 0, 1, 0.3, 0.3],
+    ['down', 0, 1, 0.3, 0.3], ['move', 0.4, 0.3], ['up', 0, 1, 0.4, 0.3],
+  ]);
+
+  // The fingers arrive and leave one after the other.
+  const three = (dx, dy, early = 0) => {
+    const at = (x, y) => [p(300 + x, 500 + y), p(400 + x, 500 + y), p(500 + x, 500 + y)];
+    touch.start(at(0, 0).slice(0, 1));
+    touch.start(at(0, 0).slice(0, 2));
+    if (early) touch.move(at(0, early).slice(0, 2));
+    touch.start(at(0, early));
+    for (const part of [0.5, 1, 2]) touch.move(at(dx * part, early + dy * part));
+    touch.end(at(dx, dy).slice(0, 2));
+    touch.end(at(dx, dy).slice(0, 1));
+    touch.end([]);
+    return take();
+  };
+  assert.deepEqual(three(0, 0), [['tap']]);
+  assert.deepEqual(three(5, -60), [['up']]);
+  assert.deepEqual(three(5, 60), [['down']]);
+  assert.deepEqual(three(-60, 5), [['left']]);
+  assert.deepEqual(three(60, 5), [['right']]);
+  assert.deepEqual(three(0, -60, -10), [['scroll', 0, 10], ['up']]); // two fingers moved before the third came
+
+  touch.scrollSpeed = 6;
+  touch.start([p(100, 100), p(200, 100)]);
+  touch.move([p(100, 80), p(200, 80)]);
+  touch.cancel();
+  assert.deepEqual(take(), [['scroll', 0, 120]]);
 
   touch.trackpad = true;
   touch.cursor = [0.5, 0.5];

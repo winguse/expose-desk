@@ -75,6 +75,8 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
 #settings label:has(select) { display: flex; align-items: center; gap: 8px; }
 #settings select { flex: 1; min-width: 0; text-overflow: ellipsis; }
 #settings fieldset { min-width: 0; }
+#settings dl { margin: 0; display: grid; grid-template-columns: auto auto; justify-content: start; gap: 4px 16px; font-size: 13px; }
+#settings dd { margin: 0; opacity: .7; }
 .panel small { opacity: .7; margin-top: -6px; }
 .shortcuts { grid-template-columns: 1fr 1fr; }
 .shortcuts h2 { grid-column: 1 / -1; }

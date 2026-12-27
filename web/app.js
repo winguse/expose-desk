@@ -364,7 +364,14 @@ const audio = new Audio(() => {
 
 const input = new Input(send, { busy: () => buffered() > 64 << 10, paste: toMac, sticky: showSticky });
 input.attach($('stage'), $('sink'), view);
-const touch = new Touch(view, input, () => (touch.trackpad ? moved() : draw()));
+// The same directions as on a Mac trackpad: the spaces move with the fingers.
+const SWIPES = { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowRight', right: 'ArrowLeft' };
+const touch = new Touch(
+  view,
+  input,
+  () => (touch.trackpad ? moved() : draw()),
+  (gesture) => (gesture === 'tap' ? toggleKeys(!input.soft) : input.shortcut('ControlLeft', SWIPES[gesture])),
+);
 touch.attach($('stage'));
 
 const files = new Files(send, buffered, {
@@ -642,6 +649,7 @@ for (const el of document.querySelectorAll('[data-remember]')) {
 $('swap').checked = !/Mac|iPhone|iPad/.test(navigator.platform);
 $('hidpi').checked = devicePixelRatio > 1;
 $('trackpad').checked = coarse;
+$('touch').hidden = !navigator.maxTouchPoints;
 for (const el of document.querySelectorAll('[data-save]')) {
   const key = 'expose-desk ' + el.id;
   const field = el.type === 'checkbox' ? 'checked' : 'value';
@@ -650,6 +658,7 @@ for (const el of document.querySelectorAll('[data-save]')) {
   const apply = () => {
     input.swap = $('swap').checked;
     touch.trackpad = $('trackpad').checked;
+    touch.scrollSpeed = Number($('scroll-speed').value);
   };
   apply();
   el.addEventListener('change', () => {
