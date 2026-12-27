@@ -442,7 +442,8 @@ impl Delegate {
             self.ivars().snapshot.borrow().values.is_some() && self.value("server").is_empty();
         let snapshot = self.ivars().snapshot.borrow();
         let viewer = snapshot.viewer();
-        let (symbol, color, status, detail) = match snapshot.status.map(|s| s.tunnel) {
+        let tunnel = snapshot.status.map(|s| s.tunnel);
+        let (symbol, color, status, detail) = match tunnel {
             _ if viewer => (
                 "eye.fill",
                 NSColor::systemBlueColor(),
@@ -479,12 +480,13 @@ impl Delegate {
         ui.menu_status.setTitle(&status);
         ui.menu_disconnect.setEnabled(viewer);
         if let Some(button) = self.ivars().item.get().and_then(|i| i.button(self.mtm())) {
+            button.setAppearsDisabled(!viewer && tunnel != Some(TunnelState::Online));
             let mut flash = self.ivars().flash.borrow_mut();
             if !viewer {
                 if let Some(timer) = flash.take() {
                     timer.invalidate();
                 }
-                button.setImage(Some(&menu_image(Some(symbol), true, 17.0)));
+                button.setImage(Some(&menu_image(tunnel.is_some(), 17.0)));
             } else if flash.is_none() {
                 *flash = Some(flash_pointer(button.clone()));
             }
@@ -843,7 +845,7 @@ fn symbol_image(name: &str, size: f64) -> Option<Retained<NSImage>> {
 
 /// Shows the app icon with and without its pointer, until the timer is invalidated.
 fn flash_pointer(button: Retained<NSStatusBarButton>) -> Retained<NSTimer> {
-    let images = [true, false].map(|pointer| menu_image(None, pointer, 17.0));
+    let images = [true, false].map(|pointer| menu_image(pointer, 17.0));
     button.setImage(Some(&images[0]));
     let shown = Cell::new(0);
     let change = RcBlock::new(move |_: NonNull<NSTimer>| {
@@ -854,18 +856,14 @@ fn flash_pointer(button: Retained<NSStatusBarButton>) -> Retained<NSTimer> {
     unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(FLASH, true, &change) }
 }
 
-/// The shape of the app icon, and the symbol of the state to its right.
-fn menu_image(symbol: Option<&str>, with_pointer: bool, height: f64) -> Retained<NSImage> {
+/// The shape of the app icon.
+fn menu_image(with_pointer: bool, height: f64) -> Retained<NSImage> {
     // Position and size of the shape in packaging/icon.svg.
     const LEFT: f64 = 234.0;
     const TOP: f64 = 222.0;
     const WIDTH: f64 = 556.0;
     const HEIGHT: f64 = 614.0;
     let scale = height / HEIGHT;
-    let state = symbol.and_then(|s| symbol_image(s, height * 0.65));
-    let state_size = state.as_ref().map_or(NSSize::ZERO, |s| s.size());
-    let gap = if state.is_some() { height * 0.2 } else { 0.0 };
-    let state_x = WIDTH * scale + gap;
     let draw = RcBlock::new(move |_: NSRect| {
         let at = |x: f64, y: f64| NSPoint::new((x - LEFT) * scale, (y - TOP) * scale);
         NSColor::blackColor().set();
@@ -897,23 +895,9 @@ fn menu_image(symbol: Option<&str>, with_pointer: bool, height: f64) -> Retained
         if with_pointer {
             pointer.fill();
         }
-        if let Some(state) = &state {
-            let origin = NSPoint::new(state_x, (height - state_size.height) / 2.0);
-            // SAFETY: there are no hints.
-            unsafe {
-                state.drawInRect_fromRect_operation_fraction_respectFlipped_hints(
-                    NSRect::new(origin, state_size),
-                    NSRect::ZERO,
-                    NSCompositingOperation::SourceOver,
-                    1.0,
-                    true,
-                    None,
-                )
-            };
-        }
         Bool::YES
     });
-    let size = NSSize::new(state_x + state_size.width, height);
+    let size = NSSize::new(WIDTH * scale, height);
     let image = NSImage::imageWithSize_flipped_drawingHandler(size, true, &draw);
     // macOS gives a template image the correct color in light and dark menu bars.
     image.setTemplate(true);

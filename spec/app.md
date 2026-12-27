@@ -64,14 +64,14 @@ Text that the user copies from a field, and the link from **Copy**, have the con
 
 ## Menu bar
 
-The item always shows the shape of the app icon. Without a viewer, a symbol to its right has a different shape for each state. With a viewer there is no symbol, and the pointer in the icon flashes. The tooltip and accessibility label contain the state.
+The item is one icon, the shape of the app icon. Its look shows the state. The tooltip and accessibility label contain the state.
 
-| State | Symbol |
+| State | Icon |
 |---|---|
-| Stopped, Server not set | warning triangle |
-| Connecting | three dots in a circle |
-| Online, no viewer | display |
-| Viewer connected | none, the pointer flashes |
+| Stopped, Server not set | dimmed, without the pointer |
+| Connecting | dimmed |
+| Online, no viewer | normal |
+| Viewer connected | the pointer flashes |
 
 The menu has the state, Copy Link, Disconnect Viewer (enabled only with a viewer), Open Window and Quit.
 Closing the window does not stop the app.

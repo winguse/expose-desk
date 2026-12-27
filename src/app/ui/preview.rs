@@ -10,14 +10,8 @@ const LINK: &str = "https://desk.example.com/#q7Rk2mZx9LpT4vWcY1sNfA";
 /// Must run on the main thread.
 pub fn render(dir: &Path) {
     let mtm = MainThreadMarker::new().expect("main thread");
-    for (name, symbol, pointer) in [
-        ("stopped", Some(STOPPED), true),
-        ("connecting", Some("ellipsis.circle"), true),
-        ("online", Some("display"), true),
-        ("viewer-1", None, true),
-        ("viewer-2", None, false),
-    ] {
-        let tiff = menu_image(symbol, pointer, 68.0).TIFFRepresentation();
+    for (name, pointer) in [("full", true), ("arch", false)] {
+        let tiff = menu_image(pointer, 68.0).TIFFRepresentation();
         std::fs::write(
             dir.join(format!("menu-{name}.tiff")),
             tiff.expect("TIFF").to_vec(),
