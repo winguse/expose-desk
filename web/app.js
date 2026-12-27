@@ -542,6 +542,7 @@ let privacy = false;
 function showPrivacy(on) {
   privacy = on;
   $('privacy').setAttribute('aria-pressed', on);
+  $('pointer').classList.toggle('always', on && coarse); // the video has no pointer then
 }
 $('privacy').addEventListener('click', () => send('SetPrivacy', { on: !privacy }));
 

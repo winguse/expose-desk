@@ -36,6 +36,7 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 30 | The password page can scan the QR code | Owner request. A home screen app does not get the link from the camera app of the phone. |
 | 31 | WebAssembly only for the QR code reader (`rqrr`) | Owner request: WebAssembly where it helps. Measured: the browser already decrypts (0.02 ms for a frame), decodes and draws with native code, and the JS for a frame takes less than 0.001 ms. WebAssembly would only add copies. |
 | 32 | Scroll speed setting for touch (normal = 3 times the finger), and gestures as on a Mac trackpad | Owner request. The settings page lists the gestures. |
+| 33 | *(technical)* The privacy screen hides the pointer with a private window server property | The pointer is above all windows, and only the active app can hide it with the public function alone. A hidden pointer is not in the capture, so the viewer draws its own. |
 
 ## Known risks
 

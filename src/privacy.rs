@@ -110,6 +110,7 @@ fn run(lock: LockFunction, started: mpsc::Sender<Result<(), String>>) {
 
     // The Mac must not lock itself, or the viewer could not use it again.
     let _awake = Awake::start();
+    let mut pointer = Pointer::new();
     let mut backlight = Backlight::new();
     let mut screens = screens();
     cover(screens.clone());
@@ -118,6 +119,7 @@ fn run(lock: LockFunction, started: mpsc::Sender<Result<(), String>>) {
     let mut shown = None;
     while is_on() {
         CFRunLoop::run_in_mode(mode, POLL, false);
+        pointer.hide();
         let left = tap.escape_since.get().map(|t| seconds_left(t.elapsed()));
         let text = (tap.touched.get().elapsed() < SHOW).then(|| (message(left), place()));
         if text.is_some() {
@@ -151,6 +153,7 @@ fn run(lock: LockFunction, started: mpsc::Sender<Result<(), String>>) {
         }
     }
     port.invalidate();
+    drop(pointer);
     display::want_dark(false);
     display::apply_dark();
     backlight.restore();
@@ -230,6 +233,59 @@ fn lock_function() -> Option<LockFunction> {
     )?;
     // SAFETY: the function has no arguments and returns an int.
     Some(unsafe { std::mem::transmute::<NonNull<c_void>, LockFunction>(f) })
+}
+
+/// Hides the pointer, which is above all windows, also above the cover. macOS then does not capture
+/// it, so the viewer draws its own.
+struct Pointer {
+    hidden: u32,
+}
+
+impl Pointer {
+    fn new() -> Pointer {
+        // Without this property, only the active app can hide the pointer.
+        let library = c"/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight";
+        let connection = private_function(library, c"SLSMainConnectionID");
+        let set = private_function(library, c"SLSSetConnectionProperty");
+        if let Some((connection, set)) = connection.zip(set) {
+            // SAFETY: the types are those of the functions, and the objects live during the call.
+            unsafe {
+                let connection = std::mem::transmute::<
+                    NonNull<c_void>,
+                    unsafe extern "C" fn() -> c_int,
+                >(connection)();
+                std::mem::transmute::<
+                    NonNull<c_void>,
+                    unsafe extern "C" fn(c_int, c_int, &CFString, &CFBoolean) -> c_int,
+                >(set)(
+                    connection,
+                    connection,
+                    &CFString::from_static_str("SetsCursorInBackground"),
+                    CFBoolean::new(true),
+                );
+            }
+        }
+        let mut pointer = Pointer { hidden: 0 };
+        pointer.hide();
+        pointer
+    }
+
+    /// Does it again if macOS shows the pointer, for example after a change of the displays.
+    #[allow(deprecated)] // there is no other function to know it
+    fn hide(&mut self) {
+        if CGCursorIsVisible() && CGDisplayHideCursor(CGMainDisplayID()) == CGError::Success {
+            self.hidden += 1;
+        }
+    }
+}
+
+impl Drop for Pointer {
+    /// macOS counts the calls.
+    fn drop(&mut self) {
+        for _ in 0..self.hidden {
+            CGDisplayShowCursor(CGMainDisplayID());
+        }
+    }
 }
 
 type GetBrightness = unsafe extern "C" fn(u32, *mut f32) -> c_int;
@@ -502,6 +558,31 @@ mod tests {
         for ((_, new), (_, old)) in backlight.read().iter().zip(&before) {
             assert!((new - old).abs() < 0.02, "{new} {old}");
         }
+    }
+
+    /// Hides the real pointer for a moment, and moves it by one point.
+    #[test]
+    #[ignore = "changes the real pointer"]
+    #[allow(deprecated)]
+    fn hides_the_pointer_while_it_moves() {
+        let sleep = || thread::sleep(Duration::from_millis(200));
+        assert!(CGCursorIsVisible());
+        let mut pointer = Pointer::new();
+        let at = CGEvent::location(CGEvent::new(None).as_deref());
+        for x in [at.x + 1.0, at.x] {
+            sleep();
+            let to = CGPoint { x, y: at.y };
+            let (kind, button) = (CGEventType::MouseMoved, CGMouseButton::Left);
+            let event = CGEvent::new_mouse_event(None, kind, to, button);
+            CGEvent::post(CGEventTapLocation::HIDEventTap, event.as_deref());
+            sleep();
+            assert!(!CGCursorIsVisible());
+            pointer.hide();
+        }
+        println!("calls: {}", pointer.hidden);
+        drop(pointer);
+        sleep();
+        assert!(CGCursorIsVisible());
     }
 
     /// Finds the function, but does not call it.

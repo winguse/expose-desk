@@ -178,8 +178,6 @@ impl Input {
     /// Posts with the held modifiers, for example for Command-click.
     fn post(&self, event: CFRetained<CGEvent>) {
         CGEvent::set_flags(Some(&event), self.flags());
-        let field = CGEventField::EventSourceUserData;
-        CGEvent::set_integer_value_field(Some(&event), field, privacy::MARK);
         post(event);
     }
 }
@@ -271,8 +269,15 @@ fn press(key: u16, units: &[u16]) {
     }
 }
 
-#[cfg(not(test))]
+/// All events of the viewer go through here, so that the privacy screen lets them pass.
 fn post(event: CFRetained<CGEvent>) {
+    let field = CGEventField::EventSourceUserData;
+    CGEvent::set_integer_value_field(Some(&event), field, privacy::MARK);
+    send(event);
+}
+
+#[cfg(not(test))]
+fn send(event: CFRetained<CGEvent>) {
     CGEvent::post(
         objc2_core_graphics::CGEventTapLocation::HIDEventTap,
         Some(&event),
@@ -281,7 +286,7 @@ fn post(event: CFRetained<CGEvent>) {
 
 /// Unit tests must never control the real desktop.
 #[cfg(test)]
-fn post(event: CFRetained<CGEvent>) {
+fn send(event: CFRetained<CGEvent>) {
     tests::POSTED.with_borrow_mut(|p| p.push(event));
 }
 
@@ -455,6 +460,21 @@ mod tests {
             kinds,
             [CGEventType::LeftMouseDown, CGEventType::LeftMouseUp]
         );
+    }
+
+    #[test]
+    fn privacy_screen_lets_all_input_pass() {
+        let mut i = input();
+        press_key(&mut i, 0x37, true);
+        press_key(&mut i, 0x08, true);
+        i.handle(&ViewerMsg::Text("a\n".into()));
+        i.handle(&ViewerMsg::PointerMove { x: 1, y: 1 });
+        i.handle(&ViewerMsg::Scroll { dx: 0, dy: 1 });
+        i.handle(&ViewerMsg::ReleaseAll);
+        let e = posted();
+        assert_eq!(e.len(), 10);
+        let mark = CGEventField::EventSourceUserData;
+        assert!(e.iter().all(|e| field(e, mark) == privacy::MARK));
     }
 
     #[test]
