@@ -161,6 +161,14 @@ pub enum HostMsg {
         on: bool,
     },
     Windows(Vec<Window>),
+    /// Size and hot spot in points. The image has 2 pixels for each point.
+    Cursor {
+        w: u16,
+        h: u16,
+        x: u16,
+        y: u16,
+        png: Vec<u8>,
+    },
     /// The active window is on this display now.
     ActiveDisplay {
         display: u32,
@@ -347,6 +355,14 @@ impl HostMsg {
                 }
                 out
             }
+            HostMsg::Cursor { w, h, x, y, png } => put!(
+                0x8A,
+                w.to_be_bytes(),
+                h.to_be_bytes(),
+                x.to_be_bytes(),
+                y.to_be_bytes(),
+                png
+            ),
             HostMsg::ActiveDisplay { display } => put!(0x89, display.to_be_bytes()),
             HostMsg::AppIcon { app, name, png } => {
                 let mut out = put!(0x88, app.to_be_bytes());
@@ -483,6 +499,11 @@ mod tests {
         assert_eq!(
             HostMsg::ActiveDisplay { display: 3 }.encode(),
             [0x89, 0, 0, 0, 3]
+        );
+        let (w, h, x, y, png) = (32, 33, 4, 5, vec![7]);
+        assert_eq!(
+            HostMsg::Cursor { w, h, x, y, png }.encode(),
+            [0x8A, 0, 32, 0, 33, 0, 4, 0, 5, 7]
         );
     }
 

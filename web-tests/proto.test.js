@@ -22,6 +22,7 @@ test('same vectors as src/proto.rs', () => {
   });
   assert.deepEqual(decode(bytes(0x88, 0, 0, 0, 2, 1, 65, 7, 8)), { type: 'AppIcon', app: 2, name: 'A', png: bytes(7, 8) });
   assert.deepEqual(decode(bytes(0x89, 0, 0, 0, 3)), { type: 'ActiveDisplay', display: 3 });
+  assert.deepEqual(decode(bytes(0x8a, 0, 32, 0, 33, 0, 4, 0, 5, 7)), { type: 'Cursor', w: 32, h: 33, x: 4, y: 5, png: bytes(7) });
   assert.deepEqual([...encode('WatchWindows', { mode: 2 })], [0x54, 2]);
   assert.deepEqual([...encode('SetPrivacy', { on: true })], [0x53, 1]);
   assert.equal(decode(bytes(0x7f, 1, 2)), null);

@@ -4,6 +4,7 @@ pub mod clipboard;
 pub mod config;
 pub mod control;
 pub mod crypto;
+pub mod cursor;
 pub mod display;
 pub mod files;
 pub mod http;

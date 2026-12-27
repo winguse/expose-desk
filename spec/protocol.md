@@ -83,10 +83,11 @@ Plaintext = `type u8` + body.
 | `0x87` | Windows | `count u8`, then for each: `id u32`, `app u32`, `front u8`, `title_len u8`, `title` |
 | `0x88` | AppIcon | `app u32`, `name_len u8`, `name`, then a PNG image. Sent one time for each app, before the first `Windows` that contains it. |
 | `0x89` | ActiveDisplay | `display u32`. Sent when a different window becomes active and it is not on the streamed display. The viewer then changes to this display. |
+| `0x8A` | Cursor | `w u16`, `h u16`, `x u16`, `y u16`, then a PNG image with 2 × 2 pixels for each point. Size and hot spot of the Mac pointer, in points. Sent after each change while the privacy screen is on. |
 | `0x8F` | Notice | `code u8`, then text to show. Codes: 1 information, 2 error, 3 permission missing. |
 
 - After login, the host sends one Notice with code 3 for each missing permission (Screen Recording, Accessibility).
-- The video contains the Mac pointer.
+- The video contains the Mac pointer, but not while the privacy screen is on. Then the viewer draws the image from `Cursor`.
 - While `audio` in StreamRequest is on, the host mutes the sound output of the Mac. The capture is not affected. The sound comes back when the viewer turns the audio off or the session ends. If the output has no mute (most monitors), the host sends a Notice.
 - AudioConfig decoder data: empty for Opus (mono or stereo, one raw packet in each AudioFrame), AudioSpecificConfig for AAC-LC.
 - `Windows` has the visible windows with their middle on the streamed display or on any display, not the minimized ones or those in other spaces. The order does not change with the focus. The host looks for changes each 0.5 s.

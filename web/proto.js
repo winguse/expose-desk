@@ -41,6 +41,7 @@ const SPEC = {
   Windows: [0x87, 'list windows'],
   AppIcon: [0x88, 'app u32 name short png bytes'],
   ActiveDisplay: [0x89, 'display u32'],
+  Cursor: [0x8a, 'w u16 h u16 x u16 y u16 png bytes'],
   Notice: [0x8f, 'code u8 text text'],
 };
 

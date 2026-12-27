@@ -1,20 +1,20 @@
 //! The windows on one display, for the app strip of the viewer.
 
 use crate::{
+    cursor::{self, Cursor},
     display,
-    privacy::private_function,
+    privacy::{self, private_function},
     proto::{HostMsg, Window},
 };
-use objc2::{rc::autoreleasepool, AnyThread};
+use objc2::rc::autoreleasepool;
 use objc2_app_kit::*;
 use objc2_application_services::{AXError, AXUIElement};
 use objc2_core_foundation::*;
 use objc2_core_graphics::*;
-use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize};
 use std::{
     collections::HashSet,
     ffi::c_void,
-    ptr::{null, null_mut, NonNull},
+    ptr::{null, NonNull},
     sync::{
         atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering::Relaxed},
         Arc,
@@ -24,9 +24,11 @@ use std::{
 };
 use tokio::sync::mpsc;
 
-const POLL: Duration = Duration::from_millis(500);
+const POLL: Duration = Duration::from_millis(50);
+/// The windows, in polls. The pointer changes more often.
+const WINDOWS: usize = 10;
 /// Pixels of each side of an icon.
-const ICON: isize = 96;
+const ICON: f64 = 96.0;
 /// Smaller ones are helpers of an app.
 const MIN_SIZE: f64 = 50.0;
 
@@ -41,8 +43,8 @@ pub struct Wanted {
     pub mode: AtomicU8,
 }
 
-/// Until it is dropped: sends the list after each change, and tells the viewer if a window on a
-/// different display becomes active.
+/// Until it is dropped: sends the list after each change, tells the viewer if a window on a
+/// different display becomes active, and sends the pointer while the privacy screen hides it.
 pub struct Watcher(Arc<AtomicBool>);
 
 impl Watcher {
@@ -51,10 +53,23 @@ impl Watcher {
         let stopped = stop.clone();
         thread::spawn(move || {
             let mut state = State::default();
-            while !stopped.load(Relaxed) {
+            let mut cursor = Cursor::new();
+            for poll in 0.. {
+                if stopped.load(Relaxed) {
+                    return;
+                }
                 let shown = wanted.display.load(Relaxed);
                 let mode = wanted.mode.load(Relaxed);
-                let messages = autoreleasepool(|_| state.update(all(), shown, mode));
+                let messages = autoreleasepool(|_| {
+                    let mut messages = Vec::new();
+                    if poll % WINDOWS == 0 {
+                        messages = state.update(all(), shown, mode);
+                    }
+                    if privacy::is_on() {
+                        messages.extend(cursor.update());
+                    }
+                    messages
+                });
                 for message in messages {
                     if out.blocking_send(message).is_err() {
                         return;
@@ -191,28 +206,10 @@ fn window(info: &Info, displays: &[(u32, CGRect)]) -> Option<(u32, Window)> {
 
 fn icon(pid: i32) -> Option<HostMsg> {
     let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
-    // SAFETY: with null planes, the object owns its memory. The other values agree with each other.
-    let bitmap = unsafe {
-        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
-            NSBitmapImageRep::alloc(), null_mut(), ICON, ICON, 8, 4, true, false, NSDeviceRGBColorSpace, 0, 0,
-        )
-    }?;
-    // The current context belongs to this thread.
-    NSGraphicsContext::setCurrentContext(Some(
-        &*NSGraphicsContext::graphicsContextWithBitmapImageRep(&bitmap)?,
-    ));
-    let size = NSSize::new(ICON as f64, ICON as f64);
-    app.icon()?
-        .drawInRect(NSRect::new(NSPoint::new(0.0, 0.0), size));
-    NSGraphicsContext::setCurrentContext(None);
-    // SAFETY: an empty dictionary has no wrong types.
-    let png = unsafe {
-        bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
-    }?;
     Some(HostMsg::AppIcon {
         app: pid,
         name: app.localizedName()?.to_string(),
-        png: png.to_vec(),
+        png: cursor::png(&*app.icon()?, ICON, ICON)?,
     })
 }
 

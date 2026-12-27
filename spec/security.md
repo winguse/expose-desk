@@ -32,7 +32,7 @@ The viewer can turn it on. It covers all screens of the Mac and blocks its keybo
 
 - It stays on after the viewer disconnects, until a viewer turns it off. While it is on, the Mac does not lock or sleep because it is idle.
 - A person at the Mac can hold Esc for 3 seconds. The cover shows a countdown. This disconnects the viewer and really locks the Mac. The privacy screen ends only when the Mac is locked.
-- The pointer of the Mac is hidden, also in the video. Touch devices show their own dot all the time instead.
+- The pointer of the Mac is hidden, also in the video. The viewer draws it instead, with the same shape.
 - The cover is fully black, and the backlight of the built-in display and of Apple displays is off. A touch of the keyboard or mouse shows the text and turns the backlight on for 10 seconds. The text moves, so that it cannot damage a screen. An external display goes to standby if it accepts this command over the video cable (DDC/CI). If it does not, it is off only while Fit screen replaces it.
 - If the app crashes, these displays can stay off. The brightness keys or the power button of the monitor turn them on.
 - A viewer can also use the lock screen of a locked Mac, and type the password there.

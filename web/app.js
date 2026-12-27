@@ -263,6 +263,10 @@ function receive(msg) {
       return showPrivacy(msg.on);
     case 'Notice':
       return toast(msg.text, msg.code === 1 ? 5000 : 12000);
+    case 'Cursor':
+      if (cursor) URL.revokeObjectURL(cursor.url);
+      cursor = { ...msg, url: URL.createObjectURL(new Blob([msg.png], { type: 'image/png' })) };
+      return showCursor();
     case 'AppIcon':
       return apps.icon(msg);
     case 'Windows':
@@ -590,7 +594,31 @@ let privacy = false;
 function showPrivacy(on) {
   privacy = on;
   $('privacy').setAttribute('aria-pressed', on);
-  $('pointer').classList.toggle('always', on && coarse); // the video has no pointer then
+  showCursor();
+}
+let cursor = null; // the Mac pointer as an image: { w, h, x, y, url }
+let touched = coarse; // the user moves the pointer with a finger, not with a mouse
+/** The video has no pointer while the privacy screen is on, so the page draws it. */
+function showCursor() {
+  const image = privacy && cursor;
+  const { classList, style } = $('pointer');
+  classList.toggle('always', privacy && touched);
+  classList.toggle('image', !!image);
+  const { w, h, x, y, url } = image || {};
+  Object.assign(
+    style,
+    image
+      ? { width: `${w}px`, height: `${h}px`, left: `${-x}px`, top: `${-y}px`, backgroundImage: `url("${url}")` }
+      : { width: '', height: '', left: '', top: '', backgroundImage: '' },
+  );
+  $('stage').style.cursor = image ? `image-set(url("${url}") 2x) ${x} ${y}, auto` : '';
+}
+for (const type of ['pointerdown', 'pointermove']) {
+  $('stage').addEventListener(type, (e) => {
+    if (touched === (e.pointerType === 'touch')) return;
+    touched = !touched;
+    showCursor();
+  });
 }
 $('privacy').addEventListener('click', () => send('SetPrivacy', { on: !privacy }));
 
