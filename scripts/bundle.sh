@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds dist/expose-desk.app. Signs with $SIGN_IDENTITY, or the certificate of cert.sh, or ad-hoc.
+# Builds dist/expose-desk.app. Signs with $SIGN_IDENTITY, or an Apple Development certificate, or the
+# certificate of cert.sh, or ad-hoc. Only with one from Apple, the Keychain does not ask after each build.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -15,6 +16,7 @@ sed "s/VERSION/$version/" packaging/Info.plist > "$app/Contents/Info.plist"
 cp packaging/AppIcon.icns "$app/Contents/Resources/"
 local="expose-desk local"
 security find-certificate -c "$local" >/dev/null 2>&1 || local=-
-codesign --force --options runtime --sign "${SIGN_IDENTITY:-$local}" "$app"
+apple=$(security find-identity -v -p codesigning | sed -n 's/.*"\(Apple Development: .*\)".*/\1/p' | head -1)
+codesign --force --options runtime --sign "${SIGN_IDENTITY:-${apple:-$local}}" "$app"
 
 echo "$app: binary $(stat -f %z "$app/Contents/MacOS/expose-desk") bytes"

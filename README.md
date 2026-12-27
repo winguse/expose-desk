@@ -32,6 +32,10 @@ dist/expose-desk.app/Contents/MacOS/expose-desk config set server -   # paste ws
 make run
 ```
 
+With this certificate, macOS still asks for access to the Keychain after each new build. To stop that, make a free
+Apple certificate one time: Xcode > Settings > Accounts > add your Apple ID > Manage Certificates > + > Apple Development.
+The next build uses it.
+
 `make help` lists all commands. See [spec/app.md](spec/app.md) for the CLI and settings.
 
 ## Release

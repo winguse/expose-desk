@@ -46,5 +46,5 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 
 - **HDR:** browser display of HDR through WebCodecs is uncertain. Test before building.
 - **Virtual display:** private Apple API. A macOS update can break it. Not possible in the Mac App Store.
-- **Permissions:** macOS connects permissions to the code signature. Ad-hoc signed builds lose them after each rebuild. `make cert` makes a local certificate against this. The GitHub releases are still ad-hoc signed.
+- **Permissions:** macOS connects permissions to the code signature. Ad-hoc signed builds lose them after each rebuild. `make cert` makes a local certificate against this. The Keychain still asks after each build, because it keeps the hash of each build without a certificate from Apple. With an Apple Development certificate it keeps the team. The GitHub releases are still ad-hoc signed.
 - **Packet loss:** TCP stops all later data until the lost packet arrives. Expect lag spikes on bad networks.
