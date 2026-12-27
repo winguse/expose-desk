@@ -15,3 +15,4 @@ pub mod privacy;
 pub mod proto;
 pub mod session;
 pub mod tunnel;
+pub mod windows;

@@ -7,6 +7,7 @@ import { Audio, audioSupported } from './audio.js';
 import { Input, View, fitSize } from './input.js';
 import { Touch } from './touch.js';
 import { Files } from './files.js';
+import { Apps } from './apps.js';
 import { Scanner, secretIn } from './scan.js';
 
 const $ = (id) => document.getElementById(id);
@@ -119,6 +120,7 @@ function stop(c) {
   input.stop();
   video.reset();
   files.reset();
+  apps.reset();
   toggleKeys(false);
   toggleMenu(false);
   showPrivacy(false); // the Mac sends the state again if it is on
@@ -261,6 +263,10 @@ function receive(msg) {
       return showPrivacy(msg.on);
     case 'Notice':
       return toast(msg.text, msg.code === 1 ? 5000 : 12000);
+    case 'AppIcon':
+      return apps.icon(msg);
+    case 'Windows':
+      return apps.set(msg.list);
     case 'Clipboard':
       return fromMac(msg.text);
     case 'Pong':
@@ -409,6 +415,8 @@ const files = new Files(send, buffered, {
   },
 });
 
+const apps = new Apps($('apps'), $('strip'), $('app-title'), (window) => send('ActivateWindow', { window }));
+
 // ---- Clipboard ----
 
 let shared = null; // the last text that both sides had
@@ -458,6 +466,7 @@ $('send-clipboard').addEventListener('click', async () => {
 const focusMac = () => $('sink').focus({ preventScroll: true });
 
 function toggleMenu(open) {
+  if (open === $('bar').hidden) send('WatchWindows', { on: open });
   $('bar').hidden = !open;
   $('menu').setAttribute('aria-expanded', open);
   if (stats.delay !== null && ready()) showStats();

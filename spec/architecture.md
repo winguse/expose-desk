@@ -22,6 +22,7 @@ One process, one binary, one crate. The QR code reader of the viewer is a separa
 | `src/session.rs` | Login, viewer replacement, message dispatch, send priority, rate control |
 | `src/media/` | `capture.rs` (ScreenCaptureKit), `video.rs` (VideoToolbox), `audio.rs` |
 | `src/display.rs` | Display list, virtual display |
+| `src/windows.rs` | Windows and app icons of a display, bring a window to the front |
 | `src/input.rs` | CGEvent mouse, scroll, keyboard, text |
 | `src/monitor.rs` | Standby of external monitors over DDC/CI |
 | `src/privacy.rs` | Privacy screen: black windows, block of local input |

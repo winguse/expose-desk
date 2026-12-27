@@ -27,6 +27,8 @@ const SPEC = {
   VirtualDisplayRemove: [0x51, 'display u32'],
   FitDisplay: [0x52, 'display u32 w u16 h u16 fps u8'],
   SetPrivacy: [0x53, 'on bool'],
+  WatchWindows: [0x54, 'on bool'],
+  ActivateWindow: [0x55, 'window u32'],
   Ping: [0x60, 'value big'],
   Pong: [0x61, 'value big'],
   Displays: [0x80, 'list displays'],
@@ -36,6 +38,8 @@ const SPEC = {
   AudioFrame: [0x84, 'time u64 data bytes'],
   Privacy: [0x85, 'on bool'],
   Password: [0x86, 'text text'],
+  Windows: [0x87, 'list windows'],
+  AppIcon: [0x88, 'app u32 name short png bytes'],
   Notice: [0x8f, 'code u8 text text'],
 };
 
@@ -90,11 +94,14 @@ export function decode(bytes) {
       return bytes.subarray(at, (at += n));
     },
     text: (n) => text.decode(read.bytes(n)),
+    short: () => read.text(read.u8()),
+    windows: () =>
+      Array.from({ length: read.u8() }, () => ({ id: read.u32(), app: read.u32(), front: read.bool(), title: read.short() })),
     displays: () =>
       Array.from({ length: read.u8() }, () => {
         const d = { id: read.u32(), w: read.u16(), h: read.u16() };
         const flags = read.u8();
-        return { ...d, main: !!(flags & 1), virtual: !!(flags & 2), fit: !!(flags & 4), name: read.text(read.u8()) };
+        return { ...d, main: !!(flags & 1), virtual: !!(flags & 2), fit: !!(flags & 4), name: read.short() };
       }),
   };
   const known = byType.get(view.getUint8(0));

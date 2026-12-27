@@ -58,6 +58,8 @@ Plaintext = `type u8` + body.
 | `0x50` | VirtualDisplayAdd | `w u16`, `h u16`, `fps u8`, `hidpi u8` |
 | `0x51` | VirtualDisplayRemove | `display u32` |
 | `0x53` | SetPrivacy | `on u8` |
+| `0x54` | WatchWindows | `on u8`. The host sends `Windows` and `AppIcon` only while this is on. The viewer sends it when the menu opens or closes. |
+| `0x55` | ActivateWindow | `window u32`. Brings one window to the front. |
 | `0x52` | FitDisplay | `display u32`, `w u16`, `h u16`, `fps u8`. `w` = 0 removes it. |
 
 - `x` and `y`: 0 to 65535 across the streamed display.
@@ -78,11 +80,14 @@ Plaintext = `type u8` + body.
 | `0x84` | AudioFrame | `time u64` (µs), then one encoded packet |
 | `0x85` | Privacy | `on u8`. Sent when the state changes. After login, the viewer starts with "off". |
 | `0x86` | Password | text. Sent first after a login with a one-time code. The viewer uses it for the next logins. |
+| `0x87` | Windows | `count u8`, then for each: `id u32`, `app u32`, `front u8`, `title_len u8`, `title` |
+| `0x88` | AppIcon | `app u32`, `name_len u8`, `name`, then a PNG image. Sent one time for each app, before the first `Windows` that contains it. |
 | `0x8F` | Notice | `code u8`, then text to show. Codes: 1 information, 2 error, 3 permission missing. |
 
 - After login, the host sends one Notice with code 3 for each missing permission (Screen Recording, Accessibility).
 - The video contains the Mac pointer.
 - AudioConfig decoder data: empty for Opus (mono or stereo, one raw packet in each AudioFrame), AudioSpecificConfig for AAC-LC.
+- `Windows` has the visible windows with their middle on the streamed display, not the minimized ones or those in other spaces. The order does not change with the focus. The host looks for changes each 0.5 s.
 - The host sends `Displays` after login and after each change.
 - The host sends `VideoConfig` before the first frame and after each change. The next frame is a keyframe.
 

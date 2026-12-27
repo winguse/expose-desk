@@ -255,9 +255,19 @@ export class Input {
       return;
     }
     e.preventDefault();
+    if (code === 'Tab') this.#switchApps();
     if (e.repeat && MODIFIER.test(code)) return;
     this.#key(e.code || code, KEYS[code], true);
     if (!MODIFIER.test(code)) this.#releaseSticky();
+  }
+
+  /** The browser cannot always get Cmd+Tab, so Option+Tab does the same: Cmd replaces the held Option. */
+  #switchApps() {
+    for (const [id, keycode] of [...this.#pressed]) {
+      if (!id.startsWith('Alt') || keycode === KEYS.MetaLeft) continue;
+      this.#key(id, keycode, false);
+      this.#key(id, KEYS.MetaLeft, true);
+    }
   }
 
   keyup(e) {
