@@ -434,7 +434,7 @@ function placeDock() {
   const { offsetLeft: left, offsetTop: top, clientWidth: w, clientHeight: h } = $('stage');
   const y = EDGE + spot.y * Math.max(0, h - BUTTON - 2 * EDGE);
   const up = y > h / 2;
-  const space = (up ? y : h - y - BUTTON) - $('bar').offsetHeight - 4 * EDGE;
+  const space = (up ? y : h - y - BUTTON) - 2 * EDGE;
   $('dock').className = `${spot.right ? 'right' : ''} ${up ? 'up' : ''}`;
   $('dock').style.left = `${left + (spot.right ? w - BUTTON - EDGE : EDGE)}px`;
   $('dock').style.top = `${top + y}px`;

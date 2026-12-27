@@ -46,20 +46,24 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
 /* app.js sets the position of the dock, and --space: the height for a panel. */
 #dock { position: absolute; z-index: 2; }
 #dock svg { width: 24px; height: 24px; display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-#menu, #bar > button, #bar > details > summary { width: 42px; height: 42px; padding: 8px; border-radius: 12px; }
+#dock > button, #bar > button, #bar > details { width: 42px; }
+#menu, #bar > button, #bar > details > summary { height: 42px; padding: 8px 0; border-radius: 12px; }
+#menu svg, #bar > button svg, summary svg { margin: auto; }
 #menu { opacity: .55; touch-action: none; }
 #menu:hover, #menu:focus-visible, #menu[aria-expanded=true] { opacity: 1; }
+/* One row beside the menu button. The buttons get narrower if the screen is too small. */
 #bar {
-  position: absolute; left: 0; top: 100%; margin: 6px 0; display: flex; flex-wrap: wrap; gap: 4px;
-  width: max-content; max-width: calc(100vw - 12px - env(safe-area-inset-left) - env(safe-area-inset-right));
+  position: absolute; left: 100%; top: 0; margin: 0 3px; display: flex; gap: 3px;
+  width: max-content; max-width: calc(100vw - 12px - 45px - env(safe-area-inset-left) - env(safe-area-inset-right));
 }
+#bar > * { flex: 0 1 42px; min-width: 0; }
 .panel {
-  position: absolute; left: 0; top: 100%; margin: 6px 0; padding: 12px; width: min(300px, calc(100vw - 12px));
+  position: absolute; left: -45px; top: 100%; margin: 6px 0; padding: 12px; width: min(300px, calc(100vw - 12px));
   display: grid; gap: 10px; max-height: var(--space); overflow: auto;
 }
-.right #bar, .right .panel { left: auto; right: 0; }
-.right #bar { justify-content: flex-end; }
-.up #bar, .up .panel { top: auto; bottom: 100%; }
+.right #bar { left: auto; right: 100%; }
+.right .panel { left: auto; right: -45px; }
+.up .panel { top: auto; bottom: 100%; }
 .panel h2 { margin: 0; font-size: 15px; }
 .panel fieldset { border: 1px solid var(--line); border-radius: 6px; display: grid; gap: 8px; }
 /* The full width of a phone. A long display name must not make the panel wider. */
