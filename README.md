@@ -17,6 +17,12 @@ Control your Mac from any browser, through your own [expose-rs](https://github.c
 - The reverse proxy must pass WebSocket upgrades and keep the original `Host` header, or login fails with 403.
   In nginx: `proxy_set_header Host $http_host;`. Caddy does this by default.
 
+## Install
+
+Download the zip from the GitHub releases (Apple Silicon only), and move `expose-desk.app` to Applications.
+The app has no Apple notarization, so macOS blocks the first start. Allow it in
+System Settings > Privacy & Security > Open Anyway.
+
 ## Build and run
 
 ```sh
@@ -26,6 +32,11 @@ make run
 ```
 
 `make help` lists all commands. See [spec/app.md](spec/app.md) for the CLI and settings.
+
+## Release
+
+Set `version` in `Cargo.toml`, commit it, then push a tag with the same version, for example `v0.1.0`.
+GitHub Actions builds the app and makes the release.
 
 ## Security limit
 

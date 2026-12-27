@@ -120,11 +120,17 @@ fn run(lock: LockFunction, started: mpsc::Sender<Result<(), String>>) {
         CFRunLoop::run_in_mode(mode, POLL, false);
         let left = tap.escape_since.get().map(|t| seconds_left(t.elapsed()));
         let text = (tap.touched.get().elapsed() < SHOW).then(|| (message(left), place()));
+        if text.is_some() {
+            backlight.restore();
+        }
         if shown.as_ref() != Some(&text) {
-            match text {
-                Some(_) => backlight.restore(),
-                None => backlight.off(),
+            let dark = text.is_none();
+            if dark {
+                backlight.off();
             }
+            // Not on this thread, because the events of the viewer must not wait for it.
+            display::want_dark(dark);
+            thread::spawn(display::apply_dark);
             show(text.clone());
             shown = Some(text);
         }
@@ -145,6 +151,8 @@ fn run(lock: LockFunction, started: mpsc::Sender<Result<(), String>>) {
         }
     }
     port.invalidate();
+    display::want_dark(false);
+    display::apply_dark();
     backlight.restore();
     cover(Vec::new());
     ON.store(false, Relaxed);
@@ -201,7 +209,7 @@ fn seconds_left(held: Duration) -> u64 {
 type LockFunction = unsafe extern "C" fn() -> c_int;
 
 /// A function of a private framework, if this macOS has it.
-fn private_function(library: &CStr, name: &CStr) -> Option<NonNull<c_void>> {
+pub(crate) fn private_function(library: &CStr, name: &CStr) -> Option<NonNull<c_void>> {
     extern "C" {
         fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
         fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
@@ -271,10 +279,15 @@ impl Backlight {
         let Some((_, set)) = self.functions else {
             return;
         };
-        for (id, brightness) in self.dark.drain(..) {
-            // SAFETY: the function accepts each id.
-            unsafe { set(id, brightness) };
-        }
+        self.dark.retain(|&(id, brightness)| {
+            let online = CGDisplayIsOnline(id);
+            if online {
+                // SAFETY: the function accepts each id.
+                unsafe { set(id, brightness) };
+            }
+            // `display` can still be turning it on.
+            !online
+        });
     }
 
     /// Also reads displays that mirror another one.

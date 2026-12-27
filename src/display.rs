@@ -1,6 +1,6 @@
 //! Display list and virtual displays.
 
-use crate::proto::Display;
+use crate::{privacy::private_function, proto::Display};
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
 use objc2::{
     msg_send,
@@ -15,7 +15,7 @@ use std::{
     ffi::{c_char, c_void, CStr},
     ptr::NonNull,
     sync::{
-        atomic::{AtomicU32, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
         Mutex, MutexGuard,
     },
     thread::sleep,
@@ -286,6 +286,8 @@ struct Fit {
     size: (u16, u16, u8),
     /// The displays that mirror it, and their positions before that.
     others: Vec<Other>,
+    /// The displays that `update_dark` turned off.
+    off: Vec<u32>,
 }
 
 // SAFETY: as for `Virtual`. `FIT` permits only one thread at a time.
@@ -338,6 +340,7 @@ pub fn apply_fit() -> Result<(), String> {
             restore(old);
         }
     }
+    update_dark(&mut fit);
     result
 }
 
@@ -368,6 +371,7 @@ fn fit_to(fit: &mut Option<Fit>, size: (u16, u16, u8)) -> Result<(), String> {
             id,
             size: (0, 0, 0),
             others,
+            off: Vec::new(),
         });
     }
     let fit = fit.as_mut().unwrap();
@@ -382,8 +386,9 @@ fn fit_to(fit: &mut Option<Fit>, size: (u16, u16, u8)) -> Result<(), String> {
 }
 
 /// Removes the display, and puts the others back as they were.
-fn restore(fit: Fit) {
-    let failed = mirror(&fit, false).is_err();
+fn restore(mut fit: Fit) {
+    turn_on(&mut fit);
+    let failed = mirror(&fit, false).is_err() || !fit.off.is_empty();
     let Fit {
         display, others, ..
     } = fit;
@@ -400,40 +405,114 @@ fn restore(fit: Fit) {
 }
 
 /// Makes the other displays mirror this one, or puts them back.
-/// macOS also puts them back when this process ends.
 fn mirror(fit: &Fit, on: bool) -> Result<(), String> {
-    let mut config = std::ptr::null_mut();
-    // SAFETY: `config` is valid from a successful begin until complete or cancel.
-    unsafe {
-        if CGBeginDisplayConfiguration(&mut config) != CGError::Success {
-            return Err("macOS did not permit a change of the displays".into());
-        }
+    // SAFETY: `configure` gives a valid configuration.
+    configure(|config| unsafe {
         let mut result = CGError::Success;
         for &Other { id, x, y, ref mode } in &fit.others {
-            // A display that is not connected now must not stop the restore.
-            let done = if on {
-                CGConfigureDisplayMirrorOfDisplay(config, id, fit.id)
-            } else {
+            // A display that is not connected now must not stop the change.
+            if !on {
                 CGConfigureDisplayMirrorOfDisplay(config, id, 0);
                 // Mirroring can change the resolution of the display.
                 CGConfigureDisplayWithDisplayMode(config, id, mode.as_deref(), None);
                 CGConfigureDisplayOrigin(config, id, x, y);
-                CGError::Success
-            };
-            if done != CGError::Success {
-                result = done;
+            } else if CGDisplayIsOnline(id) {
+                let done = CGConfigureDisplayMirrorOfDisplay(config, id, fit.id);
+                if done != CGError::Success {
+                    result = done;
+                }
             }
         }
-        if result == CGError::Success {
-            result = CGCompleteDisplayConfiguration(config, CGConfigureOption::ForAppOnly);
-        } else {
-            CGCancelDisplayConfiguration(config);
+        result
+    })
+}
+
+/// macOS puts the displays back when this process ends.
+fn configure(change: impl FnOnce(CGDisplayConfigRef) -> CGError) -> Result<(), String> {
+    let mut config = std::ptr::null_mut();
+    // SAFETY: `config` is valid from a successful begin until complete or cancel.
+    let result = unsafe {
+        if CGBeginDisplayConfiguration(&mut config) != CGError::Success {
+            return Err("macOS did not permit a change of the displays".into());
         }
-        if result != CGError::Success {
-            return Err("macOS could not mirror the displays".into());
+        match change(config) {
+            CGError::Success => {
+                CGCompleteDisplayConfiguration(config, CGConfigureOption::ForAppOnly)
+            }
+            error => {
+                CGCancelDisplayConfiguration(config);
+                error
+            }
         }
+    };
+    (result == CGError::Success)
+        .then_some(())
+        .ok_or("macOS could not change the displays".into())
+}
+
+// ── Turn external displays off ───────────────────────────────────────────────
+
+static DARK: AtomicBool = AtomicBool::new(false);
+
+/// With "Fit screen", the external displays only copy the fitted one, so they can be off while the
+/// privacy screen is dark. Without it they stay on, because macOS would move their windows.
+/// Sets what the next `apply_dark` does. Fast.
+pub fn want_dark(dark: bool) {
+    DARK.store(dark, Relaxed);
+}
+
+/// Can take some seconds. It always uses the newest `want_dark`.
+pub fn apply_dark() {
+    update_dark(&mut FIT.lock().unwrap());
+}
+
+fn update_dark(fit: &mut Option<Fit>) {
+    let Some(fit) = fit else { return };
+    if DARK.load(Relaxed) {
+        let made: Vec<u32> = virtuals().iter().map(|v| v.id).collect();
+        let ids = fit.others.iter().map(|o| o.id);
+        let on: Vec<u32> = ids
+            .filter(|id| CGDisplayIsOnline(*id) && !CGDisplayIsBuiltin(*id) && !made.contains(id))
+            .collect();
+        if !on.is_empty() && enable(&on, false).is_ok() {
+            fit.off = on;
+        }
+    } else if turn_on(fit) {
+        let _ = mirror(fit, true);
     }
-    Ok(())
+}
+
+/// True if there was a display to turn on.
+fn turn_on(fit: &mut Fit) -> bool {
+    if fit.off.is_empty() || enable(&fit.off, true).is_err() {
+        return false;
+    }
+    wait(5000, || fit.off.iter().all(|id| CGDisplayIsOnline(*id)));
+    fit.off.clear();
+    true
+}
+
+type Enable = unsafe extern "C" fn(CGDisplayConfigRef, u32, bool) -> CGError;
+
+fn enable_function() -> Option<Enable> {
+    let f = private_function(
+        c"/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight",
+        c"SLSConfigureDisplayEnabled",
+    )?;
+    // SAFETY: the type is that of the function.
+    Some(unsafe { std::mem::transmute::<NonNull<c_void>, Enable>(f) })
+}
+
+/// A display that is not enabled gets no signal, so it goes to standby.
+fn enable(ids: &[u32], on: bool) -> Result<(), String> {
+    let f = enable_function().ok_or("This macOS version cannot turn displays off")?;
+    // SAFETY: `configure` gives a valid configuration.
+    configure(|config| {
+        let mut results = ids.iter().map(|&id| unsafe { f(config, id, on) });
+        results
+            .find(|r| *r != CGError::Success)
+            .unwrap_or(CGError::Success)
+    })
 }
 
 #[cfg(test)]
@@ -469,6 +548,12 @@ mod tests {
             let rate: f64 = msg_send![&mode, refreshRate];
             assert_eq!((wide, hidpi, width, rate), (3024, 1, 1512, 120.0));
         }
+    }
+
+    /// Finds the function, but does not call it.
+    #[test]
+    fn this_macos_can_turn_displays_off() {
+        assert!(enable_function().is_some());
     }
 
     /// This can move the windows of the user. Run it only on a test Mac.

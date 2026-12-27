@@ -78,7 +78,8 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
 #transfers progress { width: 60%; margin-right: 8px; accent-color: var(--accent); }
 
 #keys { display: flex; gap: 6px; overflow-x: auto; padding: 6px; background: var(--bg); flex: none; }
-#keys textarea { width: 110px; flex: none; resize: none; font-size: 16px; }
+/* The soft keyboard needs a text field with the focus, but nobody must see it. iOS zooms in below 16px. */
+#sink { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; resize: none; font-size: 16px; opacity: 0; pointer-events: none; }
 #keys:not(.open) { position: absolute; bottom: 0; left: 0; width: 1px; height: 1px; padding: 0; overflow: hidden; opacity: 0; pointer-events: none; }
 #keys:not(.open) button { display: none; }
 

@@ -29,6 +29,8 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 23 | The privacy screen stays on after a disconnect | Owner decision. The Mac stays protected and available. |
 | 24 | *(technical)* The privacy screen lets only marked events pass | The input of the viewer goes through the same event path as the real keyboard. |
 | 25 | The privacy screen is dark until a person touches the Mac | Owner request: no text that is always in one place, and less power. A display that sleeps cannot be captured, so only the backlight goes off. |
+| 26 | *(technical)* Other external displays go off only with Fit screen | Then they only copy the fitted display. Without it, macOS would move their windows. A private function disables them, and only for the life of the app. |
+| 27 | A `v*` tag builds a GitHub release | Owner request. Apple Silicon only, ad-hoc signed. |
 
 ## Known risks
 

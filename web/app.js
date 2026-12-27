@@ -546,8 +546,8 @@ function showSticky() {
   for (const b of document.querySelectorAll('[data-mod]')) b.setAttribute('aria-pressed', input.sticky.has(b.dataset.mod));
 }
 // Keep the focus in the text field, so that the soft keyboard stays open.
-$('keys').addEventListener('pointerdown', (e) => e.target !== $('sink') && e.preventDefault());
-$('keys').addEventListener('mousedown', (e) => e.target !== $('sink') && e.preventDefault());
+$('keys').addEventListener('pointerdown', (e) => e.preventDefault());
+$('keys').addEventListener('mousedown', (e) => e.preventDefault());
 $('keys').addEventListener('click', ({ target: { dataset } }) => {
   if (dataset.mod) input.toggleSticky(dataset.mod);
   else if (dataset.key) input.tap(dataset.key);
