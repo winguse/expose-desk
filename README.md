@@ -34,6 +34,8 @@ make run
 
 With this certificate, macOS still asks for access to the Keychain after each new build. To stop that, make a free
 Apple certificate one time: Xcode > Settings > Accounts > add your Apple ID > Manage Certificates > + > Apple Development.
+If `security find-identity -v -p codesigning` does not list it, the Apple certificate "WWDR G3" is missing.
+Get it from <https://www.apple.com/certificateauthority/> and open it.
 The next build uses it.
 
 `make help` lists all commands. See [spec/app.md](spec/app.md) for the CLI and settings.
