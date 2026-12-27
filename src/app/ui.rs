@@ -18,10 +18,11 @@ use objc2_core_foundation::{kCFBooleanTrue, CFBoolean, CFDictionary, CFString};
 use objc2_core_graphics::CGRequestScreenCaptureAccess;
 use objc2_foundation::{
     ns_string, NSArray, NSEdgeInsets, NSNotification, NSObject, NSPoint, NSRect, NSSize, NSString,
-    NSURL,
+    NSTimer, NSURL,
 };
 use qrcodegen::{QrCode, QrCodeEcc};
 use std::cell::{Cell, OnceCell, RefCell};
+use std::ptr::NonNull;
 use std::thread::JoinHandle;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -32,6 +33,8 @@ const QR: f64 = 280.0;
 /// Index of the server in `KEYS`. This field shows a masked value.
 const SERVER: usize = 0;
 const STOPPED: &str = "exclamationmark.triangle";
+/// Seconds between the changes of the menu bar icon while a viewer is connected.
+const FLASH: f64 = 0.8;
 
 struct Ui {
     window: Retained<NSWindow>,
@@ -89,6 +92,8 @@ struct Ivars {
     network: RefCell<Option<JoinHandle<()>>>,
     ui: OnceCell<Ui>,
     item: OnceCell<Retained<NSStatusItem>>,
+    /// Flashes the menu bar icon while a viewer is connected.
+    flash: RefCell<Option<Retained<NSTimer>>>,
     editor: OnceCell<Retained<Editor>>,
     snapshot: RefCell<Snapshot>,
     link_shown: Cell<bool>,
@@ -318,6 +323,7 @@ impl Delegate {
             network: RefCell::new(network),
             ui: OnceCell::new(),
             item: OnceCell::new(),
+            flash: RefCell::new(None),
             editor: OnceCell::new(),
             snapshot: RefCell::default(),
             link_shown: Cell::new(false),
@@ -473,7 +479,15 @@ impl Delegate {
         ui.menu_status.setTitle(&status);
         ui.menu_disconnect.setEnabled(viewer);
         if let Some(button) = self.ivars().item.get().and_then(|i| i.button(self.mtm())) {
-            button.setImage(Some(&menu_image(symbol, 17.0)));
+            let mut flash = self.ivars().flash.borrow_mut();
+            if !viewer {
+                if let Some(timer) = flash.take() {
+                    timer.invalidate();
+                }
+                button.setImage(Some(&menu_image(Some(symbol), true, 17.0)));
+            } else if flash.is_none() {
+                *flash = Some(flash_pointer(button.clone()));
+            }
             let text = NSString::from_str(&format!("expose-desk: {status}"));
             button.setToolTip(Some(&text));
             button.setAccessibilityLabel(Some(&text));
@@ -827,17 +841,31 @@ fn symbol_image(name: &str, size: f64) -> Option<Retained<NSImage>> {
         )
 }
 
+/// Shows the app icon with and without its pointer, until the timer is invalidated.
+fn flash_pointer(button: Retained<NSStatusBarButton>) -> Retained<NSTimer> {
+    let images = [true, false].map(|pointer| menu_image(None, pointer, 17.0));
+    button.setImage(Some(&images[0]));
+    let shown = Cell::new(0);
+    let change = RcBlock::new(move |_: NonNull<NSTimer>| {
+        shown.set(1 - shown.get());
+        button.setImage(Some(&images[shown.get()]));
+    });
+    // SAFETY: the timer runs the block on this thread, the main thread.
+    unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(FLASH, true, &change) }
+}
+
 /// The shape of the app icon, and the symbol of the state to its right.
-fn menu_image(symbol: &str, height: f64) -> Retained<NSImage> {
+fn menu_image(symbol: Option<&str>, with_pointer: bool, height: f64) -> Retained<NSImage> {
     // Position and size of the shape in packaging/icon.svg.
     const LEFT: f64 = 234.0;
     const TOP: f64 = 222.0;
     const WIDTH: f64 = 556.0;
     const HEIGHT: f64 = 614.0;
     let scale = height / HEIGHT;
-    let state = symbol_image(symbol, height * 0.65);
+    let state = symbol.and_then(|s| symbol_image(s, height * 0.65));
     let state_size = state.as_ref().map_or(NSSize::ZERO, |s| s.size());
-    let state_x = WIDTH * scale + height * 0.2;
+    let gap = if state.is_some() { height * 0.2 } else { 0.0 };
+    let state_x = WIDTH * scale + gap;
     let draw = RcBlock::new(move |_: NSRect| {
         let at = |x: f64, y: f64| NSPoint::new((x - LEFT) * scale, (y - TOP) * scale);
         NSColor::blackColor().set();
@@ -866,7 +894,9 @@ fn menu_image(symbol: &str, height: f64) -> Retained<NSImage> {
             pointer.lineToPoint(at(x, y));
         }
         pointer.closePath();
-        pointer.fill();
+        if with_pointer {
+            pointer.fill();
+        }
         if let Some(state) = &state {
             let origin = NSPoint::new(state_x, (height - state_size.height) / 2.0);
             // SAFETY: there are no hints.
