@@ -67,7 +67,8 @@ Plaintext = `type u8` + body.
 - Mac browsers do not report `keyup` for a key that is released while Command is down. The viewer sends these releases itself when Command goes up.
 - VirtualDisplayAdd: `w` and `h` are points. With `hidpi` = 1, the display has 2 × 2 pixels for each point.
 - FitDisplay: makes one HiDPI virtual display of `w` × `h` points (320 to 4096), or changes its size. Only `display` mirrors it, so it shows the windows of that display. The other displays do not change, but macOS can move them to close a gap. If there is one already and `display` is a different display of the list, the host restores the old one first. If `display` is not in the list, the host keeps the current one, or uses the main display. When the session ends, the host removes all virtual displays and restores the arrangement and resolution of the others. It does this immediately if the viewer closes the WebSocket or the user of the Mac disconnects it, and after 30 s if the connection was lost, so that the viewer can connect again. The viewer sends FitDisplay after each login, with `w` = 0 if it does not want one. `Displays` does not contain displays that mirror another one.
-- `codecs` bits: 1 = H.264, 2 = HEVC 8-bit, 4 = HEVC 10-bit HDR10. The host uses the highest bit that it supports. H.264 is always the fallback.
+- `codecs` bits: 1 = H.264, 2 = HEVC 8-bit, 4 = HEVC 10-bit HDR. The host uses the highest bit that it supports, and HDR only if the display supports it and macOS is 15 or later. H.264 is always the fallback. The viewer sends bit 4 only if its screen supports HDR.
+- HDR video: Display P3 with the PQ curve and the BT.709 matrix, video range. 100 nits is SDR white. The colour tags in the stream say sRGB, so that the decoder of the browser does not change the values.
 
 ### Host → viewer
 

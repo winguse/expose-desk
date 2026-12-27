@@ -2,7 +2,7 @@
 
 import { MAX_CLIPBOARD, decode, encode } from './proto.js';
 import { Session } from './crypto.js';
-import { Video, supportedCodecs } from './video.js';
+import { HDR, Video, supportedCodecs } from './video.js';
 import { Audio, audioSupported } from './audio.js';
 import { Input, View, fitSize } from './input.js';
 import { Touch } from './touch.js';
@@ -13,6 +13,7 @@ import { Scanner, secretIn } from './scan.js';
 const $ = (id) => document.getElementById(id);
 const SECRET = 'expose-desk secret';
 const coarse = matchMedia('(pointer: coarse)').matches;
+const hdrScreen = matchMedia('(dynamic-range: high)');
 
 let secret = '';
 let remember = localStorage.getItem(SECRET) !== null;
@@ -128,6 +129,7 @@ function stop(c) {
   wakeLock?.release();
   wakeLock = null;
   if (document.fullscreenElement && !retryTimer) document.exitFullscreen();
+  if (document.pictureInPictureElement && !retryTimer) document.exitPictureInPicture();
   return true;
 }
 
@@ -322,7 +324,8 @@ function requestStream() {
   // The same limit for both sides, so a phone can rotate without a new stream.
   const side = limit || Math.min(65535, Math.round(Math.max(screen.width, screen.height) * devicePixelRatio));
   const fps = Number($('fps').value);
-  send('StreamRequest', { display, max_w: side, max_h: side, fps, codecs, max_kbps: kbps, audio: audioOn });
+  const usable = hdrScreen.matches ? codecs : codecs & ~HDR;
+  send('StreamRequest', { display, max_w: side, max_h: side, fps, codecs: usable, max_kbps: kbps, audio: audioOn });
 }
 
 function toast(text, ms = 5000) {
@@ -375,8 +378,9 @@ const video = new Video($('screen'), send, {
     view.layout();
     draw();
   },
+  canvas: () => document.pictureInPictureElement && fillSmall(),
   fallback() {
-    codecs = 1;
+    codecs = codecs & HDR ? codecs & ~HDR : 1;
     requestStream();
   },
 });
@@ -583,6 +587,8 @@ function followTo(id) {
 }
 $('quality').addEventListener('change', requestStream);
 $('fps').addEventListener('change', requestStream);
+// The user moved the page to a different screen.
+hdrScreen.addEventListener('change', () => codecs & HDR && requestStream());
 
 $('virtual-add').addEventListener('click', () => {
   const [w, h] = $('virtual-size').value ? $('virtual-size').value.split(' × ').map(Number) : [screen.width, screen.height];
@@ -663,6 +669,29 @@ document.addEventListener('fullscreenchange', () => {
   // Lets the page receive keys such as Esc and Cmd+W, where the browser supports it.
   if (document.fullscreenElement) navigator.keyboard?.lock?.().catch(() => {});
   else navigator.keyboard?.unlock?.();
+});
+
+// Picture in picture: a small window above all others. It only shows the picture.
+$('pip').hidden = !document.pictureInPictureEnabled || !$('screen').captureStream;
+function fillSmall() {
+  $('small').srcObject = $('screen').captureStream();
+  send('KeyframeRequest'); // a static screen has no new picture
+  return $('small').play();
+}
+$('pip').addEventListener('click', async () => {
+  if (document.pictureInPictureElement) return document.exitPictureInPicture();
+  try {
+    await fillSmall();
+    await $('small').requestPictureInPicture();
+  } catch (e) {
+    $('small').srcObject = null;
+    toast(`Picture in picture does not work: ${e.message}`);
+  }
+});
+$('small').addEventListener('enterpictureinpicture', () => $('pip').setAttribute('aria-pressed', true));
+$('small').addEventListener('leavepictureinpicture', () => {
+  $('pip').setAttribute('aria-pressed', false);
+  $('small').srcObject = null;
 });
 
 function toggleKeys(open) {

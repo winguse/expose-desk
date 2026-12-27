@@ -1,16 +1,17 @@
 //! Display list and virtual displays.
 
 use crate::{monitor, privacy::private_function, proto::Display};
-use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
+use dispatch2::{run_on_main, DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
 use objc2::{
-    msg_send,
+    available, msg_send,
     rc::{Allocated, Retained},
     runtime::{AnyClass, AnyObject, NSObject, Sel},
     sel,
 };
+use objc2_app_kit::NSScreen;
 use objc2_core_foundation::{CFDictionary, CFRetained, CFString, CFType, CGSize};
 use objc2_core_graphics::*;
-use objc2_foundation::{NSArray, NSPoint, NSString};
+use objc2_foundation::{ns_string, NSArray, NSNumber, NSPoint, NSString};
 use std::{
     ffi::{c_char, c_void, CStr},
     ptr::NonNull,
@@ -92,6 +93,22 @@ pub(crate) fn pixel_size(id: u32) -> Option<(u16, u16)> {
     let size = CGDisplayBounds(id).size;
     let pixels = |v: f64| (v * scale).round() as u16;
     (size.width > 0.0).then(|| (pixels(size.width), pixels(size.height)))
+}
+
+/// True if the display can show HDR and macOS can capture it. Waits for the main thread.
+pub(crate) fn is_hdr(id: u32) -> bool {
+    available!(macos = 15.0)
+        && run_on_main(|mtm| {
+            NSScreen::screens(mtm).iter().any(|s| {
+                let number = s
+                    .deviceDescription()
+                    .objectForKey(ns_string!("NSScreenNumber"));
+                number
+                    .and_then(|n| n.downcast::<NSNumber>().ok())
+                    .is_some_and(|n| n.as_u32() == id)
+                    && s.maximumPotentialExtendedDynamicRangeColorComponentValue() > 1.0
+            })
+        })
 }
 
 /// `NSScreen` has better names, but it needs the main thread.

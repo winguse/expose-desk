@@ -1,7 +1,10 @@
 // Video decode with WebCodecs. Draws only the newest frame.
 
+import { hdrPainter, hdrSupported } from './hdr.js';
+
 const H264 = 1;
 const HEVC = 2;
+export const HDR = 4;
 const hex = (n) => n.toString(16).toUpperCase();
 
 /** Makes the WebCodecs codec string from avcC or hvcC data. */
@@ -20,7 +23,7 @@ export function codecString(codec, d) {
   ].join('.');
 }
 
-/** `codecs` bits that this browser can decode. HDR is not used yet. */
+/** `codecs` bits that this browser can decode. */
 export async function supportedCodecs() {
   if (typeof VideoDecoder === 'undefined') return 0;
   const test = async (bit, codec) => {
@@ -31,12 +34,14 @@ export async function supportedCodecs() {
       return 0;
     }
   };
-  return (await test(H264, 'avc1.640033')) | (await test(HEVC, 'hvc1.1.6.L153.B0'));
+  const sdr = (await test(H264, 'avc1.640033')) | (await test(HEVC, 'hvc1.1.6.L153.B0'));
+  return sdr & HEVC && (await test(HDR, 'hvc1.2.4.L153.B0')) && (await hdrSupported()) ? sdr | HDR : sdr;
 }
 
 export class Video {
   #canvas;
-  #ctx;
+  #paint;
+  #hdr;
   #send;
   #on;
   #decoder;
@@ -45,10 +50,9 @@ export class Video {
   #errors = 0;
   #asked = 0;
 
-  /** `on.size(w, h)` after a size change. `on.fallback()` if HEVC does not work. */
+  /** `on.size(w, h)` after a size change. `on.canvas()` after a new canvas. `on.fallback()` if HDR or HEVC does not work. */
   constructor(canvas, send, on) {
     this.#canvas = canvas;
-    this.#ctx = canvas.getContext('2d', { alpha: false });
     this.#send = send;
     this.#on = on;
   }
@@ -56,6 +60,28 @@ export class Video {
   configure(msg) {
     this.reset();
     this.#config = msg;
+    this.#prepare(msg.codec === HDR);
+  }
+
+  /** A canvas cannot change its kind of context, so a change to or from HDR needs a new canvas. */
+  #prepare(hdr) {
+    if (hdr === this.#hdr) return;
+    const change = this.#hdr !== undefined;
+    if (change) {
+      this.#frame?.close(); // it has the old colours
+      this.#frame = null;
+      const canvas = this.#canvas.cloneNode();
+      this.#canvas.replaceWith(canvas);
+      this.#canvas = canvas;
+    }
+    this.#hdr = hdr;
+    if (hdr) {
+      this.#paint = hdrPainter(this.#canvas, () => this.#config?.codec === HDR && this.#on.fallback());
+    } else {
+      const context = this.#canvas.getContext('2d', { alpha: false });
+      this.#paint = (f) => context.drawImage(f, 0, 0, f.displayWidth, f.displayHeight);
+    }
+    if (change) this.#on.canvas();
   }
 
   receive({ frame, time, key, data }) {
@@ -78,9 +104,12 @@ export class Video {
       output: (f) => {
         if (decoder !== this.#decoder) return f.close();
         this.#errors = 0;
-        if (this.#frame) this.#frame.close();
-        else requestAnimationFrame(() => this.#draw());
+        const waiting = this.#frame;
+        waiting?.close();
         this.#frame = f;
+        // A hidden page has no animation frames, but its small window continues.
+        if (document.hidden && document.pictureInPictureElement) this.#draw();
+        else if (!waiting) requestAnimationFrame(() => this.#draw());
       },
       error: (e) => decoder === this.#decoder && this.#failed(e),
     });
@@ -118,7 +147,7 @@ export class Video {
       this.#canvas.height = h;
       this.#on.size(w, h);
     }
-    this.#ctx.drawImage(f, 0, 0, w, h);
+    this.#paint(f);
     f.close();
   }
 

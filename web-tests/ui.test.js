@@ -368,10 +368,12 @@ test('codec strings', () => {
   assert.equal(codecString(1, Uint8Array.of(1, 0x64, 0, 0x28, 0xff)), 'avc1.640028');
   const hvcc = Uint8Array.of(1, 0x01, 0x60, 0, 0, 0, 0xb0, 0, 0, 0, 0, 0, 153, 0xf0);
   assert.equal(codecString(2, hvcc), 'hvc1.1.6.L153.B0');
+  const main10 = Uint8Array.of(1, 0x02, 0x20, 0, 0, 0, 0xb0, 0, 0, 0, 0, 0, 153, 0xf0);
+  assert.equal(codecString(4, main10), 'hvc1.2.4.L153.B0');
 });
 
 test('files, element ids and CSP rules', () => {
-  const expected = 'app.js apps.js audio.js crypto.js files.js icon.png index.html input.js manifest.json proto.js qr.wasm scan.js style.css touch.js video.js';
+  const expected = 'app.js apps.js audio.js crypto.js files.js hdr.js icon.png index.html input.js manifest.json proto.js qr.wasm scan.js style.css touch.js video.js';
   assert.equal(readdirSync(new URL('../web/', import.meta.url)).sort().join(' '), expected);
   const html = read('index.html');
   for (const [, id] of read('app.js').matchAll(/\$\('([\w-]+)'\)/g)) assert.ok(html.includes(`id="${id}"`), id);

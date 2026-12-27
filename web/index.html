@@ -25,10 +25,11 @@
   <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></symbol>
   <symbol id="i-display" viewBox="0 0 24 24"><path d="M16 4.5H3.5v9H7"/><rect x="7" y="8.5" width="13.5" height="9" rx="1"/><path d="M10.5 20.5h6.5"/></symbol>
   <symbol id="i-fullscreen" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+  <symbol id="i-pip" viewBox="0 0 24 24"><path d="M10 18.5H3.5v-13h17V10"/><rect x="13" y="13" width="8" height="6" rx="1"/></symbol>
   <symbol id="i-disconnect" viewBox="0 0 24 24"><path d="M12 3v9M7 6.5a8 8 0 1 0 10 0"/></symbol>
 </svg>
 <main id="app">
-  <div id="stage"><canvas id="screen" aria-label="Mac screen"></canvas><div id="pointer"></div><output id="stats" hidden></output></div>
+  <div id="stage"><video id="small" aria-hidden="true" playsinline muted></video><canvas id="screen" aria-label="Mac screen"></canvas><div id="pointer"></div><output id="stats" hidden></output></div>
 
   <form id="card">
     <h1>expose-desk</h1>
@@ -147,6 +148,7 @@
     <button id="audio" type="button" aria-label="Audio" title="Audio" aria-pressed="false"><svg><use href="#i-audio"/></svg></button>
     <button id="keyboard" type="button" aria-label="Keyboard" title="Keyboard" aria-pressed="false"><svg><use href="#i-keyboard"/></svg></button>
     <button id="fullscreen" type="button" aria-label="Full screen" title="Full screen"><svg><use href="#i-fullscreen"/></svg></button>
+    <button id="pip" type="button" aria-label="Picture in picture" title="Picture in picture" aria-pressed="false"><svg><use href="#i-pip"/></svg></button>
     <button id="next-display" type="button" aria-label="Next display" title="Next display" hidden><svg><use href="#i-display"/></svg></button>
     <button id="disconnect" type="button" aria-label="Disconnect" title="Disconnect"><svg><use href="#i-disconnect"/></svg></button>
     <div id="apps" role="group" aria-label="Windows" hidden><div id="strip"></div><div id="app-title"></div></div>

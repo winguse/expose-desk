@@ -5,9 +5,11 @@
 
 use super::{audio, video, Gate};
 use crate::{
-    display::pixel_size,
+    display::{is_hdr, pixel_size},
     privacy,
-    proto::{HostMsg, StreamRequest, AUDIO_OPUS, CODEC_H264, NOTICE_ERROR, NOTICE_INFO},
+    proto::{
+        HostMsg, StreamRequest, AUDIO_OPUS, CODEC_H264, CODEC_HEVC_HDR, NOTICE_ERROR, NOTICE_INFO,
+    },
 };
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchRetained, DispatchTime};
@@ -15,11 +17,11 @@ use objc2::{
     define_class, msg_send, rc::Retained, runtime::ProtocolObject, AllocAnyThread, DefinedClass,
 };
 use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString, CFType};
-use objc2_core_graphics::{kCGColorSpaceSRGB, CGMainDisplayID};
+use objc2_core_graphics::{kCGColorSpaceDisplayP3_PQ, kCGColorSpaceSRGB, CGMainDisplayID};
 use objc2_core_media::{CMClock, CMSampleBuffer, CMTime};
 use objc2_core_video::{
-    kCVImageBufferYCbCrMatrix_ITU_R_709_2, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-    CVPixelBuffer,
+    kCVImageBufferYCbCrMatrix_ITU_R_709_2, kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+    kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, CVPixelBuffer,
 };
 use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol};
 use objc2_screen_capture_kit::*;
@@ -50,6 +52,7 @@ struct Target {
     display: u32,
     w: u16,
     h: u16,
+    codec: u8,
     /// The windows of this app are not captured, because they cover the screen.
     privacy: bool,
 }
@@ -226,16 +229,19 @@ impl Engine {
     fn find_target(&self) -> Option<Target> {
         let main = CGMainDisplayID();
         let mut max = (self.request.max_w, self.request.max_h);
-        if video::pick_codec(self.request.codecs) == CODEC_H264 {
+        if video::pick_codec(self.request.codecs, false) == CODEC_H264 {
             max = (max.0.min(video::H264_MAX.0), max.1.min(video::H264_MAX.1));
         }
         [self.request.display, main].into_iter().find_map(|id| {
             let display = if id == 0 { main } else { id };
             let (w, h) = fit(pixel_size(display)?, max);
+            let codecs = self.request.codecs;
+            let hdr = codecs & CODEC_HEVC_HDR != 0 && is_hdr(display);
             Some(Target {
                 display,
                 w,
                 h,
+                codec: video::pick_codec(codecs, hdr),
                 privacy: privacy::is_on(),
             })
         })
@@ -300,9 +306,16 @@ impl Engine {
             // A little less than the frame time. With the exact time, small timing errors can drop
             // each second frame.
             config.setMinimumFrameInterval(CMTime::new(9, i32::from(self.fps()) * 10));
-            config.setPixelFormat(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
             config.setColorMatrix(kCVImageBufferYCbCrMatrix_ITU_R_709_2);
-            config.setColorSpaceName(kCGColorSpaceSRGB);
+            if target.codec == CODEC_HEVC_HDR {
+                // `is_hdr` checked the macOS version. "Canonical" and BT.2100 cut the highlights.
+                config.setCaptureDynamicRange(SCCaptureDynamicRange::HDRLocalDisplay);
+                config.setPixelFormat(kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange);
+                config.setColorSpaceName(kCGColorSpaceDisplayP3_PQ);
+            } else {
+                config.setPixelFormat(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
+                config.setColorSpaceName(kCGColorSpaceSRGB);
+            }
             config.setShowsCursor(true);
             // One image waits in `latest`, and the encoder can hold others.
             config.setQueueDepth(5);
@@ -374,9 +387,14 @@ impl Engine {
     }
 
     fn encoder(self: &Arc<Self>, target: Target) -> Result<video::Encoder, String> {
-        let codec = video::pick_codec(self.request.codecs);
         let fps = self.fps();
-        let Target { display, w, h, .. } = target;
+        let Target {
+            display,
+            w,
+            h,
+            codec,
+            ..
+        } = target;
         let engine = Arc::downgrade(self);
         let output = move |result| {
             let Some(engine) = engine.upgrade() else {
@@ -668,6 +686,7 @@ mod tests {
             display: 1,
             w: 640,
             h: 360,
+            codec: CODEC_HEVC,
             privacy: false,
         });
         engine.state().encoder = Some(encoder.unwrap());

@@ -18,6 +18,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: non
 
 #stage { flex: 1; min-height: 0; position: relative; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
 #screen { position: absolute; left: 0; top: 0; }
+/* The source of picture in picture. Safari needs it in the layout. */
+#small { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 #pointer {
   position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border-radius: 50%; pointer-events: none;
   background: #0a5fd666; border: 2px solid #fff; box-shadow: 0 0 3px #000; opacity: 0; transition: opacity .3s;

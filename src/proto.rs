@@ -8,6 +8,7 @@ pub const MAX_FILE_CHUNK: usize = 64 << 10;
 
 pub const CODEC_H264: u8 = 1;
 pub const CODEC_HEVC: u8 = 2;
+/// 10 bits, Display P3 with the PQ curve, 100 nits = SDR white. The colour tags say sRGB.
 pub const CODEC_HEVC_HDR: u8 = 4;
 
 pub const AUDIO_OPUS: u8 = 1;

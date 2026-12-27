@@ -1,12 +1,16 @@
 //! VideoToolbox encoder. Produces length-prefixed NAL units and the `avcC` or `hvcC` description.
 
-use crate::proto::{CODEC_H264, CODEC_HEVC};
+use crate::proto::{CODEC_H264, CODEC_HEVC, CODEC_HEVC_HDR};
 use block2::RcBlock;
 use objc2_core_foundation::{
     CFArray, CFBoolean, CFData, CFDictionary, CFNumber, CFRetained, CFString, CFType,
 };
 use objc2_core_media::*;
-use objc2_core_video::CVPixelBuffer;
+use objc2_core_video::{
+    kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2,
+    kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_sRGB, CVAttachmentMode,
+    CVPixelBuffer,
+};
 use objc2_video_toolbox::*;
 use std::{
     ptr::{null_mut, NonNull},
@@ -29,6 +33,7 @@ pub type Output = Arc<dyn Fn(Result<Encoded, bool>) + Send + Sync>;
 pub struct Encoder {
     session: CFRetained<VTCompressionSession>,
     output: Output,
+    hdr: bool,
 }
 
 // SAFETY: VTCompressionSession can be used from any thread, and `output` is Send and Sync.
@@ -37,9 +42,11 @@ unsafe impl Send for Encoder {}
 /// The low latency H.264 encoder drops every frame of 4096x2304. 3840x2304 works.
 pub const H264_MAX: (u16, u16) = (3840, 2304);
 
-/// The best supported codec in the `codecs` bits. HDR is not supported yet.
-pub fn pick_codec(codecs: u8) -> u8 {
-    if codecs & CODEC_HEVC != 0 {
+/// The best codec in the `codecs` bits. `hdr`: the display can show HDR.
+pub fn pick_codec(codecs: u8, hdr: bool) -> u8 {
+    if hdr && codecs & CODEC_HEVC_HDR != 0 {
+        CODEC_HEVC_HDR
+    } else if codecs & CODEC_HEVC != 0 {
         CODEC_HEVC
     } else {
         CODEC_H264
@@ -55,7 +62,8 @@ impl Encoder {
         kbps: u32,
         output: Output,
     ) -> Result<Encoder, String> {
-        let hevc = codec == CODEC_HEVC;
+        let hdr = codec == CODEC_HEVC_HDR;
+        let hevc = hdr || codec == CODEC_HEVC;
         let mut session = null_mut();
         // SAFETY: `session` is a valid out pointer, and a success status means that we own the result.
         // The keys are framework constants with the value types that their documentation gives.
@@ -86,13 +94,19 @@ impl Encoder {
                 Some(s) if status == 0 => CFRetained::from_raw(s),
                 _ => return Err(format!("Video encoder failed to start ({status})")),
             };
-            let encoder = Encoder { session, output };
+            let encoder = Encoder {
+                session,
+                output,
+                hdr,
+            };
             let no: &CFType = CFBoolean::new(false).as_ref();
             encoder.set(kVTCompressionPropertyKey_RealTime, yes);
             encoder.set(kVTCompressionPropertyKey_AllowFrameReordering, no);
             encoder.set(
                 kVTCompressionPropertyKey_ProfileLevel,
-                if hevc {
+                if hdr {
+                    kVTProfileLevel_HEVC_Main10_AutoLevel
+                } else if hevc {
                     kVTProfileLevel_HEVC_Main_AutoLevel
                 } else {
                     kVTProfileLevel_H264_High_AutoLevel
@@ -113,7 +127,12 @@ impl Encoder {
             );
             encoder.set(
                 kVTCompressionPropertyKey_TransferFunction,
-                kCMFormatDescriptionTransferFunction_ITU_R_709_2,
+                // Not true for HDR. It stops the tone mapping of the browser: see `CODEC_HEVC_HDR`.
+                if hdr {
+                    kCMFormatDescriptionTransferFunction_sRGB
+                } else {
+                    kCMFormatDescriptionTransferFunction_ITU_R_709_2
+                },
             );
             encoder.set(
                 kVTCompressionPropertyKey_YCbCrMatrix,
@@ -149,6 +168,24 @@ impl Encoder {
     }
 
     pub fn encode(&self, image: &CVPixelBuffer, time: u64, force_key: bool) -> Result<(), String> {
+        if self.hdr {
+            // The same tags as the output. If they are different, the encoder converts the colours.
+            // SAFETY: framework constants, with the value types that belong to the keys.
+            unsafe {
+                for (key, value) in [
+                    (
+                        kCVImageBufferColorPrimariesKey,
+                        kCVImageBufferColorPrimaries_ITU_R_709_2,
+                    ),
+                    (
+                        kCVImageBufferTransferFunctionKey,
+                        kCVImageBufferTransferFunction_sRGB,
+                    ),
+                ] {
+                    image.set_attachment(key, value, CVAttachmentMode::ShouldPropagate);
+                }
+            }
+        }
         let output = self.output.clone();
         let done = RcBlock::new(move |status, _flags, sample: *mut CMSampleBuffer| {
             // SAFETY: the sample is null or valid during the callback.
@@ -325,8 +362,9 @@ pub(super) mod tests {
         }
         let d = frames[0].description.as_ref().unwrap();
         assert_eq!(d[0], 1);
-        if codec == CODEC_HEVC {
-            assert_eq!(d[1] & 0x1f, 1, "Main profile");
+        if codec != CODEC_H264 {
+            let profile = if codec == CODEC_HEVC { 1 } else { 2 };
+            assert_eq!(d[1] & 0x1f, profile, "Main or Main 10 profile");
             assert_eq!(d[21] & 3, 3, "4-byte lengths");
         } else {
             assert_eq!(d[1], 100, "High profile");
@@ -345,10 +383,17 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn encodes_hdr() {
+        check(CODEC_HEVC_HDR);
+    }
+
+    #[test]
     fn hdr_falls_back() {
-        assert_eq!(pick_codec(4), CODEC_H264);
-        assert_eq!(pick_codec(7), CODEC_HEVC);
-        assert_eq!(pick_codec(0), CODEC_H264);
+        assert_eq!(pick_codec(7, true), CODEC_HEVC_HDR);
+        assert_eq!(pick_codec(7, false), CODEC_HEVC);
+        assert_eq!(pick_codec(3, true), CODEC_HEVC);
+        assert_eq!(pick_codec(4, false), CODEC_H264);
+        assert_eq!(pick_codec(0, true), CODEC_H264);
     }
 
     /// The encoder must not wait for the next frame, because a static screen has none.

@@ -11,7 +11,7 @@ Update the status in the same commit as the work. "Done" means that the check pa
 | M4 | Touch and soft keyboard, clipboard, display selection, stay awake | Tested on a phone | Built |
 | M5 | System audio, file transfer in both directions | File hashes are equal. Video continues during a transfer. | Built |
 | M6 | HEVC, 120 fps, virtual display | Works, with H.264 fallback | Built |
-| M7 | HDR | First: a browser test that shows if HDR is possible. Then decide. | Not started |
+| M7 | HDR | A test picture with known brightness has the same values in the browser. | Built. The values are correct in Chrome and WebKit on a Mac. A real session and a phone: not tested |
 | M8 | Release: signing, notarization, size and resource report | Clean install on a second Mac | Not started |
 
 ## Work split
