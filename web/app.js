@@ -470,12 +470,19 @@ function showDisplays() {
     ...displays.map((d) => new Option(`${d.name || 'Display'} (${d.w} × ${d.h})${d.virtual ? ', virtual' : ''}`, d.id)),
   );
   $('display').value = shown;
+  $('next-display').hidden = displays.length < 2;
   $('virtual-remove').disabled = !displays.some((d) => d.id === shown && d.virtual);
 }
-$('display').addEventListener('change', () => {
-  display = Number($('display').value);
+function showDisplay(id) {
+  display = id;
   view.zoom = 1;
   requestStream();
+}
+$('display').addEventListener('change', () => showDisplay(Number($('display').value)));
+$('next-display').addEventListener('click', () => {
+  const next = displays[(displays.findIndex((d) => d.id === (display || shown)) + 1) % displays.length];
+  showDisplay(next.id);
+  toast(next.name || 'Display', 2000);
 });
 $('quality').addEventListener('change', requestStream);
 $('fps').addEventListener('change', requestStream);
