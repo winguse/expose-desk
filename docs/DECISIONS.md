@@ -44,7 +44,7 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 38 | HDR is automatic: it is on if the browser, its screen and the shown display support it | Owner request. No setting. It needs macOS 15. |
 | 39 | *(technical)* The HDR video has false colour tags (sRGB), and the viewer decodes the PQ curve with WebGPU | Measured in Chrome 159: a 2D canvas and a video with true tags lose everything that is brighter than white. With this method, a display showed 19 times white. |
 | 40 | Picture in picture is a normal video window that only shows the picture | Owner request. It also works while the tab is hidden. Browsers give a small window that accepts input only on desktop Chrome. |
-| 41 | In a home screen app on iOS, picture in picture opens Safari with a one-time code in the link | Owner request. The viewer makes the code, because iOS can block a link that opens later than the tap. The user must tap one time in Safari, because a browser starts picture in picture only after a tap. |
+| 41 | In a home screen app on iOS, picture in picture opens Safari with a one-time code in the link | Owner request. The viewer makes the code, because iOS can block a link that opens later than the tap. Tested on an iPhone: a `_blank` link and `window.open` do not work, only Safari does. The user must tap one time in Safari, because a browser starts picture in picture only after a tap. |
 
 ## Known risks
 
