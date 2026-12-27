@@ -25,7 +25,8 @@ pub struct Snapshot {
     /// `None` if no session runs.
     pub status: Option<Status>,
     pub link: Option<String>,
-    pub saved: Values,
+    /// The saved values and the options of `start`. `None` until the settings are loaded.
+    pub values: Option<Values>,
     pub error: Option<String>,
 }
 
@@ -150,8 +151,7 @@ impl Engine {
         if self.saved.is_none() {
             self.saved = Some((self.hooks.load)()?);
         }
-        let mut values = self.saved.clone().unwrap_or_default();
-        values.extend(self.overrides.clone());
+        let values = self.values().unwrap_or_default();
         if let Some(r) = &self.running {
             if r.values == values {
                 return Ok(r.link.clone());
@@ -182,11 +182,17 @@ impl Engine {
         }
     }
 
+    fn values(&self) -> Option<Values> {
+        let mut values = self.saved.clone()?;
+        values.extend(self.overrides.clone());
+        Some(values)
+    }
+
     fn snapshot(&self) -> Snapshot {
         Snapshot {
             status: self.running.as_ref().map(|r| *r.status.borrow()),
             link: self.running.as_ref().map(|r| r.link.clone()),
-            saved: self.saved.clone().unwrap_or_default(),
+            values: self.values(),
             error: self.error.clone(),
         }
     }

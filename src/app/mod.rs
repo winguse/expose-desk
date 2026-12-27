@@ -3,6 +3,8 @@
 mod engine;
 mod ui;
 
+pub use ui::preview;
+
 use crate::{config, control, session};
 use objc2::MainThreadMarker;
 use objc2_app_kit::NSApplication;
