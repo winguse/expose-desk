@@ -267,6 +267,8 @@ function receive(msg) {
       return apps.icon(msg);
     case 'Windows':
       return apps.set(msg.list);
+    case 'ActiveDisplay':
+      return followTo(msg.display);
     case 'Clipboard':
       return fromMac(msg.text);
     case 'Pong':
@@ -415,7 +417,17 @@ const files = new Files(send, buffered, {
   },
 });
 
-const apps = new Apps($('apps'), $('strip'), $('app-title'), (window) => send('ActivateWindow', { window }));
+let allWindows = false; // the strip shows all displays
+const watchWindows = (on) => send('WatchWindows', { mode: !on ? 0 : allWindows ? 2 : 1 });
+const apps = new Apps($('apps'), $('strip'), $('app-title'), {
+  activate: (window) => send('ActivateWindow', { window }),
+  double() {
+    allWindows = !allWindows;
+    $('apps').classList.toggle('all', allWindows);
+    toast(allWindows ? 'Windows of all displays' : 'Windows of this display', 2000);
+    watchWindows(true);
+  },
+});
 
 // ---- Clipboard ----
 
@@ -466,7 +478,7 @@ $('send-clipboard').addEventListener('click', async () => {
 const focusMac = () => $('sink').focus({ preventScroll: true });
 
 function toggleMenu(open) {
-  if (open === $('bar').hidden) send('WatchWindows', { on: open });
+  if (open === $('bar').hidden) watchWindows(open);
   $('bar').hidden = !open;
   $('menu').setAttribute('aria-expanded', open);
   if (stats.delay !== null && ready()) showStats();
@@ -533,11 +545,18 @@ function showDisplay(id) {
   requestStream();
 }
 $('display').addEventListener('change', () => showDisplay(Number($('display').value)));
-$('next-display').addEventListener('click', () => {
-  const next = displays[(displays.findIndex((d) => d.id === (display || shown)) + 1) % displays.length];
+function goTo(next) {
   showDisplay(next.id);
   toast(next.name || 'Display', 2000);
+}
+$('next-display').addEventListener('click', () => {
+  goTo(displays[(displays.findIndex((d) => d.id === (display || shown)) + 1) % displays.length]);
 });
+/** Shows the display with the active window. */
+function followTo(id) {
+  const next = displays.find((d) => d.id === id);
+  if (next && id !== (display || shown)) goTo(next);
+}
 $('quality').addEventListener('change', requestStream);
 $('fps').addEventListener('change', requestStream);
 

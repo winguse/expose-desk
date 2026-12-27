@@ -27,7 +27,7 @@ const SPEC = {
   VirtualDisplayRemove: [0x51, 'display u32'],
   FitDisplay: [0x52, 'display u32 w u16 h u16 fps u8'],
   SetPrivacy: [0x53, 'on bool'],
-  WatchWindows: [0x54, 'on bool'],
+  WatchWindows: [0x54, 'mode u8'],
   ActivateWindow: [0x55, 'window u32'],
   Ping: [0x60, 'value big'],
   Pong: [0x61, 'value big'],
@@ -40,6 +40,7 @@ const SPEC = {
   Password: [0x86, 'text text'],
   Windows: [0x87, 'list windows'],
   AppIcon: [0x88, 'app u32 name short png bytes'],
+  ActiveDisplay: [0x89, 'display u32'],
   Notice: [0x8f, 'code u8 text text'],
 };
 

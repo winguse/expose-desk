@@ -12,17 +12,14 @@ use crate::{
     privacy,
     proto::*,
     tunnel::{self, TunnelState},
-    windows::{self, Watcher},
+    windows::{self, Wanted, Watcher},
 };
 use futures_util::{stream::FuturesUnordered, SinkExt, StreamExt};
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::VecDeque,
     future::pending,
     pin::pin,
-    sync::{
-        atomic::{AtomicU32, Ordering::Relaxed},
-        Arc,
-    },
+    sync::{atomic::Ordering::Relaxed, Arc},
     time::Duration,
 };
 use tokio::{
@@ -477,11 +474,9 @@ struct Desktop<'a> {
     list_displays: fn() -> Vec<Display>,
     displays: Vec<Display>,
     next_ping: u64,
-    /// The display of the stream.
-    shown: Arc<AtomicU32>,
+    wanted: Arc<Wanted>,
+    /// Starts with the first stream.
     windows: Option<Watcher>,
-    /// The apps whose icon the viewer has.
-    icons: Arc<std::sync::Mutex<HashSet<i32>>>,
 }
 
 impl Desktop<'_> {
@@ -507,9 +502,8 @@ impl Desktop<'_> {
             list_displays,
             displays: Vec::new(),
             next_ping: 0,
-            shown: Arc::default(),
+            wanted: Arc::default(),
             windows: None,
-            icons: Arc::default(),
         }
     }
 
@@ -642,18 +636,20 @@ impl Desktop<'_> {
                 display::remove_virtual(display);
                 self.update_displays();
             }
-            ViewerMsg::WatchWindows { on } => {
-                self.windows = on.then(|| {
-                    let (shown, icons) = (self.shown.clone(), self.icons.clone());
-                    Watcher::start(shown, icons, self.late.clone())
-                });
-            }
+            ViewerMsg::WatchWindows { mode } => self.wanted.mode.store(mode, Relaxed),
             ViewerMsg::ActivateWindow { window } => {
                 let out = self.late.clone();
                 spawn_blocking(move || {
-                    if let Err(text) = windows::activate(window) {
-                        let code = NOTICE_ERROR;
-                        let _ = out.blocking_send(HostMsg::Notice { code, text });
+                    // It can be the active window already, and then the watcher sees no change.
+                    let message = match windows::activate(window) {
+                        Ok(display) => display.map(|display| HostMsg::ActiveDisplay { display }),
+                        Err(text) => {
+                            let code = NOTICE_ERROR;
+                            Some(HostMsg::Notice { code, text })
+                        }
+                    };
+                    if let Some(message) = message {
+                        let _ = out.blocking_send(message);
                     }
                 });
             }
@@ -696,7 +692,9 @@ impl Desktop<'_> {
             return self.error("This Mac has no display.".into());
         };
         request.display = display.id;
-        self.shown.store(display.id, Relaxed);
+        self.wanted.display.store(display.id, Relaxed);
+        self.windows
+            .get_or_insert_with(|| Watcher::start(self.wanted.clone(), self.late.clone()));
         request.fps = request.fps.clamp(1, self.settings.fps.max(1));
         request.max_kbps = request.max_kbps.min(self.settings.max_kbps);
         request.audio &= self.settings.audio;

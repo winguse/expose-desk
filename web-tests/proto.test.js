@@ -21,6 +21,8 @@ test('same vectors as src/proto.rs', () => {
     list: [{ id: 1, app: 2, front: true, title: 'A' }],
   });
   assert.deepEqual(decode(bytes(0x88, 0, 0, 0, 2, 1, 65, 7, 8)), { type: 'AppIcon', app: 2, name: 'A', png: bytes(7, 8) });
+  assert.deepEqual(decode(bytes(0x89, 0, 0, 0, 3)), { type: 'ActiveDisplay', display: 3 });
+  assert.deepEqual([...encode('WatchWindows', { mode: 2 })], [0x54, 2]);
   assert.deepEqual([...encode('SetPrivacy', { on: true })], [0x53, 1]);
   assert.equal(decode(bytes(0x7f, 1, 2)), null);
   const shortName = [0x80, 1, 0, 0, 0, 1, 7, 8, 4, 3, 3, 9, 65];

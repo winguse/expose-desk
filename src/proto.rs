@@ -116,8 +116,9 @@ pub enum ViewerMsg {
     VirtualDisplayRemove {
         display: u32,
     },
+    /// 0 = off, 1 = the streamed display, 2 = all displays.
     WatchWindows {
-        on: bool,
+        mode: u8,
     },
     ActivateWindow {
         window: u32,
@@ -160,6 +161,10 @@ pub enum HostMsg {
         on: bool,
     },
     Windows(Vec<Window>),
+    /// The active window is on this display now.
+    ActiveDisplay {
+        display: u32,
+    },
     AppIcon {
         app: i32,
         name: String,
@@ -276,7 +281,7 @@ fn decode_known(kind: u8, r: &mut Reader) -> Option<ViewerMsg> {
             fps: r.u8()?,
         },
         0x51 => VirtualDisplayRemove { display: r.u32()? },
-        0x54 => WatchWindows { on: r.bool()? },
+        0x54 => WatchWindows { mode: r.u8()? },
         0x55 => ActivateWindow { window: r.u32()? },
         0x30 if r.0.len() <= MAX_CLIPBOARD => Common(self::Common::Clipboard(r.text()?)),
         0x40 => Common(self::Common::FileBegin {
@@ -342,6 +347,7 @@ impl HostMsg {
                 }
                 out
             }
+            HostMsg::ActiveDisplay { display } => put!(0x89, display.to_be_bytes()),
             HostMsg::AppIcon { app, name, png } => {
                 let mut out = put!(0x88, app.to_be_bytes());
                 put_short(&mut out, name);
@@ -473,6 +479,10 @@ mod tests {
         assert_eq!(
             decode_viewer(&[0x55, 0, 0, 0, 9]),
             Ok(Some(ViewerMsg::ActivateWindow { window: 9 }))
+        );
+        assert_eq!(
+            HostMsg::ActiveDisplay { display: 3 }.encode(),
+            [0x89, 0, 0, 0, 3]
         );
     }
 

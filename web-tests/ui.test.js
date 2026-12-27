@@ -218,12 +218,14 @@ test('Option+Tab switches apps as Cmd+Tab', () => {
   assert.deepEqual(take(), [[0x3a, true], [0x3a, false], [0x37, true], ...tab, ...tab, [0x37, false]]);
 });
 
-test('the app strip turns only with more than 3 icons', () => {
-  const at = (pos, n) => Array.from({ length: n }, (_, i) => offset(i, pos, n) + 0);
+test('the app strip turns only if it has more icons than places', () => {
+  const at = (pos, n) => Array.from({ length: n }, (_, i) => offset(i, pos, n, 3) + 0);
   assert.deepEqual(at(0, 5), [0, 1, 2, -2, -1]);
   assert.deepEqual(at(-1, 5), at(4, 5));
   assert.deepEqual(at(12, 5), at(2, 5));
   assert.deepEqual(at(0, 3), [0, 1, 2]);
+  assert.equal(offset(7, 0, 8, 6.9), -1);
+  assert.equal(offset(6, 0, 7, 6.9), 6);
 });
 
 test('sticky modifier, text and large text', () => {

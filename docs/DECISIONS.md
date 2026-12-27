@@ -37,8 +37,9 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 31 | WebAssembly only for the QR code reader (`rqrr`) | Owner request: WebAssembly where it helps. Measured: the browser already decrypts (0.02 ms for a frame), decodes and draws with native code, and the JS for a frame takes less than 0.001 ms. WebAssembly would only add copies. |
 | 32 | Scroll speed setting for touch (normal = 3 times the finger), and gestures as on a Mac trackpad | Owner request. The settings page lists the gestures. |
 | 33 | *(technical)* The privacy screen hides the pointer with a private window server property | The pointer is above all windows, and only the active app can hide it with the public function alone. A hidden pointer is not in the capture, so the viewer draws its own. |
-| 34 | A second menu row shows the windows of the shown display, one icon for each window | Owner request. |
+| 34 | A second menu row, as wide as the menu buttons, shows the windows of the shown display, one icon for each window | Owner request. |
 | 35 | *(technical)* Windows come to the front through Accessibility, with the private `_AXUIElementGetWindow` | macOS does not let a background app activate others, and there is no public way from a window number to its Accessibility element. |
+| 36 | The viewer follows the active window to its display. A double tap on the window strip shows the windows of all displays. | Owner request. |
 
 ## Known risks
 

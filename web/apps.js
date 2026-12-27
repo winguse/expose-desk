@@ -1,20 +1,25 @@
-// The strip of windows below the menu: three icons wide, and it turns without an end.
+// The strip of windows below the menu buttons. It turns without an end.
 
 const SLOT = 48; // pixels for one icon, as in style.css
 const SLOP = 6; // pixels before a touch becomes a swipe
+const DOUBLE_TAP = 250; // ms
 const NOTCH = 100; // pixels of the mouse wheel for one icon
 
-/** Distance of an icon from the middle, in icons. With 3 or fewer icons, the strip does not turn. */
-export function offset(i, pos, n) {
+/** The strip turns only if an icon can go from one end to the other while nobody sees it. */
+const turns = (n, slots) => n >= slots + 1;
+
+/** Distance of an icon from the middle, in icons. The strip has a width of `slots` icons. */
+export function offset(i, pos, n, slots) {
   const d = i - pos;
-  return n > 3 ? d - n * Math.round(d / n) : d;
+  return turns(n, slots) ? d - n * Math.round(d / n) : d;
 }
 
 export class Apps {
   #box;
   #strip;
   #title;
-  #activate;
+  #on;
+  #slots = 3;
   #list = [];
   #next = null; // a list that came during a swipe
   #icons = new Map(); // app: { name, url }
@@ -24,14 +29,20 @@ export class Apps {
   #drag = null;
   #swiped = false;
   #wheel = 0;
+  #tap = 0; // the timer of a tap that can become a double tap
 
-  /** `activate(window)` runs when the user selects an icon. */
-  constructor(box, strip, title, activate) {
+  /** `on.activate(window)`: the user selected an icon. `on.double()`: a double tap. */
+  constructor(box, strip, title, on) {
     this.#box = box;
     this.#strip = strip;
     this.#title = title;
-    this.#activate = activate;
+    this.#on = on;
     box.addEventListener('mousedown', (e) => e.preventDefault()); // the keys continue to go to the Mac
+    new ResizeObserver(() => {
+      this.#slots = strip.clientWidth / SLOT || 3;
+      this.#draw();
+    }).observe(strip);
+    strip.addEventListener('click', (e) => this.#click(e));
     strip.addEventListener('pointerdown', (e) => this.#start(e));
     strip.addEventListener('pointermove', (e) => this.#move(e));
     for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => this.#end());
@@ -66,9 +77,9 @@ export class Apps {
       button.setAttribute('aria-label', [name, w.title].filter(Boolean).join(': '));
       button.setAttribute('aria-current', w.front);
     });
-    this.#box.hidden = !list.length;
+    this.#box.hidden = false; // also without windows, for the double tap
     const i = Math.max(0, list.findIndex((w) => w.id === wanted));
-    if (same) this.#go(this.#pos + offset(i, this.#pos, list.length));
+    if (same) this.#go(this.#pos + this.#offset(i));
     else this.#jump(i);
   }
 
@@ -76,7 +87,10 @@ export class Apps {
     for (const { url } of this.#icons.values()) URL.revokeObjectURL(url);
     this.#icons.clear();
     this.#drag = this.#next = null;
+    clearTimeout(this.#tap);
+    this.#tap = 0;
     this.set([]);
+    this.#box.hidden = true;
   }
 
   get #middle() {
@@ -84,7 +98,28 @@ export class Apps {
     return this.#list[((Math.round(this.#pos) % n) + n) % n];
   }
 
-  #button({ id, app }) {
+  #offset(i) {
+    return offset(i, this.#pos, this.#list.length, this.#slots);
+  }
+
+  #click(e) {
+    if (this.#swiped) return;
+    if (this.#tap) {
+      clearTimeout(this.#tap);
+      this.#tap = 0;
+      return this.#on.double();
+    }
+    const i = [...this.#strip.children].indexOf(e.target.closest('button'));
+    const id = this.#list[i]?.id;
+    this.#tap = setTimeout(() => {
+      this.#tap = 0;
+      if (id === undefined) return;
+      this.#go(this.#pos + this.#offset(this.#list.findIndex((w) => w.id === id)));
+      this.#on.activate(id);
+    }, DOUBLE_TAP);
+  }
+
+  #button({ app }) {
     const button = document.createElement('button');
     const image = document.createElement('img');
     button.type = 'button';
@@ -92,18 +127,12 @@ export class Apps {
     image.alt = '';
     image.draggable = false;
     button.append(image);
-    button.addEventListener('click', () => {
-      if (this.#swiped) return;
-      const n = this.#list.length;
-      this.#go(this.#pos + offset(this.#list.findIndex((w) => w.id === id), this.#pos, n));
-      this.#activate(id);
-    });
     return button;
   }
 
   #limit(pos) {
     const n = this.#list.length;
-    return n > 3 ? pos : Math.min(Math.max(0, n - 1), Math.max(0, pos));
+    return turns(n, this.#slots) ? pos : Math.min(Math.max(0, n - 1), Math.max(0, pos));
   }
 
   #jump(pos) {
@@ -127,15 +156,14 @@ export class Apps {
   }
 
   #draw() {
-    const n = this.#list.length;
     [...this.#strip.children].forEach((button, i) => {
-      const d = offset(i, this.#pos, n);
-      button.hidden = Math.abs(d) >= 2;
+      const d = this.#offset(i);
+      button.hidden = Math.abs(d) >= (this.#slots + 1) / 2;
       button.className = Math.abs(d) <= 0.5 ? 'middle' : '';
-      button.style.transform = `translateX(${(d + 1) * SLOT}px)`;
+      button.style.transform = `translateX(${(d + (this.#slots - 1) / 2) * SLOT}px)`;
     });
     const w = this.#middle;
-    this.#title.textContent = w ? w.title || this.#icons.get(w.app)?.name || '' : '';
+    this.#title.textContent = w ? w.title || this.#icons.get(w.app)?.name || '' : 'No windows';
   }
 
   #start(e) {
