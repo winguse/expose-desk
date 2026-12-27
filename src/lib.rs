@@ -9,6 +9,7 @@ pub mod files;
 pub mod http;
 pub mod input;
 pub mod media;
+pub mod monitor;
 pub mod power;
 pub mod privacy;
 pub mod proto;

@@ -1,6 +1,6 @@
 //! Display list and virtual displays.
 
-use crate::{privacy::private_function, proto::Display};
+use crate::{monitor, privacy::private_function, proto::Display};
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
 use objc2::{
     msg_send,
@@ -49,6 +49,15 @@ pub(crate) fn active() -> Vec<u32> {
         .copied()
         .filter(|&id| CGDisplayMirrorsDisplay(id) == 0)
         .collect()
+}
+
+/// Also has the displays that mirror another one.
+pub(crate) fn online() -> Vec<u32> {
+    let mut ids = [0; 32];
+    let mut count = 0;
+    // SAFETY: `ids` has the given size.
+    unsafe { CGGetOnlineDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count) };
+    ids[..count as usize].to_vec()
 }
 
 pub fn list() -> Vec<Display> {
@@ -480,24 +489,42 @@ fn configure(change: impl FnOnce(CGDisplayConfigRef) -> CGError) -> Result<(), S
 
 static DARK: AtomicBool = AtomicBool::new(false);
 
-/// With "Fit screen", the source only copies the fitted display. So an external source can be off
-/// while the privacy screen is dark. The others stay on, because macOS would move their windows.
+/// The monitors that `apply_dark` put in standby.
+static STANDBY: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
 /// Sets what the next `apply_dark` does. Fast.
 pub fn want_dark(dark: bool) {
     DARK.store(dark, Relaxed);
 }
 
-/// Can take some seconds. It always uses the newest `want_dark`.
+/// Turns the external displays off while the privacy screen is dark. Can take some seconds.
+/// It always uses the newest `want_dark`.
 pub fn apply_dark() {
+    let mut standby = STANDBY.lock().unwrap();
+    if DARK.load(Relaxed) {
+        for id in online() {
+            if !CGDisplayIsBuiltin(id) && !standby.contains(&id) && monitor::standby(id) {
+                standby.push(id);
+            }
+        }
+    } else {
+        // A monitor that does not answer stays in the list, so that the next call tries again.
+        standby.retain(|&id| !monitor::wake(id));
+    }
+    // `update_dark` locks it again.
+    drop(standby);
     update_dark(&mut FIT.lock().unwrap());
 }
 
+/// For a monitor that has no standby command. With "Fit screen", the source only copies the fitted
+/// display, so it can be disabled. Without it, macOS would move its windows.
 fn update_dark(fit: &mut Option<Fit>) {
     let Some(fit) = fit else { return };
     if DARK.load(Relaxed) {
         let id = fit.source;
         let made = virtuals().iter().any(|v| v.id == id);
-        if CGDisplayIsOnline(id) && !CGDisplayIsBuiltin(id) && !made {
+        let standby = STANDBY.lock().unwrap().contains(&id);
+        if CGDisplayIsOnline(id) && !CGDisplayIsBuiltin(id) && !made && !standby {
             fit.off = enable(id, false).is_ok();
         }
     } else if turn_on(fit) {

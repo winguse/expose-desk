@@ -29,7 +29,7 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 23 | The privacy screen stays on after a disconnect | Owner decision. The Mac stays protected and available. |
 | 24 | *(technical)* The privacy screen lets only marked events pass | The input of the viewer goes through the same event path as the real keyboard. |
 | 25 | The privacy screen is dark until a person touches the Mac | Owner request: no text that is always in one place, and less power. A display that sleeps cannot be captured, so only the backlight goes off. |
-| 26 | *(technical)* An external display that is not from Apple goes off only while Fit screen replaces it | Then it only copies the fitted display. Without that, macOS would move its windows. A private function disables it, and only for the life of the app. |
+| 26 | *(technical)* The privacy screen puts external displays in standby over DDC/CI | Tested on a Dell S2722QC: macOS does not notice it, so the windows and the picture for the viewer stay. A display without this command is disabled with a private function, but only while Fit screen replaces it, because macOS would move its windows. |
 | 27 | A `v*` tag builds a GitHub release | Owner request. Apple Silicon only, ad-hoc signed. |
 | 28 | The random password stays until the user makes a new one | Owner request. A saved link or home screen app continues to work. |
 | 29 | The QR code contains a one-time code that is valid for 30 seconds | Owner request. A photo of the screen must not give permanent access. |

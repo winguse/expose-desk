@@ -295,17 +295,13 @@ impl Backlight {
         let Some((get, _)) = self.functions else {
             return Vec::new();
         };
-        let mut ids = [0; 32];
-        let mut count = 0;
-        // SAFETY: `ids` has the given size.
-        unsafe { CGGetOnlineDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count) };
-        let brightness = |&id: &u32| {
+        let brightness = |id| {
             let mut value = 0.0;
             // SAFETY: `value` is valid during the call.
             (unsafe { get(id, &mut value) } == 0).then_some((id, value))
         };
-        ids[..count as usize]
-            .iter()
+        display::online()
+            .into_iter()
             .filter_map(brightness)
             .collect()
     }
