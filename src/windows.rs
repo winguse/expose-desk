@@ -8,7 +8,7 @@ use crate::{
 };
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::*;
-use objc2_application_services::{AXError, AXUIElement};
+use objc2_application_services::{AXError, AXUIElement, AXValue, AXValueType};
 use objc2_core_foundation::*;
 use objc2_core_graphics::*;
 use std::{
@@ -17,7 +17,7 @@ use std::{
     ptr::{null, NonNull},
     sync::{
         atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering::Relaxed},
-        Arc,
+        Arc, Mutex,
     },
     thread,
     time::Duration,
@@ -54,6 +54,7 @@ impl Watcher {
         thread::spawn(move || {
             let mut state = State::default();
             let mut cursor = Cursor::new();
+            let mut bounds = CGRect::ZERO;
             for poll in 0.. {
                 if stopped.load(Relaxed) {
                     return;
@@ -63,7 +64,15 @@ impl Watcher {
                 let messages = autoreleasepool(|_| {
                     let mut messages = Vec::new();
                     if poll % WINDOWS == 0 {
-                        messages = state.update(all(), shown, mode);
+                        let windows = all();
+                        // Not while macOS changes the display.
+                        let before = std::mem::replace(&mut bounds, CGDisplayBounds(shown));
+                        if let Some((display, active)) = windows.first() {
+                            if FILL.load(Relaxed) && *display == shown && before == bounds {
+                                fill(active, shown, bounds);
+                            }
+                        }
+                        messages = state.update(windows, shown, mode);
                     }
                     if privacy::is_on() {
                         messages.extend(cursor.update());
@@ -161,24 +170,37 @@ fn all() -> Vec<(u32, Window)> {
         .collect()
 }
 
+fn frame(info: &Info) -> Option<CGRect> {
+    let mut rect = CGRect::ZERO;
+    // SAFETY: this is a CoreGraphics constant, and `rect` is valid during the call.
+    unsafe {
+        let bounds = info.get(kCGWindowBounds)?;
+        CGRectMakeWithDictionaryRepresentation(bounds.downcast_ref(), &mut rect).then_some(rect)
+    }
+}
+
+/// True if the middle of `window` is in `area`.
+fn has_middle(area: &CGRect, window: &CGRect) -> bool {
+    let (x, y) = (
+        window.origin.x + window.size.width / 2.0,
+        window.origin.y + window.size.height / 2.0,
+    );
+    (area.origin.x..area.origin.x + area.size.width).contains(&x)
+        && (area.origin.y..area.origin.y + area.size.height).contains(&y)
+}
+
 fn window(info: &Info, displays: &[(u32, CGRect)]) -> Option<(u32, Window)> {
     // SAFETY: these are CoreGraphics constants.
-    let (id, pid, layer, alpha, bounds, name) = unsafe {
+    let (id, pid, layer, alpha, name) = unsafe {
         (
             kCGWindowNumber,
             kCGWindowOwnerPID,
             kCGWindowLayer,
             kCGWindowAlpha,
-            kCGWindowBounds,
             kCGWindowName,
         )
     };
-    let mut rect = CGRect::ZERO;
-    let bounds = info.get(bounds)?;
-    // SAFETY: `rect` is valid during the call.
-    if !unsafe { CGRectMakeWithDictionaryRepresentation(bounds.downcast_ref(), &mut rect) } {
-        return None;
-    }
+    let rect = frame(info)?;
     let CGSize { width, height } = rect.size;
     if number(info, layer)? != 0.0
         || number(info, alpha)? == 0.0
@@ -187,12 +209,7 @@ fn window(info: &Info, displays: &[(u32, CGRect)]) -> Option<(u32, Window)> {
     {
         return None;
     }
-    let (x, y) = (rect.origin.x + width / 2.0, rect.origin.y + height / 2.0);
-    let on = |r: &CGRect| {
-        (r.origin.x..r.origin.x + r.size.width).contains(&x)
-            && (r.origin.y..r.origin.y + r.size.height).contains(&y)
-    };
-    let &(display, _) = displays.iter().find(|(_, r)| on(r))?;
+    let &(display, _) = displays.iter().find(|(_, r)| has_middle(r, &rect))?;
     let title = info.get(name);
     let title = title.and_then(|t| t.downcast_ref::<CFString>().map(|t| t.to_string()));
     let window = Window {
@@ -220,6 +237,35 @@ pub fn activate(id: u32) -> Result<Option<u32>, String> {
 }
 
 fn raise(id: u32) -> Option<()> {
+    let (app, window) = element(id)?;
+    let yes = CFBoolean::new(true);
+    // SAFETY: the values have the types of the attributes.
+    unsafe {
+        window.set_attribute_value(&text("AXMain"), yes);
+        window.perform_action(&text("AXRaise"));
+        // macOS lets a background app do this only through Accessibility.
+        (app.set_attribute_value(&text("AXFrontmost"), yes) == AXError::Success).then_some(())
+    }
+}
+
+fn text(name: &'static str) -> CFRetained<CFString> {
+    CFString::from_static_str(name)
+}
+
+fn attribute(element: &AXUIElement, name: &'static str) -> Option<CFRetained<CFType>> {
+    let mut value: *const CFType = null();
+    // SAFETY: `value` is valid during the call, and this function owns the result.
+    unsafe {
+        let result = element.copy_attribute_value(&text(name), NonNull::from(&mut value));
+        if result != AXError::Success {
+            return None;
+        }
+        Some(CFRetained::from_raw(NonNull::new(value.cast_mut())?))
+    }
+}
+
+/// The Accessibility elements of the app and of the window.
+fn element(id: u32) -> Option<(CFRetained<AXUIElement>, CFRetained<AXUIElement>)> {
     type GetWindow = unsafe extern "C" fn(&AXUIElement, *mut u32) -> AXError;
     let get = private_function(
         c"/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices",
@@ -231,20 +277,11 @@ fn raise(id: u32) -> Option<()> {
     let found = info(CGWindowListOption::OptionIncludingWindow, id);
     // SAFETY: this is a CoreGraphics constant.
     let pid = number(found.first()?, unsafe { kCGWindowOwnerPID })? as i32;
-    let text = CFString::from_static_str;
-    let yes = CFBoolean::new(true);
-    // SAFETY: all objects live during the calls, and `windows` gets an array of elements that this
-    // function must release.
+    // SAFETY: all objects live during the calls, and `AXWindows` is an array of elements.
     unsafe {
         let app = AXUIElement::new_application(pid);
         app.set_messaging_timeout(1.0);
-        let mut windows: *const CFType = null();
-        if app.copy_attribute_value(&text("AXWindows"), NonNull::from(&mut windows))
-            != AXError::Success
-        {
-            return None;
-        }
-        let windows = CFRetained::from_raw(NonNull::new(windows.cast_mut())?);
+        let windows = attribute(&app, "AXWindows")?;
         let windows = windows
             .downcast_ref::<CFArray>()?
             .cast_unchecked::<AXUIElement>();
@@ -252,11 +289,164 @@ fn raise(id: u32) -> Option<()> {
             let mut own = 0;
             get(w, &mut own) == AXError::Success && own == id
         })?;
-        window.set_attribute_value(&text("AXMain"), yes);
-        window.perform_action(&text("AXRaise"));
-        // macOS lets a background app do this only through Accessibility.
-        (app.set_attribute_value(&text("AXFrontmost"), yes) == AXError::Success).then_some(())
+        Some((app, window))
     }
+}
+
+// ── Fill the display with the active window ──────────────────────────────────
+
+/// A window that was made as large as its display.
+struct Filled {
+    id: u32,
+    app: i32,
+    /// The display at that time. After a change of it, the window must fill it again.
+    bounds: CGRect,
+    /// The part of the display for windows.
+    area: CGRect,
+    /// The frame before that. `None` if the window cannot fill the display.
+    old: Option<CGRect>,
+}
+
+static FILL: AtomicBool = AtomicBool::new(false);
+static FILLED: Mutex<Vec<Filled>> = Mutex::new(Vec::new());
+/// The time that macOS needs to move the windows after a change of the displays.
+const SETTLE: Duration = Duration::from_millis(500);
+/// Terminals use full lines only, so they can be smaller than the display.
+const NEAR: f64 = 40.0;
+
+/// Sets if the active window fills the shown display. Fast. After `false`, call `restore`.
+pub fn want_fill(on: bool) {
+    FILL.store(on, Relaxed);
+}
+
+/// Can wait for the app and for the main thread.
+fn fill(active: &Window, display: u32, bounds: CGRect) {
+    let done = |f: &Filled| f.id == active.id && f.bounds == bounds;
+    // The Accessibility functions run in this thread for the own process, but AppKit cannot.
+    if active.app == std::process::id() as i32 || FILLED.lock().unwrap().iter().any(done) {
+        return;
+    }
+    // Before the lock, because the main thread also uses it.
+    let Some(area) = display::window_area(display, bounds) else {
+        return;
+    };
+    let mut filled = FILLED.lock().unwrap();
+    if !FILL.load(Relaxed) {
+        return;
+    }
+    let Some(now) = info(CGWindowListOption::OptionIncludingWindow, active.id)
+        .first()
+        .and_then(|w| frame(w))
+    else {
+        return;
+    };
+    let Some((_, window)) = element(active.id) else {
+        return; // An app that starts does not answer immediately.
+    };
+    let position = filled.iter().position(|f| f.id == active.id);
+    let before = position.and_then(|i| filled[i].old);
+    // Each tab of a window is a window, and a new tab is already large.
+    let tab = |f: &&Filled| f.app == active.app && f.old.is_some() && near(&f.area, &now);
+    let old = before
+        .or_else(|| filled.iter().find(tab)?.old)
+        .unwrap_or(now);
+    let can = can_fill(&window);
+    if can {
+        set_frame(&window, area);
+    }
+    let new = Filled {
+        id: active.id,
+        app: active.app,
+        bounds,
+        area,
+        old: (can || before.is_some()).then_some(old),
+    };
+    match position {
+        Some(i) => filled[i] = new,
+        None => filled.push(new),
+    }
+}
+
+fn near(a: &CGRect, b: &CGRect) -> bool {
+    [
+        a.origin.x - b.origin.x,
+        a.origin.y - b.origin.y,
+        a.size.width - b.size.width,
+        a.size.height - b.size.height,
+    ]
+    .iter()
+    .all(|d| d.abs() < NEAR)
+}
+
+/// Not for dialogs, windows with a fixed size and windows in macOS full screen.
+fn can_fill(window: &AXUIElement) -> bool {
+    let kind = attribute(window, "AXSubrole");
+    let kind = kind.and_then(|k| k.downcast_ref::<CFString>().map(|k| k.to_string()));
+    let full = attribute(window, "AXFullScreen");
+    let full = full.is_some_and(|f| f.downcast_ref::<CFBoolean>().is_some_and(|f| f.as_bool()));
+    let mut settable = 0;
+    // SAFETY: `settable` is valid during the call.
+    unsafe { window.is_attribute_settable(&text("AXSize"), NonNull::from(&mut settable)) };
+    kind.as_deref() == Some("AXStandardWindow") && !full && settable != 0
+}
+
+fn set_frame(window: &AXUIElement, rect: CGRect) {
+    let (mut origin, mut size) = (rect.origin, rect.size);
+    // SAFETY: the pointers are valid during the calls and have the given types.
+    unsafe {
+        let origin = AXValue::new(AXValueType::CGPoint, NonNull::from(&mut origin).cast());
+        let size = AXValue::new(AXValueType::CGSize, NonNull::from(&mut size).cast());
+        let (Some(origin), Some(size)) = (origin, size) else {
+            return;
+        };
+        // macOS limits the size by the position, and the position by the size.
+        window.set_attribute_value(&text("AXSize"), &size);
+        window.set_attribute_value(&text("AXPosition"), &origin);
+        window.set_attribute_value(&text("AXSize"), &size);
+    }
+}
+
+/// Gives the windows their old frames after `want_fill(false)`. Can take some seconds.
+pub fn restore() {
+    // The old frames are for the displays without "Fit screen", so its change must be complete.
+    let _ = display::apply_fit();
+    thread::sleep(SETTLE);
+    if !FILL.load(Relaxed) {
+        put_back(display::is_fitted());
+    }
+}
+
+/// `limit`: the display is smaller than before, so the windows must stay in it.
+pub fn put_back(limit: bool) {
+    let mut filled = FILLED.lock().unwrap();
+    // The first tab has the correct frame, so it is the last one here.
+    for f in filled.drain(..).rev() {
+        let (Some(old), Some((_, window))) = (f.old, element(f.id)) else {
+            continue;
+        };
+        set_frame(&window, if limit { inside(old, f.area) } else { old });
+    }
+}
+
+/// Moves `rect` into `area`, and makes it smaller if necessary.
+fn inside(rect: CGRect, area: CGRect) -> CGRect {
+    let fit = |at: f64, len: f64, start: f64, space: f64| {
+        let len = len.min(space);
+        (at.clamp(start, start + space - len), len)
+    };
+    let (x, w) = fit(
+        rect.origin.x,
+        rect.size.width,
+        area.origin.x,
+        area.size.width,
+    );
+    let (y, h) = fit(
+        rect.origin.y,
+        rect.size.height,
+        area.origin.y,
+        area.size.height,
+    );
+    CGRect::new(CGPoint::new(x, y), CGSize::new(w, h))
 }
 
 #[cfg(test)]
@@ -315,6 +505,15 @@ mod tests {
         assert_eq!(state.update(windows(), 1, 1), []);
         let list: Vec<(u32, bool)> = ids(state.update(windows(), 1, 2));
         assert_eq!(list, [(30, false), (20, true), (10, false)]);
+    }
+
+    #[test]
+    fn keeps_a_window_inside_a_smaller_display() {
+        let rect = |x, y, w, h| CGRect::new(CGPoint::new(x, y), CGSize::new(w, h));
+        let area = rect(100.0, 30.0, 640.0, 1200.0);
+        let old = rect(900.0, 200.0, 1400.0, 800.0);
+        assert_eq!(inside(old, area), rect(100.0, 200.0, 640.0, 800.0));
+        assert!(near(&rect(100.0, 30.0, 633.0, 1190.0), &area) && !near(&old, &area));
     }
 
     /// Brings a window to the front, on a different display if there is one, then the first again.

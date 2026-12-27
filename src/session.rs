@@ -471,7 +471,7 @@ struct Desktop<'a> {
     files: Files,
     /// Same channel as `files`, for results from blocking tasks.
     late: mpsc::Sender<HostMsg>,
-    /// The viewer used FitDisplay or VirtualDisplayAdd.
+    /// The viewer used FitDisplay, VirtualDisplayAdd or FillWindows.
     changed_displays: bool,
     /// The viewer closed the session, or a person at the Mac did.
     left: bool,
@@ -655,6 +655,13 @@ impl Desktop<'_> {
                 self.update_displays();
             }
             ViewerMsg::WatchWindows { mode } => self.wanted.mode.store(mode, Relaxed),
+            ViewerMsg::FillWindows { on } => {
+                self.changed_displays = true;
+                windows::want_fill(on);
+                if !on {
+                    spawn_blocking(windows::restore);
+                }
+            }
             ViewerMsg::AddCode(code) => self.settings.codes.insert(code),
             ViewerMsg::ActivateWindow { window } => {
                 let out = self.late.clone();

@@ -61,6 +61,7 @@ Plaintext = `type u8` + body.
 | `0x54` | WatchWindows | `mode u8` (0 = off, 1 = the streamed display, 2 = all displays). The host sends `Windows` and `AppIcon` only while this is not 0. The viewer sends 0 when the menu closes. |
 | `0x55` | ActivateWindow | `window u32`. Brings one window to the front. The host answers with `ActiveDisplay`, or with a Notice. |
 | `0x56` | AddCode | text, 22 characters: a one-time code that the viewer made (128 random bits, base64url). Another browser can log in with it one time in the next 30 s, as with a QR code. |
+| `0x57` | FillWindows | `on u8`. While it is on, the host makes the active window as large as the streamed display. |
 | `0x52` | FitDisplay | `display u32`, `w u16`, `h u16`, `fps u8`. `w` = 0 removes it. |
 
 - `x` and `y`: 0 to 65535 across the streamed display.
@@ -68,6 +69,7 @@ Plaintext = `type u8` + body.
 - Mac browsers do not report `keyup` for a key that is released while Command is down. The viewer sends these releases itself when Command goes up.
 - VirtualDisplayAdd: `w` and `h` are points. With `hidpi` = 1, the display has 2 × 2 pixels for each point.
 - FitDisplay: makes one HiDPI virtual display of `w` × `h` points (320 to 4096), or changes its size. Only `display` mirrors it, so it shows the windows of that display. The other displays do not change, but macOS can move them to close a gap. If there is one already and `display` is a different display of the list, the host restores the old one first. If `display` is not in the list, the host keeps the current one, or uses the main display. When the session ends, the host removes all virtual displays and restores the arrangement and resolution of the others. It does this immediately if the viewer closes the WebSocket or the user of the Mac disconnects it, and after 30 s if the connection was lost, so that the viewer can connect again. The viewer sends FitDisplay after each login, with `w` = 0 if it does not want one. `Displays` does not contain displays that mirror another one.
+- FillWindows: the window gets the display without the menu bar and the Dock, one time for each window and each size of the display. It does not change dialogs, windows with a fixed size, windows in macOS full screen and the window of expose-desk. With `on` = 0, the host gives the windows their old frames, but keeps them inside a fitted display. When the session ends, it does the same, with the same delay as for FitDisplay. The viewer sends FillWindows after each login, after FitDisplay.
 - `codecs` bits: 1 = H.264, 2 = HEVC 8-bit, 4 = HEVC 10-bit HDR. The host uses the highest bit that it supports, and HDR only if the display supports it and macOS is 15 or later. H.264 is always the fallback. The viewer sends bit 4 only if its screen supports HDR.
 - HDR video: Display P3 with the PQ curve and the BT.709 matrix, video range. 100 nits is SDR white. The colour tags in the stream say sRGB, so that the decoder of the browser does not change the values.
 

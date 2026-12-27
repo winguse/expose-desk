@@ -111,6 +111,7 @@ function opened(c) {
   ping();
   requestStream();
   sendFit(); // without `fitted`, this removes the display of a viewer before this one
+  send('FillWindows', { on: fill }); // after FitDisplay, because the Mac restores the windows after the display
   stayAwake();
 }
 
@@ -653,6 +654,18 @@ function refit() {
 $('fit-zoom').addEventListener('change', refit);
 screen.orientation?.addEventListener('change', refit);
 document.addEventListener('fullscreenchange', refit);
+
+// The active window is as large as the display. This device remembers the choice.
+const FILL = 'expose-desk fill';
+let fill = (localStorage.getItem(FILL) ?? String(coarse)) === 'true';
+$('fill').setAttribute('aria-pressed', fill);
+$('fill').addEventListener('click', () => {
+  fill = !fill;
+  localStorage.setItem(FILL, fill);
+  $('fill').setAttribute('aria-pressed', fill);
+  toast(fill ? 'The active window fills the display' : 'Windows have their old size', 2000);
+  send('FillWindows', { on: fill });
+});
 
 function setAudio(on) {
   audioOn = on;

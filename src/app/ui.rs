@@ -8,6 +8,7 @@ use crate::control::{Call, Request};
 use crate::privacy;
 use crate::session::CODE_LIFE;
 use crate::tunnel::TunnelState;
+use crate::windows;
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
@@ -185,6 +186,7 @@ define_class!(
             if let Some(network) = self.ivars().network.take() {
                 let _ = network.join();
             }
+            windows::put_back(false);
             // Puts the brightness back.
             let _ = privacy::set(false);
         }

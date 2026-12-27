@@ -45,9 +45,11 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 39 | *(technical)* The HDR video has false colour tags (sRGB), and the viewer decodes the PQ curve with WebGPU | Measured in Chrome 159: a 2D canvas and a video with true tags lose everything that is brighter than white. With this method, a display showed 19 times white. |
 | 40 | Picture in picture is a normal video window that only shows the picture | Owner request. It also works while the tab is hidden. Browsers give a small window that accepts input only on desktop Chrome. |
 | 41 | In a home screen app on iOS, picture in picture opens Safari with a one-time code in the link | Owner request. The viewer makes the code, because iOS can block a link that opens later than the tap. Tested on an iPhone: a `_blank` link and `window.open` do not work, only Safari does. The user must tap one time in Safari, because a browser starts picture in picture only after a tap. |
+| 42 | The active window fills the shown display. A menu button changes this. It is on by default if the main pointer of the device is a finger. | Owner request, and the owner selected this and not macOS full screen or a zoom in the viewer. The windows get their old size after the session. |
 
 ## Known risks
 
+- **Active window fills the display:** if the app crashes or is killed, the windows stay large. A window in a different space also stays large.
 - **HDR:** it depends on WebGPU in the browser. If the GPU stops, for example in the background on a phone, the session continues without HDR until the page loads again.
 - **Picture in picture:** iOS does not permit it in a home screen app, only in Safari ([WebKit bug 303885](https://bugs.webkit.org/show_bug.cgi?id=303885)). See decision 41.
 - **Virtual display:** private Apple API. A macOS update can break it. Not possible in the Mac App Store.

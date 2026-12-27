@@ -30,6 +30,7 @@ const SPEC = {
   WatchWindows: [0x54, 'mode u8'],
   ActivateWindow: [0x55, 'window u32'],
   AddCode: [0x56, 'text text'],
+  FillWindows: [0x57, 'on bool'],
   Ping: [0x60, 'value big'],
   Pong: [0x61, 'value big'],
   Displays: [0x80, 'list displays'],

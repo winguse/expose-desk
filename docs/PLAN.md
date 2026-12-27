@@ -38,5 +38,6 @@ One person or agent does the integration, and owns `Cargo.toml`, `src/lib.rs`, `
 - App strip: Cmd+Tab from the keyboard of the viewer. In full screen the page asks the browser for all keys, but if a Mac browser gets Cmd+Tab is not known. Option+Tab always works.
 - Three-finger gestures: iOS also uses three fingers for undo and copy in text fields. Test it on an iPhone with the keyboard open.
 - Scan QR code: tested in Chrome with a simulated camera. Not tested with a real phone.
+- Active window fills the display: with Fit screen, rotation, tabs, and restore after disconnect.
 - After Fit screen, macOS can leave windows smaller or in a different position.
 - `CGDisplayBounds` after a change of the display arrangement.

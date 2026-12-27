@@ -1,6 +1,6 @@
 //! Display list and virtual displays.
 
-use crate::{monitor, privacy::private_function, proto::Display};
+use crate::{monitor, privacy::private_function, proto::Display, windows};
 use dispatch2::{run_on_main, DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
 use objc2::{
     available, msg_send,
@@ -9,7 +9,7 @@ use objc2::{
     sel,
 };
 use objc2_app_kit::NSScreen;
-use objc2_core_foundation::{CFDictionary, CFRetained, CFString, CFType, CGSize};
+use objc2_core_foundation::{CFDictionary, CFRetained, CFString, CFType, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::*;
 use objc2_foundation::{ns_string, NSArray, NSNumber, NSPoint, NSString};
 use std::{
@@ -100,15 +100,38 @@ pub(crate) fn is_hdr(id: u32) -> bool {
     available!(macos = 15.0)
         && run_on_main(|mtm| {
             NSScreen::screens(mtm).iter().any(|s| {
-                let number = s
-                    .deviceDescription()
-                    .objectForKey(ns_string!("NSScreenNumber"));
-                number
-                    .and_then(|n| n.downcast::<NSNumber>().ok())
-                    .is_some_and(|n| n.as_u32() == id)
+                is_screen(&s, id)
                     && s.maximumPotentialExtendedDynamicRangeColorComponentValue() > 1.0
             })
         })
+}
+
+fn is_screen(screen: &NSScreen, id: u32) -> bool {
+    let number = screen
+        .deviceDescription()
+        .objectForKey(ns_string!("NSScreenNumber"));
+    number
+        .and_then(|n| n.downcast::<NSNumber>().ok())
+        .is_some_and(|n| n.as_u32() == id)
+}
+
+/// The part of the display without the menu bar and the Dock, in the coordinates of `bounds`.
+/// `None` if AppKit does not have the size of `bounds` yet. Waits for the main thread.
+pub(crate) fn window_area(id: u32, bounds: CGRect) -> Option<CGRect> {
+    run_on_main(|mtm| {
+        let screen = NSScreen::screens(mtm).iter().find(|s| is_screen(s, id))?;
+        let (all, free) = (screen.frame(), screen.visibleFrame());
+        // AppKit counts from the bottom.
+        let x = bounds.origin.x + free.origin.x - all.origin.x;
+        let top = all.origin.y + all.size.height - free.origin.y - free.size.height;
+        let origin = CGPoint::new(x, bounds.origin.y + top);
+        (all.size == bounds.size).then_some(CGRect::new(origin, free.size))
+    })
+}
+
+/// True while "Fit screen" is on.
+pub(crate) fn is_fitted() -> bool {
+    FIT_ID.load(Relaxed) != 0
 }
 
 /// `NSScreen` has better names, but it needs the main thread.
@@ -332,7 +355,7 @@ static FIT_WANTED: Mutex<Option<(u32, FitSize)>> = Mutex::new(None);
 /// Counts the calls of `want_fit`.
 static FIT_CALLS: AtomicU32 = AtomicU32::new(0);
 
-/// Removes all virtual displays after `delay`, if nobody calls `want_fit` before that. Does not wait.
+/// Removes all virtual displays and restores the windows after `delay`, if nobody calls `want_fit` before that. Does not wait.
 pub fn release(delay: Duration) {
     let calls = FIT_CALLS.load(Relaxed);
     // Not a tokio task, because the runtime can be stopping.
@@ -342,6 +365,8 @@ pub fn release(delay: Duration) {
             want_fit(None);
             let _ = apply_fit();
             virtuals().clear();
+            windows::want_fill(false);
+            windows::restore();
         }
     });
 }
