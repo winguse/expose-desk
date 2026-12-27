@@ -7,6 +7,7 @@ import { Audio, audioSupported } from './audio.js';
 import { Input, View, fitSize } from './input.js';
 import { Touch } from './touch.js';
 import { Files } from './files.js';
+import { Scanner, secretIn } from './scan.js';
 
 const $ = (id) => document.getElementById(id);
 const SECRET = 'expose-desk secret';
@@ -53,11 +54,13 @@ function keepSecret() {
 }
 
 function card(message, button) {
+  showCamera(false);
   $('card').hidden = false;
   $('message').textContent = message;
   $('password-row').hidden = !button || !!secret;
   $('remember-row').hidden = $('password-row').hidden;
   $('password').disabled = !button || !!secret; // a hidden required field blocks submit
+  $('scan').hidden = $('password-row').hidden || !navigator.mediaDevices;
   $('connect').hidden = !button;
   $('connect').textContent = button ?? '';
   $('cancel').hidden = !!button || !codecs;
@@ -164,6 +167,35 @@ $('card').addEventListener('submit', (e) => {
   retry = 0;
   connect();
 });
+
+// ---- QR code ----
+
+const scanner = new Scanner($('camera'));
+
+function showCamera(on) {
+  if (!on) scanner.stop();
+  $('camera').hidden = !on;
+  $('password-row').hidden = $('connect').hidden = on; // a small screen has no place for all
+  $('scan').textContent = on ? 'Stop camera' : 'Scan QR code';
+}
+
+$('scan').addEventListener('click', async () => {
+  if (scanner.on) return card('Type the password of this Mac.', 'Connect');
+  $('message').textContent = 'Show the QR code on the Mac, and point the camera at it.';
+  showCamera(true);
+  try {
+    await scanner.start((text) => {
+      const hash = secretIn(text, location.origin);
+      if (hash) location.replace(hash); // the same as a link: `hashchange` connects
+      else $('message').textContent = 'This QR code is not for this Mac.';
+    });
+  } catch (e) {
+    showCamera(false);
+    $('message').textContent =
+      e.name === 'NotAllowedError' ? 'The browser does not permit the camera. Allow it, or type the password.' : `The camera does not work: ${e.message}`;
+  }
+});
+document.addEventListener('visibilitychange', () => document.hidden && scanner.on && showCamera(false));
 
 function quit() {
   clearTimeout(retryTimer);

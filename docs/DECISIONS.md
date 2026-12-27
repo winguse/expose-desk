@@ -33,6 +33,8 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 27 | A `v*` tag builds a GitHub release | Owner request. Apple Silicon only, ad-hoc signed. |
 | 28 | The random password stays until the user makes a new one | Owner request. A saved link or home screen app continues to work. |
 | 29 | The QR code contains a one-time code that is valid for 30 seconds | Owner request. A photo of the screen must not give permanent access. |
+| 30 | The password page can scan the QR code | Owner request. A home screen app does not get the link from the camera app of the phone. |
+| 31 | WebAssembly only for the QR code reader (`rqrr`) | Owner request: WebAssembly where it helps. Measured: the browser already decrypts (0.02 ms for a frame), decodes and draws with native code, and the JS for a frame takes less than 0.001 ms. WebAssembly would only add copies. |
 
 ## Known risks
 

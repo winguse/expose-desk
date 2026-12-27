@@ -23,7 +23,8 @@ The expose server and any proxy cannot read or change a session without detectio
 - The app makes codes only while the window shows the QR code (a new one each 15 seconds), and for `start` and `link` in the CLI. A new password makes all codes invalid.
 - The viewer reads the fragment, removes it from the address bar with `history.replaceState`, and keeps the secret in `sessionStorage`. A failed login clears it.
 - The user can select "Remember the password on this device". Then it is also in `localStorage`, without encryption. The default is off.
-- No fragment and no saved secret: show the password page.
+- No fragment and no saved secret: show the password page. Its **Scan QR code** button opens the camera. The page reads the QR code itself, and sends no picture. It accepts only a link with its own origin, then continues as with a link.
+- A QR code never contains the password, only a one-time code.
 
 ## Privacy screen
 
@@ -57,6 +58,6 @@ Text copied from the window has the marker `org.nspasteboard.ConcealedType`.
 
 ## HTTP headers
 
-`Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'`,
+`Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'`,
 `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`.
 `/ws` rejects a request if the `Origin` host is not equal to `Host`.

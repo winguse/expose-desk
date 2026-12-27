@@ -306,7 +306,7 @@ test('codec strings', () => {
 });
 
 test('files, element ids and CSP rules', () => {
-  const expected = 'app.js audio.js crypto.js files.js icon.png index.html input.js manifest.json proto.js style.css touch.js video.js';
+  const expected = 'app.js audio.js crypto.js files.js icon.png index.html input.js manifest.json proto.js qr.wasm scan.js style.css touch.js video.js';
   assert.equal(readdirSync(new URL('../web/', import.meta.url)).sort().join(' '), expected);
   const html = read('index.html');
   for (const [, id] of read('app.js').matchAll(/\$\('([\w-]+)'\)/g)) assert.ok(html.includes(`id="${id}"`), id);

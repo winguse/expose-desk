@@ -21,7 +21,7 @@ A macOS remote desktop host in Rust. A browser is the viewer. All traffic goes t
 - **Docs and code must agree.** If behavior changes, change the spec in the same commit. If they disagree, stop and find which is correct.
 - **No listening network socket.** Not on localhost either. The only local endpoint is the Unix control socket.
 - **No WebRTC, STUN, TURN or Tailscale.**
-- **Rust only.** Exception: the viewer in `web/` is plain HTML, CSS and JS. No framework, no bundler, no npm.
+- **Rust only.** Exception: the viewer in `web/` is plain HTML, CSS and JS. No framework, no bundler, no npm. Heavy computation in the viewer is Rust as WebAssembly (`qr/`). After a change in `qr/`, run `qr/build.sh` and commit `web/qr.wasm`.
 - **Small footprint.** Use a macOS framework before a crate. A new dependency needs a reason in `docs/DECISIONS.md`.
 - **Minimum code.** No speculative options or abstractions.
 - `unsafe` is permitted only for macOS FFI. State the invariant in a short `// SAFETY:` comment.

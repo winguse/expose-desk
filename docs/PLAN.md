@@ -35,5 +35,6 @@ One person or agent does the integration, and owns `Cargo.toml`, `src/lib.rs`, `
 - Android: a word possibly reaches the Mac only when it is complete.
 - Fit screen: mirroring, phone rotation, and restore after disconnect. The automatic test `fits_one_display_and_restores` is ignored, because it changes the real displays.
 - Privacy screen: cover, block of local input, Esc for 3 seconds with a countdown, backlight, external displays in standby, state after disconnect. Only the event rules have automatic tests.
+- Scan QR code: tested in Chrome with a simulated camera. Not tested with a real phone.
 - After Fit screen, macOS can leave windows smaller or in a different position.
 - `CGDisplayBounds` after a change of the display arrangement.

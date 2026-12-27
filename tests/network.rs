@@ -243,7 +243,9 @@ async fn page_loads_with_security_headers() {
     let page = get(addr, "/").await;
     let (head, body) = page.split_once("\r\n\r\n").unwrap();
     assert!(head.starts_with("HTTP/1.1 200 OK\r\n"));
-    assert!(head.contains("Content-Security-Policy: default-src 'none'; script-src 'self';"));
+    assert!(head.contains(
+        "Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval';"
+    ));
     assert!(head.contains("Referrer-Policy: no-referrer"));
     assert_eq!(body, include_str!("../web/index.html"));
     assert!(get(addr, "/app.js").await.contains("text/javascript"));

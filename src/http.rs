@@ -18,7 +18,7 @@ const MAX_HEAD: usize = 16 << 10;
 /// For the full request and response.
 const TIMEOUT: Duration = Duration::from_secs(30);
 
-const HEADERS: &str = "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'\r\n\
+const HEADERS: &str = "Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'\r\n\
     Referrer-Policy: no-referrer\r\n\
     X-Content-Type-Options: nosniff\r\n\
     Cache-Control: no-store\r\n\
@@ -48,6 +48,8 @@ files! {
     "/input.js" "input.js" "text/javascript; charset=utf-8",
     "/touch.js" "touch.js" "text/javascript; charset=utf-8",
     "/files.js" "files.js" "text/javascript; charset=utf-8",
+    "/scan.js" "scan.js" "text/javascript; charset=utf-8",
+    "/qr.wasm" "qr.wasm" "application/wasm",
 }
 
 enum Reply {

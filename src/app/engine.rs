@@ -353,7 +353,9 @@ mod tests {
             assert_eq!(send(Request::Start(Values::new())), Ok(link.clone()));
             assert_eq!(send(Request::Link), Ok(link.clone()));
             let code = send(Request::Code).unwrap();
-            assert!(code.starts_with("https://h/#") && code != link);
+            assert!(code.starts_with("https://h/#"));
+            // A QR code must never contain the password.
+            assert!(!code.contains(link.split_once('#').unwrap().1));
             wait_for(send, "Tunnel: online\nViewer: connected");
             send(Request::Disconnect).unwrap();
             wait_for(send, "Viewer: not connected");

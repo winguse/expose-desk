@@ -30,9 +30,11 @@ check: fmt clippy test test-web ## Run all checks (faster: make -j4 check)
 
 fmt:
 	cargo fmt --check
+	cargo fmt --check --manifest-path qr/Cargo.toml
 
 clippy:
 	cargo clippy --all-targets --target-dir target/clippy -- -D warnings
+	cargo clippy --manifest-path qr/Cargo.toml --target-dir target/clippy -- -D warnings
 
 test:
 	cargo test
