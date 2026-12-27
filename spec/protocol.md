@@ -87,6 +87,7 @@ Plaintext = `type u8` + body.
 
 - After login, the host sends one Notice with code 3 for each missing permission (Screen Recording, Accessibility).
 - The video contains the Mac pointer.
+- While `audio` in StreamRequest is on, the host mutes the sound output of the Mac. The capture is not affected. The sound comes back when the viewer turns the audio off or the session ends. If the output has no mute (most monitors), the host sends a Notice.
 - AudioConfig decoder data: empty for Opus (mono or stereo, one raw packet in each AudioFrame), AudioSpecificConfig for AAC-LC.
 - `Windows` has the visible windows with their middle on the streamed display or on any display, not the minimized ones or those in other spaces. The order does not change with the focus. The host looks for changes each 0.5 s.
 - The host sends `Displays` after login and after each change.

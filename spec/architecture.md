@@ -20,7 +20,7 @@ One process, one binary, one crate. The QR code reader of the viewer is a separa
 | `src/crypto.rs` | Handshake, key derivation, record encryption |
 | `src/proto.rs` | Message encode and decode. No I/O. |
 | `src/session.rs` | Login, viewer replacement, message dispatch, send priority, rate control |
-| `src/media/` | `capture.rs` (ScreenCaptureKit), `video.rs` (VideoToolbox), `audio.rs` |
+| `src/media/` | `capture.rs` (ScreenCaptureKit), `video.rs` (VideoToolbox), `audio.rs`, `mute.rs` (sound output of the Mac) |
 | `src/display.rs` | Display list, virtual display |
 | `src/windows.rs` | Windows and app icons of a display, bring a window to the front |
 | `src/input.rs` | CGEvent mouse, scroll, keyboard, text |

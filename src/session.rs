@@ -7,7 +7,7 @@ use crate::{
     files::Files,
     http,
     input::Input,
-    media::{Gate, Stream},
+    media::{Gate, Mute, Stream},
     power::Awake,
     privacy,
     proto::*,
@@ -460,6 +460,8 @@ struct Desktop<'a> {
     gate: Arc<Gate>,
     media: mpsc::Receiver<HostMsg>,
     stream: Option<Stream>,
+    /// While the viewer plays the sound.
+    mute: Option<Mute>,
     input: Option<Input>,
     files: Files,
     /// Same channel as `files`, for results from blocking tasks.
@@ -492,6 +494,7 @@ impl Desktop<'_> {
             gate: Arc::default(),
             media: mpsc::channel(1).1,
             stream: None,
+            mute: None,
             input: None,
             files: Files::new(files.clone()),
             late: files,
@@ -538,8 +541,18 @@ impl Desktop<'_> {
         }
     }
 
+    fn update_mute(&mut self) {
+        if self.mute.as_mut().is_some_and(|m| !m.refresh()) {
+            self.send(HostMsg::Notice {
+                code: NOTICE_INFO,
+                text: "The Mac cannot mute its sound output, so the sound also plays there.".into(),
+            });
+        }
+    }
+
     fn tick(&mut self) {
         self.update_displays();
+        self.update_mute();
         let on = privacy::is_on();
         if std::mem::replace(&mut self.privacy, on) != on {
             self.send(HostMsg::Privacy { on });
@@ -713,6 +726,12 @@ impl Desktop<'_> {
             }
             Err(text) => self.error(text),
         }
+        if request.audio && self.stream.is_some() {
+            self.mute.get_or_insert_default();
+        } else {
+            self.mute = None;
+        }
+        self.update_mute();
     }
 }
 

@@ -2,9 +2,11 @@
 
 mod audio;
 mod capture;
+mod mute;
 mod video;
 
 use crate::proto::{HostMsg, StreamRequest};
+pub use mute::Mute;
 use objc2_core_graphics::CGPreflightScreenCaptureAccess;
 use std::sync::{
     atomic::{AtomicBool, AtomicU32},

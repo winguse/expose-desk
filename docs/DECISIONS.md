@@ -40,6 +40,7 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 34 | A second menu row, as wide as the menu buttons, shows the windows of the shown display, one icon for each window | Owner request. |
 | 35 | *(technical)* Windows come to the front through Accessibility, with the private `_AXUIElementGetWindow` | macOS does not let a background app activate others, and there is no public way from a window number to its Accessibility element. |
 | 36 | The viewer follows the active window to its display. A double tap on the window strip shows the windows of all displays. | Owner request. |
+| 37 | The Mac is mute while the viewer plays its sound | Owner request. It uses the mute of the output. If the app crashes, the Mac stays mute until a person turns the sound on. |
 
 ## Known risks
 
