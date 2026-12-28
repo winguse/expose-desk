@@ -1,6 +1,7 @@
 // Touch gestures: tap = click, long press or two-finger tap = right click, one finger = move the pointer,
 // long press and move = drag, tap then touch and move = drag, two fingers = scroll (x or y) or pinch zoom,
 // three fingers = tap or swipe, app.js selects the action. index.html has the list for the user.
+// As a touch screen, one finger scrolls and does not move the pointer.
 
 const SLOP = 8; // pixels before a touch becomes a movement
 const PINCH = 24;
@@ -17,6 +18,8 @@ const middle = ([a, b, c]) => ({ x: (a.x + b.x + c.x) / 3, y: (a.y + b.y + c.y) 
 
 export class Touch {
   trackpad = false; // false: the pointer goes to the finger
+  touchscreen = false; // one finger scrolls, and the content stays below it
+  width = 0; // of the display, in Mac points
   scrollSpeed = 1;
   cursor = [0.5, 0.5];
   #view;
@@ -31,6 +34,9 @@ export class Touch {
   #timer;
   #axis;
   #speed; // of the scroll, pixels for each ms
+  #factor; // of the scroll, from the finger to the Mac
+  #gliding = false;
+  #caught; // this touch stopped a glide
   #time;
   #tap = { time: -DOUBLE_TAP, x: 0, y: 0, clicks: 0 };
 
@@ -63,7 +69,11 @@ export class Touch {
     clearTimeout(this.#timer);
     if (this.#state === 'drag') return;
     const now = performance.now();
-    if (this.#state === 'idle') this.#began = now;
+    if (this.#state === 'idle') {
+      this.#began = now;
+      this.#caught = this.#gliding;
+    }
+    this.#gliding = false;
     if (points.length === 1) {
       this.#state = 'press';
       this.#start = this.#last = points[0];
@@ -92,6 +102,10 @@ export class Touch {
       const drag = this.#state === 'armed' || this.#again;
       this.#state = drag ? 'drag' : 'move';
       if (drag) this.#input.button(0, true, 1, this.#target(this.#start));
+      else if (this.touchscreen) {
+        this.#input.move(this.#target(this.#start)); // the Mac scrolls what is below the pointer
+        this.#startScroll(p, this.width / this.#view.rect.w);
+      }
     }
     if (this.#state === 'move' || this.#state === 'drag') {
       if (this.trackpad) {
@@ -117,16 +131,11 @@ export class Touch {
       this.#three(Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'up' : 'down');
       return;
     }
-    if (points.length < 2) return;
-    const m = measure(points);
+    if (points.length < 2 && this.#state !== 'scroll') return;
+    const m = points.length < 2 ? p : measure(points);
     if (this.#state === 'two') {
       if (Math.abs(m.d - this.#start.d) > PINCH) this.#state = 'pinch';
-      else if (distance(m, this.#start) > SLOP) {
-        this.#state = 'scroll';
-        this.#axis = Math.abs(m.x - this.#start.x) > Math.abs(m.y - this.#start.y) ? 'x' : 'y';
-        this.#speed = 0;
-        this.#time = performance.now();
-      }
+      else if (distance(m, this.#start) > SLOP) this.#startScroll(m, this.scrollSpeed);
       else return;
     }
     if (this.#state === 'pinch') {
@@ -145,7 +154,9 @@ export class Touch {
 
   end(points) {
     clearTimeout(this.#timer);
-    if (this.#state === 'press') this.#click(0);
+    if (this.#state === 'press') {
+      if (!this.touchscreen || !this.#caught) this.#click(0);
+    }
     else if (this.#state === 'armed') this.#click(2);
     else if (this.#state === 'two') this.#click(2);
     else if (this.#state === 'three') this.#three('tap');
@@ -160,15 +171,24 @@ export class Touch {
     this.#state = 'idle';
   }
 
+  #startScroll(p, factor) {
+    this.#state = 'scroll';
+    this.#factor = factor;
+    this.#axis = Math.abs(p.x - this.#start.x) > Math.abs(p.y - this.#start.y) ? 'x' : 'y';
+    this.#speed = 0;
+    this.#time = performance.now();
+  }
+
   #scroll(d) {
-    d *= this.scrollSpeed;
+    d *= this.#factor;
     if (this.#axis === 'x') this.#input.scroll(d, 0);
     else this.#input.scroll(0, d);
   }
 
   /** Continues the scroll after the fingers go up. The next touch stops it. */
   #glide() {
-    if (Math.abs(this.#speed) < 0.05) return;
+    this.#gliding = Math.abs(this.#speed) >= 0.05;
+    if (!this.#gliding) return;
     this.#scroll(this.#speed * FRAME);
     this.#speed *= 0.95;
     this.#timer = setTimeout(() => this.#glide(), FRAME);

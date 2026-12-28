@@ -57,6 +57,8 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 51 | *(technical)* On an iPhone home screen app, the viewer remembers the height above the keyboard for each orientation, and estimates it if it is not known | After a rotation, iOS reports only the bar above the keyboard until the user starts the app again. The estimate is from an iPhone 15 Pro. A hardware keyboard then also gets this space. |
 | 52 | A small map shows the visible part if the picture is larger than its area. The user can drag it. | Owner request. *(technical)* In trackpad mode the Mac pointer comes along, because the next movement would bring the old part back. |
 | 53 | The microphone and the camera of the viewer are not inputs of the Mac | Owner decision after a study: [MIC-CAMERA.md](MIC-CAMERA.md). |
+| 54 | Touch has a third mode: touch screen. One finger scrolls, and the content stays below it. A tap clicks, a hold is a right click, a hold and move drags. | Owner request. *(technical)* macOS has no touch screen input, so the viewer sends scroll and mouse events. |
+| 55 | With the privacy screen on, the viewer draws the pointer for touch only in trackpad mode | Owner request. In the other modes it does not move with the finger. |
 
 ## Known risks
 

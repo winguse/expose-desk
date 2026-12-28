@@ -652,8 +652,10 @@ $('stack').addEventListener('click', () => toggleStrip(true));
 $('stage').addEventListener('pointerdown', () => toggleStrip(false));
 $('launcher').addEventListener('click', () => send('ShowApps')); // closePanels shows the buttons again
 $('mode').addEventListener('click', () => {
-  $('trackpad').click();
-  toast(touch.trackpad ? 'Touch works as a trackpad' : 'The pointer goes to your finger', 2000);
+  const select = $('touch-mode');
+  select.selectedIndex = (select.selectedIndex + 1) % select.length;
+  select.dispatchEvent(new Event('change'));
+  toast(select.selectedOptions[0].text, 2000);
 });
 $('settings-panel').addEventListener('toggle', () => stats.delay !== null && ready() && showStats());
 
@@ -731,6 +733,7 @@ function showDisplays() {
     ...displays.map((d) => new Option(`${d.name || 'Display'} (${d.w} × ${d.h})${d.virtual ? ', virtual' : ''}`, d.id)),
   );
   $('display').value = shown;
+  touch.width = displays.find((d) => d.id === shown)?.w ?? view.video[0];
   $('fit').setAttribute('aria-pressed', showsFit());
   $('next-display').hidden = displays.length < 2;
   $('virtual-remove').disabled = !displays.some((d) => d.id === shown && d.virtual);
@@ -778,11 +781,11 @@ function showPrivacy(on) {
 }
 let cursor = null; // the Mac pointer as an image: { w, h, x, y, url }
 let touched = coarse; // the user moves the pointer with a finger, not with a mouse
-/** The video has no pointer while the privacy screen is on, so the page draws it. */
+/** The video has no pointer while the privacy screen is on, so the page draws it. For a finger, only a trackpad needs it. */
 function showCursor() {
   const image = privacy && cursor;
   const { classList, style } = $('pointer');
-  classList.toggle('always', privacy && touched);
+  classList.toggle('always', privacy && touched && touch.trackpad);
   classList.toggle('image', !!image);
   const { w, h, x, y, url } = image || {};
   Object.assign(
@@ -1031,7 +1034,7 @@ for (const el of document.querySelectorAll('[data-remember]')) {
 }
 $('swap').checked = !/Mac|iPhone|iPad/.test(navigator.platform);
 $('hidpi').checked = devicePixelRatio > 1;
-$('trackpad').checked = coarse;
+$('touch-mode').value = coarse ? 'trackpad' : 'finger';
 $('touch').hidden = !navigator.maxTouchPoints;
 for (const el of document.querySelectorAll('[data-save]')) {
   const key = 'expose-desk ' + el.id;
@@ -1041,9 +1044,12 @@ for (const el of document.querySelectorAll('[data-save]')) {
   const apply = () => {
     input.swap = $('swap').checked;
     for (const e of screens.all) e.input.swap = input.swap;
-    touch.trackpad = $('trackpad').checked;
-    $('mode').querySelector('use').setAttribute('href', touch.trackpad ? '#i-trackpad' : '#i-finger');
-    $('mode').title = $('mode').ariaLabel = touch.trackpad ? 'Trackpad mode' : 'Touch mode';
+    const mode = $('touch-mode');
+    touch.trackpad = mode.value === 'trackpad';
+    touch.touchscreen = mode.value === 'touchscreen';
+    showCursor();
+    $('mode').querySelector('use').setAttribute('href', `#i-${mode.value}`);
+    $('mode').title = $('mode').ariaLabel = mode.selectedOptions[0].text;
     touch.scrollSpeed = Number($('scroll-speed').value);
   };
   apply();

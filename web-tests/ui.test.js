@@ -178,6 +178,26 @@ test('touch gestures', () => {
   touch.cancel();
   assert.deepEqual(take(), [['scroll', 0, 120]]);
 
+  // Touch screen: one finger scrolls the content below it. A touch that stops the glide is not a click.
+  touch.touchscreen = true;
+  touch.width = 2000; // 2 points for each pixel
+  touch.start([p(500, 500)]);
+  touch.move([p(500, 480)]);
+  touch.end([]);
+  assert.deepEqual(take().slice(0, 2), [['move', 0.5, 0.5], ['scroll', 0, 40]]);
+  touch.start([p(500, 500)]);
+  touch.end([]);
+  assert.deepEqual(take(), []);
+  touch.start([p(500, 500)]);
+  touch.end([]);
+  assert.deepEqual(take(), [['down', 0, 1, 0.5, 0.5], ['up', 0, 1, 0.5, 0.5]]);
+  touch.start([p(700, 500)]);
+  mock.timers.tick(500);
+  touch.move([p(800, 500)]);
+  touch.end([]);
+  assert.deepEqual(take(), [['down', 0, 1, 0.7, 0.5], ['move', 0.8, 0.5], ['up', 0, 1, 0.8, 0.5]]);
+  touch.touchscreen = false;
+
   touch.trackpad = true;
   touch.cursor = [0.5, 0.5];
   touch.start([p(10, 10)]);
