@@ -85,8 +85,8 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
 #app:not(.live) :is(#top, #bottom) { visibility: hidden; } /* keeps the size of the stage */
 /* A part of the area of the home indicator is free for the buttons. */
 #bottom { order: 1; justify-content: space-between; padding-bottom: calc(env(safe-area-inset-bottom) * .3); }
-#keys { order: 2; }
-#app:has(#keys.open) #bottom { display: none; }
+/* The key bar is above it, and the soft keyboard is on the area of the home indicator. */
+:where(#app:has(#keys.open)) #bottom { padding-bottom: 0; }
 #top > button, #bottom > button, #actions button, #top > details > summary, #bottom > details > summary {
   width: 48px; height: 44px; padding: 0; border: 0; border-radius: 12px; background: none; color: #fff;
   display: flex; align-items: center; justify-content: center;
@@ -163,7 +163,6 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
   :is(#top, #bottom) :is(button, summary):not(.panel *) { height: var(--item, 44px); }
   /* Above the soft keyboard, the side is too short for buttons that do not scroll. */
   #app:has(#keys.open) { padding-bottom: 0; }
-  #app:has(#keys.open) #bottom { display: flex; }
   #app:has(#keys.open) :is(#actions, #strip) { flex: none; overflow: visible; -webkit-mask-image: none; mask-image: none; }
   #app:has(#keys.open) #bottom > * { flex-shrink: 0; }
 }
@@ -172,7 +171,7 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
   #app { padding-bottom: env(safe-area-inset-bottom); display: grid; grid-template: "bottom top" auto "stage stage" minmax(0, 1fr) "keys keys" auto / minmax(0, 1fr) auto; }
   #top { grid-area: top; }
   #stage { grid-area: stage; }
-  #bottom, #app:has(#keys.open) #bottom { grid-area: bottom; display: flex; justify-content: flex-start; padding-bottom: 0; }
+  #bottom { grid-area: bottom; justify-content: flex-start; padding-bottom: 0; }
   #keys.open { grid-area: keys; }
   #top > * { flex: none; }
   #top > details > summary { width: 48px; }

@@ -68,6 +68,7 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 62 | On the map and its button, the visible part moves as far as the finger moves. It never jumps to the finger. | Owner request. *(technical)* The button is near the edge of the screen. After the visible part stops at an edge, the way back starts at once, so the user can get to all parts in one hold. |
 | 63 | A tap on the open map moves it to the next of the 4 corners, clockwise. A double tap on it changes between two sizes. | Owner request. *(technical)* The move waits 350 ms, because the tap can become a double tap. |
 | 64 | A tap on the status indicator (delay) moves it to the next corner, clockwise. A double tap shows or hides the data rate and the frame rate. | Owner request. *(technical)* It moves away only from the trackpad pointer, as the map does. If it also moved away from a mouse or a finger, the user could not tap it. |
+| 65 | On small screens, the key bar is above the bottom bar and does not replace it | Owner request. The buttons for windows and apps stay available while the user types. |
 
 ## Known risks
 
