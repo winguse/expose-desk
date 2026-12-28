@@ -22,6 +22,8 @@
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>For a direct and faster connection to the viewer in the same network.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

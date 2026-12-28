@@ -4,7 +4,8 @@ Instructions for AI agents and people who work in this repo.
 
 ## What this is
 
-A macOS remote desktop host in Rust. A browser is the viewer. All traffic goes through an expose-rs tunnel.
+A macOS remote desktop host in Rust. A browser is the viewer. The traffic goes through an expose-rs tunnel, or directly
+to the browser (WebRTC) if that is possible.
 
 ## Read first
 
@@ -20,7 +21,8 @@ A macOS remote desktop host in Rust. A browser is the viewer. All traffic goes t
 
 - **Docs and code must agree.** If behavior changes, change the spec in the same commit. If they disagree, stop and find which is correct.
 - **No listening network socket.** Not on localhost either. The only local endpoint is the Unix control socket.
-- **No WebRTC, STUN, TURN or Tailscale.**
+  Exception: the UDP sockets of the direct connection (`src/direct.rs`), only after a viewer logged in and asked for it.
+- **No TURN or Tailscale.** STUN only if the setting of the viewer permits it. See decisions 66 and 67.
 - **Rust only.** Exception: the viewer in `web/` is plain HTML, CSS and JS. No framework, no bundler, no npm. Heavy computation in the viewer is Rust as WebAssembly (`qr/`). After a change in `qr/`, run `qr/build.sh` and commit `web/qr.wasm`.
 - **Small footprint.** Use a macOS framework before a crate. A new dependency needs a reason in `docs/DECISIONS.md`.
 - **Minimum code.** No speculative options or abstractions.

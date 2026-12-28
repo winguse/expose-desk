@@ -37,6 +37,8 @@ const SPEC = {
   ArrangeDisplays: [0x58, 'list bytes'],
   Ping: [0x60, 'value big'],
   Pong: [0x61, 'value big'],
+  RtcOffer: [0x62, 'stun short sdp text'],
+  Direct: [0x63, ''],
   Displays: [0x80, 'list displays'],
   VideoConfig: [0x81, 'codec u8 display u32 w u16 h u16 fps u8 description bytes'],
   VideoFrame: [0x82, 'frame u32 time u64 key bool data bytes'],
@@ -49,6 +51,7 @@ const SPEC = {
   ActiveDisplay: [0x89, 'display u32'],
   Cursor: [0x8a, 'w u16 h u16 x u16 y u16 png bytes'],
   ExtraVideo: [0x8b, 'stream u8 message bytes'],
+  RtcAnswer: [0x8c, 'sdp text'],
   Notice: [0x8f, 'code u8 text text'],
 };
 
@@ -66,7 +69,8 @@ export function encode(name, values = {}) {
   let size = 1;
   const parts = list.map(([field, kind]) => {
     let v = values[field];
-    if (kind === 'text') v = utf8.encode(v);
+    if (kind === 'text' || kind === 'short') v = utf8.encode(v);
+    if (kind === 'short') v = Uint8Array.of(v.length, ...v);
     size += SIZE[kind] ?? v.length;
     return [kind, v];
   });

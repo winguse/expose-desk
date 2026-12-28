@@ -17,6 +17,7 @@ block2 = "0.6.2"
 dispatch2 = "0.3.1"
 expose-common = { git = "https://github.com/winguse/expose-rs", rev = "693e0df7e7c50ae0c7eea501b5e879156d695e0b", version = "0.1.0" }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+libc = "0.2.192"
 objc2 = "0.6.5"
 objc2-app-kit = "0.3.2"
 objc2-application-services = "0.3.2"
@@ -34,6 +35,7 @@ objc2-security = "0.3.2"
 objc2-video-toolbox = "0.3.2"
 qrcodegen = "1.8.0"
 ring = "0.17.14"
+str0m = { version = "0.26.0", default-features = false, features = ["apple-crypto"] }
 tokio = { version = "1.55.0", default-features = false, features = ["rt", "net", "io-util", "sync", "time", "macros"] }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "handshake", "native-tls"] }
 

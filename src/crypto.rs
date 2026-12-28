@@ -146,7 +146,7 @@ fn derive(shared: &[u8], th: &[u8; 32]) -> [u8; 64] {
     okm
 }
 
-fn random(out: &mut [u8]) {
+pub(crate) fn random(out: &mut [u8]) {
     SystemRandom::new()
         .fill(out)
         .expect("macOS random source works");

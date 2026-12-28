@@ -22,6 +22,8 @@ pub const CLOSE_PROTOCOL: u16 = 4000;
 pub const CLOSE_PASSWORD: u16 = 4001;
 pub const CLOSE_REPLACED: u16 = 4002;
 pub const CLOSE_BY_HOST: u16 = 4003;
+/// The direct connection failed. The viewer connects again.
+pub const CLOSE_DIRECT_LOST: u16 = 4004;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct StreamRequest {
@@ -146,6 +148,13 @@ pub enum ViewerMsg {
     ArrangeDisplays(Vec<(u32, i32, i32)>),
     /// The viewer made a one-time code.
     AddCode(String),
+    /// For a direct connection. `stun`: `host:port` of the STUN server, or empty for only LAN and VPN.
+    RtcOffer {
+        stun: String,
+        sdp: String,
+    },
+    /// The last message of this side through the tunnel.
+    Direct,
     Common(Common),
 }
 
@@ -160,6 +169,11 @@ pub enum HostMsg {
     Password {
         text: String,
     },
+    RtcAnswer {
+        sdp: String,
+    },
+    /// The last message of this side through the tunnel, except Ping.
+    Direct,
     Displays(Vec<Display>),
     VideoConfig {
         codec: u8,
@@ -245,6 +259,13 @@ impl<'a> Reader<'a> {
     fn rest(&mut self) -> &'a [u8] {
         std::mem::take(&mut self.0)
     }
+    /// The length in one byte, then the text.
+    fn short(&mut self) -> Option<String> {
+        let len = self.u8()?.into();
+        let (text, rest) = self.0.split_at_checked(len)?;
+        self.0 = rest;
+        Reader(text).text()
+    }
     fn text(&mut self) -> Option<String> {
         std::str::from_utf8(self.rest()).ok().map(str::to_owned)
     }
@@ -255,7 +276,7 @@ impl<'a> Reader<'a> {
 pub fn decode_viewer(msg: &[u8]) -> Result<Option<ViewerMsg>, ()> {
     let mut r = Reader(msg);
     let kind = r.u8().ok_or(())?;
-    if !matches!(kind, 0x10..=0x13 | 0x20..=0x26 | 0x30 | 0x40..=0x44 | 0x46 | 0x50..=0x59 | 0x60 | 0x61)
+    if !matches!(kind, 0x10..=0x13 | 0x20..=0x26 | 0x30 | 0x40..=0x44 | 0x46 | 0x50..=0x59 | 0x60..=0x63)
     {
         return Ok(None);
     }
@@ -363,6 +384,11 @@ fn decode_known(kind: u8, r: &mut Reader) -> Option<ViewerMsg> {
         }),
         0x60 => Common(self::Common::Ping(r.u64()?)),
         0x61 => Common(self::Common::Pong(r.u64()?)),
+        0x62 => RtcOffer {
+            stun: r.short()?,
+            sdp: r.text()?,
+        },
+        0x63 => Direct,
         _ => return None,
     })
 }
@@ -386,9 +412,16 @@ fn put_short(out: &mut Vec<u8>, text: &str) {
 }
 
 impl HostMsg {
+    pub fn is_video(&self) -> bool {
+        use HostMsg::*;
+        matches!(self, Extra { .. } | VideoConfig { .. } | VideoFrame { .. })
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         match self {
             HostMsg::Extra { stream, message } => put!(0x8B, [*stream], message.encode()),
+            HostMsg::RtcAnswer { sdp } => put!(0x8C, sdp),
+            HostMsg::Direct => vec![0x63],
             HostMsg::Displays(list) => {
                 let mut out = vec![0x80, list.len() as u8];
                 for d in list {
@@ -624,6 +657,21 @@ mod tests {
             HostMsg::Cursor { w, h, x, y, png }.encode(),
             [0x8A, 0, 32, 0, 33, 0, 4, 0, 5, 7]
         );
+    }
+
+    #[test]
+    fn direct_connection_messages() {
+        let sdp = "v=0".to_string();
+        let offer = decode_viewer(&[b"\x62\x03a:1", sdp.as_bytes()].concat());
+        let want = ViewerMsg::RtcOffer {
+            stun: "a:1".into(),
+            sdp: sdp.clone(),
+        };
+        assert_eq!(offer, Ok(Some(want)));
+        assert_eq!(decode_viewer(&[0x62, 2, b'a']), Err(()));
+        assert_eq!(decode_viewer(&[0x63]), Ok(Some(ViewerMsg::Direct)));
+        assert_eq!(HostMsg::Direct.encode(), [0x63]);
+        assert_eq!(HostMsg::RtcAnswer { sdp }.encode(), b"\x8Cv=0");
     }
 
     #[test]

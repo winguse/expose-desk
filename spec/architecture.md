@@ -6,6 +6,7 @@ browser ──HTTPS/WSS──► reverse proxy ► expose-server ══tunnel WS
                                                                      http    (static page, /ws)
                                                                      session (encryption, login)
                                                                      media / input / clipboard / files
+browser ◄──────────── WebRTC data channels over UDP, if possible ───────────► direct
 ```
 
 One process, one binary, one crate. The QR code reader of the viewer is a separate small crate.
@@ -17,6 +18,7 @@ One process, one binary, one crate. The QR code reader of the viewer is a separa
 | `src/main.rs` | Select app or CLI mode |
 | `src/tunnel.rs` | expose-client protocol, reconnect, one in-memory stream per `conn_id` |
 | `src/http.rs` | Minimal HTTP/1.1: embedded static files and upgrade of `/ws` |
+| `src/direct.rs` | Direct connection: UDP sockets, STUN, WebRTC data channels (`str0m`) |
 | `src/crypto.rs` | Handshake, key derivation, record encryption |
 | `src/proto.rs` | Message encode and decode. No I/O. |
 | `src/session.rs` | Login, viewer replacement, message dispatch, send priority, rate control |
@@ -32,6 +34,7 @@ One process, one binary, one crate. The QR code reader of the viewer is a separa
 | `src/control.rs`, `src/cli.rs` | Unix control socket, CLI |
 | `src/app/` | AppKit menu bar item and window |
 | `web/` | Viewer. Embedded with `include_bytes!`. |
+| `web/direct.js` | Direct connection, browser side |
 | `web/screens.js` | The windows for the extra displays |
 | `web/keyboard.js` | The height above the iPhone keyboard, which iOS reports wrong after a rotation |
 | `web/shortcuts.js` | The list of shortcuts, which the user can change |
@@ -40,7 +43,7 @@ One process, one binary, one crate. The QR code reader of the viewer is a separa
 ## Threads
 
 - **Main:** AppKit only.
-- **Network:** one tokio current-thread runtime for tunnel, HTTP, session and control socket.
+- **Network:** one tokio current-thread runtime for tunnel, HTTP, session, direct connection and control socket.
 - **Media:** callback queues that macOS owns. They send encoded data to the network thread through bounded channels. They never block on the network.
 
 ## Tunnel rules
@@ -59,7 +62,16 @@ The tunnel can hold about 4 MiB for each stream. That is seconds of old video, s
 - The viewer sends `FrameAck` for each video frame.
 - In-flight limit = bitrate × (minimum round-trip time + 100 ms), and at least one frame.
 - Above the limit: skip the captured frame **before** encoding.
-- If skips continue: reduce the bitrate quickly. If there are none: increase it slowly, up to the viewer's limit.
+- The rules are the same for the tunnel and the direct connection. After a change to the direct one, measure again.
+- Each 500 ms, set the bitrate, between 300 kbit/s and the viewer's limit:
+  - Congestion = skips in two periods, or all frames of a period (at least 5) wait more than 80 ms in the network.
+    Then use 90% of the data rate that arrived, but at least 50% and at most 85% of the old bitrate. Do not change it in the
+    next period, so that the queue can become empty.
+  - No congestion, and the video uses at least half of the bitrate: add 17%, or 5% in the first 5 s after a congestion.
+  - The video uses less: add 2%.
+  - Measure the minimum round-trip time again after 20 periods, because the route can change.
+- If the bitrate is low for the size of the picture (below 3 Mbps for 4K, or 750 kbit/s for 1080p), encode it with 75% or
+  50% of the width and height. Go back with a reserve of 50%. Only the encoder starts again, not the capture.
 - When the screen stops changing, encode the last image 5 times again, so that it becomes sharp.
 - Send priority: control, audio, video, then files. Send a file chunk only when no video waits.
 - The host sends a `Ping` after each file chunk. At most half of the in-flight limit can be file data without `Pong`. This keeps the delay of video low.

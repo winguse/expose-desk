@@ -70,10 +70,10 @@
         <label>Display <select id="display"></select></label>
         <label>Quality
           <select id="quality" data-save>
-            <option value="3000 1280">Low, 3 Mbps</option>
-            <option value="8000 1920">Medium, 8 Mbps</option>
-            <option value="20000 0" selected>High, 20 Mbps</option>
-            <option value="50000 0">Best, 50 Mbps</option>
+            <option value="3000 1280">Low, up to 3 Mbps</option>
+            <option value="8000 1920">Medium, up to 8 Mbps</option>
+            <option value="20000 0" selected>High, up to 20 Mbps</option>
+            <option value="50000 0">Best, up to 50 Mbps</option>
           </select>
         </label>
         <label>Frame rate
@@ -93,6 +93,17 @@
             <option value="200">200%</option>
           </select>
         </label>
+        <label>Direct connection
+          <select id="direct" data-save>
+            <option value="on">On</option>
+            <option value="lan">Only LAN or VPN</option>
+            <option value="off">Off</option>
+          </select>
+        </label>
+        <div id="stun-row">
+          <label>STUN server <input id="stun" data-save maxlength="200" placeholder="stun.cloudflare.com:3478" autocapitalize="off" autocomplete="off" spellcheck="false"></label>
+          <small>It sees the IP addresses of this device and the Mac, but no content.</small>
+        </div>
         <label><input id="swap" type="checkbox" data-save> Ctrl key acts as Cmd</label>
         <label><input type="checkbox" data-remember> Remember the password on this device</label>
         <small>Anyone who can use this device can then control the Mac.</small>

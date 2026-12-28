@@ -44,6 +44,11 @@ const DISPLAY_POLL: Duration = Duration::from_secs(1);
 const REFINE_COUNT: u8 = 5;
 const REFINE_TIME: Duration = Duration::from_millis(150);
 
+/// Parts of the captured width and height, in percent, for the encoder.
+const SCALES: [u32; 3] = [100, 75, 50];
+/// With fewer kbit/s, a smaller picture looks better. 4K needs 3 Mbps, and 1080p needs 750 kbit/s.
+const PIXELS_PER_KBPS: u64 = 2765;
+
 /// Frame numbers do not start again with a new stream, so an old `FrameAck` cannot match a new frame.
 static NEXT_FRAME: AtomicU32 = AtomicU32::new(0);
 
@@ -78,6 +83,8 @@ struct State {
     generation: u32,
     capture: Option<Capture>,
     encoder: Option<video::Encoder>,
+    /// Of `encoder`, one of `SCALES`.
+    scale: u32,
     latest: Option<CFRetained<CVPixelBuffer>>,
     /// `latest` is not sent yet.
     waiting: bool,
@@ -171,10 +178,33 @@ impl Engine {
     pub fn set_kbps(self: &Arc<Self>, kbps: u32) {
         self.kbps.store(kbps, Relaxed);
         self.after(Duration::ZERO, move |engine| {
-            if let Some(encoder) = &engine.state().encoder {
+            let mut state = engine.state();
+            if let Some(encoder) = &state.encoder {
                 encoder.set_kbps(kbps);
+                engine.rescale(&mut state);
             }
         });
+    }
+
+    /// Changes the size of the video if the bitrate needs it. The capture continues.
+    fn rescale(self: &Arc<Self>, state: &mut State) {
+        let Some(target) = state.target else {
+            return;
+        };
+        let scale = pick_scale(target, self.kbps.load(Relaxed), state.scale);
+        if scale == state.scale {
+            return;
+        }
+        // On an error, the old encoder still works.
+        if let Ok(encoder) = self.encoder(target, scale) {
+            // Its last frames must come before the new configuration.
+            if let Some(old) = state.encoder.replace(encoder) {
+                old.finish();
+            }
+            state.scale = scale;
+            state.waiting = true;
+            self.pump(state);
+        }
     }
 
     /// Sends the newest image again.
@@ -274,7 +304,8 @@ impl Engine {
         generation: u32,
         target: Target,
     ) -> Result<(), String> {
-        let encoder = self.encoder(target)?;
+        let scale = pick_scale(target, self.kbps.load(Relaxed), SCALES[0]);
+        let encoder = self.encoder(target, scale)?;
         let audio = self.audio.lock().unwrap().is_some();
         let output = Output::new(Arc::downgrade(self), generation);
         // SAFETY: all objects are valid, and the values have the types that the properties need.
@@ -350,6 +381,7 @@ impl Engine {
             return Ok(());
         }
         state.encoder = Some(encoder);
+        state.scale = scale;
         let engine = Arc::downgrade(self);
         let started = RcBlock::new(move |error: *mut NSError| {
             if let Some(engine) = engine.upgrade().filter(|_| !error.is_null()) {
@@ -386,7 +418,7 @@ impl Engine {
         self.request.fps.max(1)
     }
 
-    fn encoder(self: &Arc<Self>, target: Target) -> Result<video::Encoder, String> {
+    fn encoder(self: &Arc<Self>, target: Target, scale: u32) -> Result<video::Encoder, String> {
         let fps = self.fps();
         let Target {
             display,
@@ -395,6 +427,7 @@ impl Engine {
             codec,
             ..
         } = target;
+        let [w, h] = [w, h].map(|v| scaled(v, scale));
         let engine = Arc::downgrade(self);
         let output = move |result| {
             let Some(engine) = engine.upgrade() else {
@@ -643,6 +676,23 @@ fn micros(time: CMTime) -> u64 {
     (unsafe { time.seconds() } * 1e6) as u64
 }
 
+/// Even, as the size of the capture.
+fn scaled(v: u16, scale: u32) -> u16 {
+    ((u32::from(v) * scale / 200) as u16 * 2).max(2)
+}
+
+/// The largest of `SCALES` for this bitrate. A larger one than `now` needs a reserve, so that it does not change often.
+fn pick_scale(target: Target, kbps: u32, now: u32) -> u32 {
+    let pixels = u64::from(target.w) * u64::from(target.h);
+    let fits = |scale: u32| {
+        let reserve = if scale > now { 150 } else { 100 };
+        let needed = pixels * u64::from(scale * scale) / 10_000 * reserve / 100;
+        u64::from(kbps) * PIXELS_PER_KBPS >= needed
+    };
+    let found = SCALES.into_iter().find(|&scale| fits(scale));
+    found.unwrap_or(SCALES[SCALES.len() - 1])
+}
+
 /// The largest even size with the same shape that is not larger than the display or `max`.
 fn fit((w, h): (u16, u16), max: (u16, u16)) -> (u16, u16) {
     let scale = (f64::from(max.0) / f64::from(w))
@@ -669,6 +719,56 @@ mod tests {
         assert_eq!(fit((5120, 2880), video::H264_MAX), (3840, 2160));
     }
 
+    fn target(w: u16, h: u16) -> Target {
+        Target {
+            display: 1,
+            w,
+            h,
+            codec: CODEC_HEVC,
+            privacy: false,
+        }
+    }
+
+    #[test]
+    fn a_low_bitrate_gives_a_smaller_picture() {
+        let uhd = target(3840, 2160);
+        assert_eq!(pick_scale(uhd, 3000, 100), 100);
+        assert_eq!(pick_scale(uhd, 2900, 100), 75);
+        assert_eq!(pick_scale(uhd, 1600, 100), 50);
+        assert_eq!(pick_scale(uhd, 300, 50), 50);
+        // Up again only with a reserve.
+        assert_eq!(pick_scale(uhd, 4400, 75), 75);
+        assert_eq!(pick_scale(uhd, 4600, 75), 100);
+        assert_eq!(pick_scale(target(1920, 1080), 800, 100), 100);
+        assert_eq!((scaled(1662, 75), scaled(1080, 50)), (1246, 540));
+    }
+
+    #[test]
+    fn the_size_changes_without_a_lost_frame() {
+        let (engine, mut messages) = engine(32);
+        show(&engine, 0);
+        expect_config(&mut messages);
+        expect_frame(&mut messages, true);
+        show(&engine, 1);
+        engine.set_kbps(40);
+        expect_frame(&mut messages, false);
+        let msg = next(&mut messages, 5000);
+        assert!(
+            matches!(msg, Some(HostMsg::VideoConfig { w: 320, h: 180, .. })),
+            "{msg:?}"
+        );
+        expect_frame(&mut messages, true);
+        show(&engine, 2);
+        expect_frame(&mut messages, false);
+        engine.set_kbps(4000);
+        // Some frames can be from `refine`.
+        while !matches!(
+            next(&mut messages, 5000).expect("full size again"),
+            HostMsg::VideoConfig { w: 640, .. }
+        ) {}
+        expect_frame(&mut messages, true);
+    }
+
     /// An engine that gets images from the test and not from the screen.
     fn engine(size: usize) -> (Arc<Engine>, Receiver<HostMsg>) {
         let request = StreamRequest {
@@ -682,14 +782,13 @@ mod tests {
         };
         let (out, messages) = channel(size);
         let engine = Engine::new(&request, out, Arc::default());
-        let encoder = engine.encoder(Target {
-            display: 1,
-            w: 640,
-            h: 360,
-            codec: CODEC_HEVC,
-            privacy: false,
-        });
-        engine.state().encoder = Some(encoder.unwrap());
+        let target = target(640, 360);
+        let encoder = engine.encoder(target, 100).unwrap();
+        let mut state = engine.state();
+        state.encoder = Some(encoder);
+        state.scale = 100;
+        state.target = Some(target);
+        drop(state);
         (engine, messages)
     }
 

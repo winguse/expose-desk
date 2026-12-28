@@ -2,6 +2,7 @@
 
 import { MAX_CLIPBOARD, decode, encode } from './proto.js';
 import { Session } from './crypto.js';
+import { Direct, directSupported, stunServer } from './direct.js';
 import { HDR, Video, supportedCodecs } from './video.js';
 import { Audio, audioSupported } from './audio.js';
 import { Input, View, fitSize } from './input.js';
@@ -24,7 +25,8 @@ let codecs = 0;
 // The home screen app opened this page in Safari for picture in picture. The value is the display.
 let popDisplay = new URLSearchParams(location.search).get('pip');
 if (popDisplay !== null) history.replaceState(null, '', location.pathname + location.hash);
-let current = null; // the connection: { ws, session, timer, unanswered }
+let current = null; // the connection: { ws, session, timer, unanswered, direct }
+let directAfter = 0; // time of the next try after a direct connection failed
 let retry = 0;
 let retryTimer = 0;
 let display = Number(popDisplay); // requested, 0 = main
@@ -36,8 +38,9 @@ let fitSource = 0; // the display that it replaces
 let fitAll = false; // it replaces all displays
 
 const ready = () => !!current?.session?.ready;
-const send = (type, values) => ready() && current.session.send(encode(type, values));
-const buffered = () => current?.session?.buffered ?? 0;
+const isDirect = () => !!current?.direct?.on;
+const send = (type, values) => ready() && (isDirect() ? current.direct : current.session).send(encode(type, values));
+const buffered = () => (isDirect() ? current.direct : current?.session)?.buffered ?? 0;
 
 // ---- Login and connection ----
 
@@ -89,15 +92,53 @@ function connect() {
     if (current !== c) return;
     c.session = new Session(c.ws, secret, {
       onReady: () => opened(c),
-      onMessage: (bytes) => {
-        c.unanswered = 0;
-        stats.bytes += bytes.length;
-        const msg = decode(bytes);
-        if (msg) receive(msg);
-      },
+      onMessage: (bytes) => incoming(c, bytes),
       onEnd: (code, error) => ended(c, code, error),
     });
   };
+}
+
+function incoming(c, bytes) {
+  c.unanswered = 0;
+  stats.bytes += bytes.length;
+  const msg = decode(bytes);
+  if (msg) receive(msg);
+}
+
+/** Tries to connect without the server. The tunnel continues until that works. */
+function goDirect(c) {
+  const mode = $('direct').value;
+  if (current !== c || mode === 'off' || !directSupported()) return;
+  const wait = directAfter - performance.now();
+  if (wait > 0) return setTimeout(goDirect, wait, c);
+  const stun = mode === 'on' ? stunServer($('stun').value || $('stun').placeholder) : '';
+  let direct;
+  const handlers = {
+    offer: (sdp) => c.session.send(encode('RtcOffer', { stun, sdp })),
+    open() {
+      c.session.send(encode('Direct'));
+      showStats();
+    },
+    message(bytes) {
+      try {
+        incoming(c, bytes);
+      } catch (e) {
+        c.session.fail(e);
+      }
+    },
+    end: () => (direct.on ? directLost(c) : (c.direct = null)),
+  };
+  try {
+    direct = c.direct = new Direct(stun, handlers);
+  } catch {
+    toast('The STUN server in the settings is not valid.');
+  }
+}
+
+/** Messages are lost, so connect again through the tunnel. */
+function directLost(c) {
+  directAfter = performance.now() + 60000;
+  lost(c, 0);
 }
 
 function opened(c) {
@@ -120,15 +161,17 @@ function opened(c) {
   send('FillWindows', { on: fill }); // after FitDisplay, because the Mac restores the windows after the display
   // Not sent if it is off: the privacy screen stays on until a viewer turns it off.
   if (wantPrivacy) send('SetPrivacy', { on: true });
+  goDirect(c);
   stayAwake();
 }
 
 /** Stops everything that belongs to this connection. Returns false if it was already stopped. */
-function stop(c) {
+function stop(c, code) {
   if (!c || current !== c) return false;
   current = null;
   clearTimeout(c.timer);
-  if (c.session) c.session.close();
+  c.direct?.close();
+  if (c.session) c.session.close(code);
   else c.ws.close();
   input.stop();
   video.reset();
@@ -148,11 +191,10 @@ function stop(c) {
   return true;
 }
 
-function lost(c) {
+function lost(c, delay = Math.min(30, 2 ** retry++)) {
   if (current !== c) return;
-  const delay = Math.min(30, 2 ** retry++);
   retryTimer = setTimeout(connect, delay * 1000);
-  stop(c);
+  stop(c, delay ? undefined : 4004); // the Mac keeps the displays if the viewer comes back at once
   card(`No connection to the Mac. Next try in ${delay} s.`);
 }
 
@@ -164,6 +206,7 @@ function ended(c, code, error) {
     4002: 'Another viewer connected to this Mac.',
     4003: 'The user of the Mac disconnected you.',
   }[code];
+  if (code === 4004) return directLost(c);
   if (!text) return lost(c);
   stop(c);
   if (code === 4001 || error?.login) forget();
@@ -300,7 +343,12 @@ function receive(msg) {
       stats.delay = Math.round(performance.now()) - Number(msg.value);
       return showStats();
     case 'Ping':
-      return send('Pong', { value: msg.value });
+      // 0 keeps the tunnel open, so the answer uses it too.
+      return msg.value ? send('Pong', { value: msg.value }) : current.session.send(encode('Pong', { value: 0 }));
+    case 'RtcAnswer':
+      return current.direct?.answer(msg.sdp);
+    case 'Direct':
+      return current.direct?.macSwitched();
     default:
       if (msg.type.startsWith('File')) files.handle(msg);
   }
@@ -319,8 +367,8 @@ function showStats() {
   }
   const { delay } = stats;
   $('stats').hidden = delay === null;
-  $('stats').className = delay > 250 ? 'bad' : delay > 100 ? 'slow' : '';
-  $('stats').textContent = `${delay} ms` + (stats.detail || $('settings-panel').open ? ` · ${stats.text}` : '');
+  $('stats').className = (delay > 250 ? 'bad' : delay > 100 ? 'slow' : '') + (isDirect() ? ' direct' : '');
+  $('stats').textContent = `${delay} ms` + (stats.detail || $('settings-panel').open ? ` · ${stats.text} · ${isDirect() ? 'direct' : 'server'}` : '');
 }
 
 let wakeLock = null;
@@ -829,6 +877,12 @@ for (const id of ['quality', 'fps']) {
     screens.restart();
   });
 }
+for (const id of ['direct', 'stun']) {
+  $(id).addEventListener('change', () => {
+    directAfter = 0;
+    if (ready()) lost(current, 0);
+  });
+}
 // The user moved the page to a different screen.
 hdrScreen.addEventListener('change', () => codecs & HDR && requestStream());
 
@@ -1169,6 +1223,7 @@ for (const el of document.querySelectorAll('[data-save]')) {
     $('mode').querySelector('use').setAttribute('href', `#i-${mode.value}`);
     $('mode').title = $('mode').ariaLabel = mode.selectedOptions[0].text;
     touch.scrollSpeed = Number($('scroll-speed').value);
+    $('stun-row').hidden = $('direct').value !== 'on';
   };
   apply();
   el.addEventListener('change', () => {

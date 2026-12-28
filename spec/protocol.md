@@ -1,6 +1,6 @@
 # Session protocol, version 1
 
-Runs on the WebSocket at `/ws`. Binary messages only. All integers are big-endian.
+Runs on the WebSocket at `/ws`, and then also on a [direct connection](#direct-connection). Binary messages only. All integers are big-endian.
 Text is UTF-8 and fills the rest of the message unless a length is given.
 
 ## Handshake
@@ -66,6 +66,7 @@ Plaintext = `type u8` + body.
 | `0x57` | FillWindows | `on u8`. While it is on, the host makes the active window as large as the streamed display. |
 | `0x59` | ShowApps | empty. Opens the list of all apps on the Mac: Apps (macOS 26), or Launchpad. |
 | `0x58` | ArrangeDisplays | for each display: `id u32`, `x i32`, `y i32` |
+| `0x62` | RtcOffer | `stun_len u8`, `stun`, then the SDP offer. `stun` is the STUN server for the Mac as `host:port`. If it is empty, the Mac asks no server and uses only LAN and VPN addresses. |
 | `0x52` | FitDisplay | `display u32`, `w u16`, `h u16`, `fps u8`, `all u8`. `w` = 0 removes it. |
 
 - `x` and `y`: 0 to 65535 across the streamed display.
@@ -96,6 +97,7 @@ Plaintext = `type u8` + body.
 | `0x89` | ActiveDisplay | `display u32`. Sent when a different window becomes active and it is not on the streamed display. The viewer then changes to this display. |
 | `0x8A` | Cursor | `w u16`, `h u16`, `x u16`, `y u16`, then a PNG image with 2 × 2 pixels for each point. Size and hot spot of the Mac pointer, in points. Sent after each change while the privacy screen is on. |
 | `0x8B` | ExtraVideo | `stream u8`, then one VideoConfig or VideoFrame of an extra display |
+| `0x8C` | RtcAnswer | SDP answer |
 | `0x8F` | Notice | `code u8`, then text to show. Codes: 1 information, 2 error, 3 permission missing. |
 
 - After login, the host sends one Notice with code 3 for each missing permission (Screen Recording, Accessibility).
@@ -118,6 +120,7 @@ Plaintext = `type u8` + body.
 | `0x44` | FileAck | `id u32`, `received u64` |
 | `0x60` | Ping | `value u64` |
 | `0x61` | Pong | `value u64`, copied from Ping |
+| `0x63` | Direct | empty. The last message of this side through the tunnel. |
 
 - The sender of a file selects `id`: the viewer below `0x80000000`, the host from `0x80000000`. Thus FileCancel is clear in both directions.
 - The receiver sends FileAck after each chunk that it saved, with the total bytes received. At most 1 MiB can be without FileAck. The sender starts the next file only after the last byte has its FileAck.
@@ -125,6 +128,26 @@ Plaintext = `type u8` + body.
 - The receiver uses only the last path component of a name, and never replaces an existing file. The Mac saves to `~/Downloads`.
 - If files are off on the Mac, the host answers FileBegin with FileCancel and a Notice, and answers FileRequest with a Notice. If the clipboard is off, the host ignores Clipboard.
 - Ignore an unknown type. Close the connection if the body of a known type is not valid.
+
+## Direct connection
+
+WebRTC data channels over UDP, without the server. It is optional: until it works, all messages use the WebSocket.
+
+1. After login, if the user did not turn it off, the viewer sends RtcOffer with two reliable, ordered data channels, `main` and `video`. It waits at most 2 s
+   for its public address. The host answers with RtcAnswer. It also
+   looks up the mDNS names of the offer, so that it can send the first packet: a firewall can block the first one of the viewer. Both SDPs contain all addresses. There are no later ones.
+2. When both channels are open, each side sends Direct through the WebSocket. After it, this side sends all messages through
+   the data channels: video (VideoConfig, VideoFrame, ExtraVideo) through `video`, and all others through `main`.
+3. A receiver keeps the messages from the data channels until Direct arrives. Thus the order does not change.
+
+- A message on a data channel is one or more chunks: `last u8` (1 = the last chunk), then at most 16 KiB.
+- DTLS encrypts the data channels. The SDPs with the certificate fingerprints go through the encrypted session, so only
+  the two sides of this session can connect. The messages have no second encryption.
+- The WebSocket stays open. If it closes, the session ends. The host sends Ping with value 0 always through the WebSocket,
+  and the viewer answers it there, so that no proxy closes it.
+- If the direct connection fails after a side sent Direct, messages are lost. The side that sees it closes the WebSocket with
+  code 4004. The viewer connects again at once, and tries a direct connection again after 60 s.
+- If there is no direct connection after 20 s, both sides stop trying.
 
 ## Dead viewer
 
@@ -139,6 +162,7 @@ This does not limit an idle user, because the page answers Ping by itself.
 | 4001 | Wrong password, or a one-time code that is used or old |
 | 4002 | Replaced by a new viewer |
 | 4003 | Disconnected by the user of the Mac, also with Esc on the privacy screen |
+| 4004 | The direct connection failed or its setting changed. From the viewer, the host handles it as a lost connection. |
 | 1013 | Too many connections in the login state |
 
 For all other codes, the viewer tries to connect again.

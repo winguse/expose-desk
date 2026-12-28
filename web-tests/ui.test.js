@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { Input, KEYS, View, codeForChar, fitSize, toRemote, wheelPixels } from '../web/input.js';
 import { Touch, penOf } from '../web/touch.js';
 import { Files } from '../web/files.js';
+import { joiner, split, stunServer } from '../web/direct.js';
 import { CHOICES, DEFAULTS, symbols } from '../web/shortcuts.js';
 import { Keyboard } from '../web/keyboard.js';
 import { codecString } from '../web/video.js';
@@ -62,6 +63,20 @@ test('the visible part, for the map', () => {
   assert.deepEqual(v.part(), { x: 0.375, y: 0.25, w: 0.25, h: 0.5 });
   v.pan(-1e6, 1e6); // not outside of the picture
   assert.deepEqual(v.part(), { x: 0.75, y: 0, w: 0.25, h: 0.5 });
+});
+
+test('messages in chunks for the direct connection', () => {
+  const got = [];
+  const join = joiner((m) => got.push(m));
+  const messages = [1, 16384, 16385, 100000].map((n) => Uint8Array.from({ length: n }, (_, i) => i % 251));
+  for (const m of messages) split(m).forEach(join);
+  assert.deepEqual(got, messages);
+  assert.deepEqual(split(messages[2]).map((c) => [c[0], c.length]), [[0, 16385], [1, 2]]);
+});
+
+test('STUN server from the text of the user', () => {
+  assert.equal(stunServer(' stun:a.example '), 'a.example:3478');
+  assert.equal(stunServer('a.example:19302'), 'a.example:19302');
 });
 
 test('fit size and soft keyboard', () => {
@@ -521,7 +536,7 @@ test('codec strings', () => {
 });
 
 test('files, element ids and CSP rules', () => {
-  const expected = 'app.js apps.js audio.js crypto.js files.js hdr.js icon.png index.html input.js keyboard.js manifest.json proto.js qr.wasm scan.js screens.js shortcuts.js style.css touch.js video.js';
+  const expected = 'app.js apps.js audio.js crypto.js direct.js files.js hdr.js icon.png index.html input.js keyboard.js manifest.json proto.js qr.wasm scan.js screens.js shortcuts.js style.css touch.js video.js';
   assert.equal(readdirSync(new URL('../web/', import.meta.url)).sort().join(' '), expected);
   const html = read('index.html');
   for (const [, id] of read('app.js').matchAll(/\$\('([\w-]+)'\)/g)) assert.ok(html.includes(`id="${id}"`), id);

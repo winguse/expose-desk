@@ -7,7 +7,8 @@ The expose server and any proxy cannot read or change a session without detectio
 ## Not protected
 
 - **Changed web page.** A hacked server can send different JS and steal the secret.
-- **Metadata.** The server sees timing, sizes and visitor addresses.
+- **Metadata.** The server sees timing, sizes and visitor addresses. For a direct connection, the STUN server sees the
+  addresses of the Mac and the viewer, and the time.
 - **A person with the link.** The link gives full control of the Mac.
 - **Denial of service** by the server.
 
@@ -27,6 +28,16 @@ The expose server and any proxy cannot read or change a session without detectio
 - No fragment and no saved secret: show the password page. Its **Scan QR code** button opens the camera. The page reads the QR code itself, and sends no picture. It accepts only a link with its own origin, then continues as with a link.
 - A QR code never contains the password, only a one-time code.
 - The viewer has a field for other passwords that the user types on the Mac. It sends the text as normal typed text through the encrypted session, clears the field, and saves nothing. The browser or password manager can offer to save it.
+
+## Direct connection
+
+- The Mac opens UDP sockets only after a viewer logged in and sent RtcOffer, and closes them with the session.
+- The certificate fingerprints go through the encrypted session. Without them, nobody can connect to these sockets or be in the middle.
+- Packets from other senders reach the ICE and DTLS code (`str0m`, Rust) before any check of the password. This is new attack surface.
+- By default, both sides ask `stun.cloudflare.com` for their public address. The user can set a different STUN server.
+  With the setting "Direct connection: Only LAN or VPN", they ask no server, and with "Off" there is no
+  direct connection. For LAN or VPN, the Mac also uses only private addresses (RFC 1918, 100.64.0.0/10, fc00::/7).
+- The viewer learns the local addresses of the Mac. It has full control of the Mac anyway.
 
 ## Privacy screen
 

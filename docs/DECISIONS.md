@@ -4,7 +4,7 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 
 | # | Decision | Reason |
 |---|---|---|
-| 1 | Media uses WebSocket + WebCodecs | expose-rs carries only TCP. WebRTC media needs UDP. |
+| 1 | Media uses WebSocket + WebCodecs | expose-rs carries only TCP. WebRTC media needs UDP. Decision 66 adds a direct way. |
 | 2 | macOS only | Scope |
 | 3 | Rust only, smallest code size and resource use | Owner goal |
 | 4 | Use the expose-client protocol. The server does not change. | Existing servers must work. |
@@ -69,6 +69,11 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 63 | A tap on the open map moves it to the next of the 4 corners, clockwise. A double tap on it changes between two sizes. | Owner request. *(technical)* The move waits 350 ms, because the tap can become a double tap. |
 | 64 | A tap on the status indicator (delay) moves it to the next corner, clockwise. A double tap shows or hides the data rate and the frame rate. | Owner request. *(technical)* It moves away only from the trackpad pointer, as the map does. If it also moved away from a mouse or a finger, the user could not tap it. |
 | 65 | On small screens, the key bar is above the bottom bar and does not replace it | Owner request. The buttons for windows and apps stay available while the user types. |
+| 66 | If possible, the viewer connects directly to the Mac with WebRTC. If not, the tunnel carries all. The dot of the status indicator flashes while the connection is direct. | Owner request, for less delay. *(technical)* Data channels and not WebRTC video: HDR (decision 39), the codecs and the rate control stay the same for both ways. |
+| 67 | A public STUN server (Cloudflare) by default. The settings of the viewer can change the server, permit only LAN and VPN, or turn the direct connection off. | Owner decision. Without STUN, there is no direct way through NAT. No TURN server: the tunnel is the fallback. |
+| 68 | *(technical)* `str0m` with `apple-crypto` for WebRTC | A Rust library without its own sockets or threads. The TailRTC code of TailRemote is 11,000 lines of C and needs Mbed TLS. Measured in a test program: Apple's crypto is 0.7 MB smaller than the other choices. The binary of the app grows from 1.5 MB to 2.8 MB. It needs the Swift compiler of Xcode for the build. |
+| 69 | *(technical)* `libc` for `getifaddrs` | The list of local addresses. It was already an indirect dependency. |
+| 70 | The quality adapts to the network on both ways: first the bitrate, then the size of the picture | Owner request. *(technical)* The gate already reduces the frame rate. See "Rate control" in the architecture. |
 
 ## Known risks
 
@@ -77,4 +82,6 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 - **Picture in picture:** iOS does not permit it in a home screen app, only in Safari ([WebKit bug 303885](https://bugs.webkit.org/show_bug.cgi?id=303885)). See decision 41.
 - **Virtual display:** private Apple API. A macOS update can break it. Not possible in the Mac App Store.
 - **Permissions:** macOS connects permissions to the code signature. Ad-hoc signed builds lose them after each rebuild. `make cert` makes a local certificate against this. The Keychain still asks after each build, because it keeps the hash of each build without a certificate from Apple. With an Apple Development certificate it keeps the team. The GitHub releases are ad-hoc signed without the `SIGN_CERT` secret.
-- **Packet loss:** TCP stops all later data until the lost packet arrives. Expect lag spikes on bad networks.
+- **Packet loss:** TCP stops all later data until the lost packet arrives. Expect lag spikes on bad networks. The data channels
+  are also reliable and ordered, because a lost frame needs a large keyframe. If the last packets before a pause are lost, `str0m`
+  repeats them only after about 1 s.

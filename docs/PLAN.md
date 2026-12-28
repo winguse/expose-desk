@@ -12,6 +12,7 @@ Update the status in the same commit as the work. "Done" means that the check pa
 | M5 | System audio, file transfer in both directions | File hashes are equal. Video continues during a transfer. | Built |
 | M6 | HEVC, 120 fps, virtual display | Works, with H.264 fallback | Built |
 | M7 | HDR | A test picture with known brightness has the same values in the browser. | Built. The values are correct in Chrome and WebKit on a Mac. A real session and a phone: not tested |
+| M9 | Direct connection and adaptive quality | The dot flashes, and the delay is lower than through the tunnel. A failed direct connection goes back to the tunnel. | Built |
 | M8 | Release: signing, notarization, size and resource report | Clean install on a second Mac | Not started |
 
 ## Work split
@@ -20,7 +21,7 @@ Update the status in the same commit as the work. "Done" means that the check pa
 
 | Part | Files |
 |---|---|
-| Network | `src/tunnel.rs`, `src/http.rs`, `src/crypto.rs`, `src/session.rs` |
+| Network | `src/tunnel.rs`, `src/direct.rs`, `src/http.rs`, `src/crypto.rs`, `src/session.rs` |
 | Media | `src/media/`, `src/display.rs` |
 | Input and data | `src/input.rs`, `src/clipboard.rs`, `src/files.rs`, `src/power.rs` |
 | Viewer | `web/` |
@@ -30,6 +31,7 @@ One person or agent does the integration, and owns `Cargo.toml`, `src/lib.rs`, `
 
 ## Open points for the live test
 
+- Direct connection: across the internet through NAT, on a phone, the local network permission of macOS, and a change of network.
 - Two pointers: the video contains the Mac pointer, and a mouse user also sees the local one.
 - A static screen must become sharp in about one second after fast motion.
 - Android: a word possibly reaches the Mac only when it is complete.

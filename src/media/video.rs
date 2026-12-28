@@ -54,6 +54,7 @@ pub fn pick_codec(codecs: u8, hdr: bool) -> u8 {
 }
 
 impl Encoder {
+    /// If the images have a different size, VideoToolbox scales them.
     pub fn new(
         codec: u8,
         w: u16,
@@ -215,8 +216,8 @@ impl Encoder {
         }
     }
 
-    #[cfg(test)]
-    fn finish(&self) {
+    /// Waits for the output of all frames.
+    pub fn finish(&self) {
         // SAFETY: the session is valid.
         unsafe { self.session.complete_frames(kCMTimeInvalid) };
     }

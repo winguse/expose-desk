@@ -3,6 +3,7 @@
 use crate::{
     app, clipboard, config,
     crypto::{self, Auth, Cipher},
+    direct::{self, Direct},
     display,
     files::Files,
     http,
@@ -298,6 +299,10 @@ async fn receive(
         match ws.next().await {
             Some(Ok(Message::Binary(bytes))) => return Ok(bytes.into()),
             Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+            // The viewer comes back at once.
+            Some(Ok(Message::Close(Some(frame)))) if frame.code == CLOSE_DIRECT_LOST.into() => {
+                return Err(CLOSE_NORMAL)
+            }
             Some(Ok(Message::Close(_))) => return Err(CLOSE_LEFT),
             None => return Err(CLOSE_NORMAL),
             Some(_) => return Err(CLOSE_PROTOCOL),
@@ -406,9 +411,20 @@ async fn exchange(
     ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut last_message = Instant::now();
     let mut sending = false;
+    // A message for the direct connection.
+    let mut held = None;
     loop {
+        let direct = desktop.direct.as_ref().filter(|d| d.on);
+        let direct = direct.map(|d| d.out.clone());
+        if direct.is_some() && held.is_none() {
+            held = desktop.out.pop().map(|m| (m.is_video(), m.encode()));
+        }
         if !sending {
-            if let Some(message) = desktop.out.pop() {
+            let mut message = desktop.tunnel.take();
+            if direct.is_none() {
+                message = message.or_else(|| desktop.out.pop());
+            }
+            if let Some(message) = message {
                 let record = channel.to_viewer.seal(message.encode());
                 if ws_tx.feed(Message::Binary(record.into())).await.is_err() {
                     return CLOSE_NORMAL;
@@ -431,30 +447,39 @@ async fn exchange(
                 }
                 sending = false;
             }
+            Ok(permit) = async { direct.as_ref().unwrap().reserve().await }, if held.is_some() => {
+                permit.send(held.take().unwrap());
+            }
             Some(message) = desktop.media.recv() => desktop.media_message(message),
             (stream, message) = next_extra(&mut desktop.extras) => desktop.extra_message(stream, message),
             record = receive(&mut ws_rx), if desktop.out.control.len() < MAX_CONTROL_QUEUE => {
                 last_message = Instant::now();
                 let message = match record {
-                    Ok(record) => channel.from_viewer.open(record).ok_or(()),
+                    Ok(record) => channel.from_viewer.open(record).ok_or(CLOSE_PROTOCOL),
                     Err(code) => {
                         desktop.left = code == CLOSE_LEFT;
                         return code;
                     }
                 };
-                match message.and_then(|m| decode_viewer(&m)) {
-                    Ok(Some(message)) => desktop.handle(message),
-                    Ok(None) => {}
-                    Err(()) => return CLOSE_PROTOCOL,
+                if let Err(code) = message.and_then(|m| desktop.receive(&m)) {
+                    return code;
+                }
+            }
+            event = async { desktop.direct.as_mut().unwrap().events.recv().await },
+                if desktop.direct.is_some() && desktop.out.control.len() < MAX_CONTROL_QUEUE =>
+            {
+                last_message = Instant::now();
+                if let Err(code) = desktop.direct_event(event) {
+                    return code;
                 }
             }
             // After the receive branch, so a message that waits is always seen first.
             _ = sleep_until(last_message + viewer_timeout) => return CLOSE_NORMAL,
-            // File chunks use the values from 1.
-            _ = ping.tick() => desktop.send(HostMsg::Common(Common::Ping(0))),
+            // File chunks use the values from 1. Always through the tunnel, or a proxy closes it.
+            _ = ping.tick() => drop(desktop.tunnel.get_or_insert(HostMsg::Common(Common::Ping(0)))),
             Some(text) = clipboard_rx.recv() => desktop.send(HostMsg::Common(Common::Clipboard(text))),
             // Nothing else waits: `out` is empty if nothing is being sent.
-            Some(message) = files_rx.recv(), if !sending && desktop.rate.has_room_for_file() => {
+            Some(message) = files_rx.recv(), if !sending && held.is_none() && desktop.rate.has_room_for_file() => {
                 desktop.file_message(message)
             }
             _ = &mut watch_clipboard => {}
@@ -487,6 +512,9 @@ async fn next_extra(extras: &mut BTreeMap<u8, Extra>) -> (u8, HostMsg) {
 struct Desktop<'a> {
     settings: &'a Settings,
     out: Outbox,
+    /// Goes through the tunnel also if there is a direct connection.
+    tunnel: Option<HostMsg>,
+    direct: Option<Direct>,
     rate: Rate,
     gate: Arc<Gate>,
     media: mpsc::Receiver<HostMsg>,
@@ -525,6 +553,8 @@ impl Desktop<'_> {
         Desktop {
             settings,
             out: Outbox::default(),
+            tunnel: None,
+            direct: None,
             rate: Rate::new(settings.max_kbps),
             gate: Arc::default(),
             media: mpsc::channel(1).1,
@@ -549,6 +579,46 @@ impl Desktop<'_> {
 
     fn send(&mut self, message: HostMsg) {
         self.out.control.push_back(message);
+    }
+
+    /// The error is the code to close with.
+    fn receive(&mut self, message: &[u8]) -> Result<(), u16> {
+        match decode_viewer(message).map_err(|()| CLOSE_PROTOCOL)? {
+            Some(ViewerMsg::Direct) => {
+                let direct = self.direct.as_mut().ok_or(CLOSE_DIRECT_LOST)?;
+                for message in direct.viewer_switched() {
+                    self.receive(&message)?;
+                }
+            }
+            Some(message) => self.handle(message),
+            None => {}
+        }
+        Ok(())
+    }
+
+    /// `None` means that the direct connection failed. The error is the code to close with.
+    fn direct_event(&mut self, event: Option<direct::Event>) -> Result<(), u16> {
+        let Some(direct) = &mut self.direct else {
+            return Ok(());
+        };
+        match event {
+            Some(direct::Event::Answer(sdp)) => self.send(HostMsg::RtcAnswer { sdp }),
+            Some(direct::Event::Open) => {
+                direct.on = true;
+                self.tunnel = Some(HostMsg::Direct);
+                self.rate.new_path();
+                self.extras.values_mut().for_each(|e| e.rate.new_path());
+            }
+            Some(direct::Event::Message(message)) => {
+                if let Some(message) = direct.in_order(message) {
+                    self.receive(&message)?;
+                }
+            }
+            // Messages are lost, so the viewer must start again.
+            None if direct.in_use() => return Err(CLOSE_DIRECT_LOST),
+            None => self.direct = None,
+        }
+        Ok(())
     }
 
     fn error(&mut self, text: String) {
@@ -800,6 +870,12 @@ impl Desktop<'_> {
                 }
             }
             ViewerMsg::ShowApps => drop(spawn_blocking(windows::show_apps)),
+            // A new one cannot replace one that is in use: messages would be lost.
+            ViewerMsg::RtcOffer { stun, sdp } => {
+                if !self.direct.as_ref().is_some_and(Direct::in_use) {
+                    self.direct = Some(Direct::start(sdp, stun));
+                }
+            }
             ViewerMsg::AddCode(code) => self.settings.codes.insert(code),
             ViewerMsg::ActivateWindow { window } => {
                 let out = self.late.clone();
@@ -939,11 +1015,29 @@ const MIN_KBPS: u32 = 300;
 const START_KBPS: u32 = 5000;
 const SLOW_DECODE_QUEUE: u8 = 3;
 
+/// Frames that wait longer than this in the network fill a queue there.
+const MAX_WAIT: Duration = Duration::from_millis(80);
+/// One frame alone can be slow because it is large.
+const MIN_SAMPLES: u32 = 5;
+/// After this number of ticks without congestion, the bitrate rises fast.
+const CALM_TICKS: u32 = 10;
+/// The round-trip time without a queue is measured again after this number of ticks with samples.
+const RTT_TICKS: u32 = 20;
+
 /// See "Rate control" in `spec/architecture.md`. No I/O.
 struct Rate {
     max_kbps: u32,
     kbps: u32,
     min_rtt: Option<Duration>,
+    /// The minimum since `rtt_ticks` started, for the time after it.
+    next_min_rtt: Option<Duration>,
+    rtt_ticks: u32,
+    /// Since the last tick: bytes and number of the frames with FrameAck, and their minimum round-trip time.
+    acked: usize,
+    samples: u32,
+    tick_rtt: Duration,
+    /// Ticks without congestion.
+    calm_ticks: u32,
     /// Frame number, size and send time of the frames without FrameAck.
     frames: VecDeque<(u32, usize, Instant)>,
     /// Ping value and size of the file chunks without Pong.
@@ -961,6 +1055,12 @@ impl Rate {
             max_kbps,
             kbps: max_kbps.min(START_KBPS),
             min_rtt: None,
+            next_min_rtt: None,
+            rtt_ticks: 0,
+            acked: 0,
+            samples: 0,
+            tick_rtt: Duration::MAX,
+            calm_ticks: CALM_TICKS,
             frames: VecDeque::new(),
             chunks: VecDeque::new(),
             next_frame: 0,
@@ -977,6 +1077,13 @@ impl Rate {
         self.skipped_before = false;
     }
 
+    /// The connection changed, so the measured values are not correct now.
+    fn new_path(&mut self) {
+        self.min_rtt = None;
+        self.next_min_rtt = None;
+        self.calm_ticks = CALM_TICKS;
+    }
+
     /// Returns the frame number to send.
     fn sent_frame(&mut self, bytes: usize, now: Instant) -> u32 {
         let frame = self.next_frame;
@@ -987,14 +1094,19 @@ impl Rate {
 
     fn acked_frame(&mut self, frame: u32, decode_queue: u8, now: Instant) {
         self.decode_queue = decode_queue;
-        while let Some(&(first, _, sent)) = self.frames.front() {
+        while let Some(&(first, bytes, sent)) = self.frames.front() {
             if first > frame {
                 break;
             }
             if first == frame {
                 let rtt = now - sent;
-                self.min_rtt = Some(self.min_rtt.map_or(rtt, |min| min.min(rtt)));
+                for min in [&mut self.min_rtt, &mut self.next_min_rtt] {
+                    *min = Some(min.map_or(rtt, |min| min.min(rtt)));
+                }
+                self.tick_rtt = self.tick_rtt.min(rtt);
+                self.samples += 1;
             }
+            self.acked += bytes;
             self.frames.pop_front();
         }
     }
@@ -1039,12 +1151,37 @@ impl Rate {
 
     /// Call on each tick. Returns the bitrate if it changed.
     fn adjust(&mut self, skipped: bool) -> Option<u32> {
-        let kbps = match (skipped, self.skipped_before) {
-            (true, true) => self.kbps * 7 / 10,
-            (true, false) => self.kbps,
-            (false, _) => self.kbps + self.kbps / 50,
+        let delivered = (self.acked * 8 / TICK.as_millis() as usize) as u32;
+        let wait = self
+            .tick_rtt
+            .saturating_sub(self.min_rtt.unwrap_or_default());
+        let waits = self.samples >= MIN_SAMPLES && wait > MAX_WAIT;
+        let congested = waits || (skipped && self.skipped_before);
+        // Not two times in a row, because the queue needs time to become empty.
+        let reduce = congested && self.calm_ticks > 0;
+        self.calm_ticks = if reduce { 0 } else { self.calm_ticks + 1 };
+        let kbps = if reduce {
+            // What arrived is what the network can do.
+            (delivered / 10 * 9).clamp(self.kbps / 2, self.kbps / 20 * 17)
+        } else if congested || skipped {
+            self.kbps
+        } else if delivered < self.kbps / 2 {
+            // The screen does not use the bitrate, so nobody knows if the network can do more.
+            self.kbps + self.kbps / 50
+        } else {
+            self.kbps + self.kbps / if self.calm_ticks > CALM_TICKS { 6 } else { 20 }
         };
         self.skipped_before = skipped;
+        if self.samples > 0 {
+            self.rtt_ticks += 1;
+            if self.rtt_ticks == RTT_TICKS {
+                self.rtt_ticks = 0;
+                self.min_rtt = self.next_min_rtt.take();
+            }
+        }
+        self.acked = 0;
+        self.samples = 0;
+        self.tick_rtt = Duration::MAX;
         let kbps = kbps.clamp(MIN_KBPS, self.max_kbps);
         let changed = kbps != self.kbps;
         self.kbps = kbps;
@@ -1138,12 +1275,58 @@ mod tests {
     }
 
     #[test]
-    fn bitrate_falls_quickly_only_if_skips_continue_and_rises_slowly() {
+    fn bitrate_follows_what_the_network_delivers() {
+        let now = Instant::now();
+        /// 10 frames in one tick.
+        fn tick(rate: &mut Rate, kbps: usize, rtt: Duration, now: Instant) {
+            for _ in 0..10 {
+                let frame = rate.sent_frame(kbps * TICK.as_millis() as usize / 80, now);
+                rate.acked_frame(frame, 0, now + rtt);
+            }
+        }
         let mut rate = Rate::new(20_000);
         assert_eq!(rate.kbps, START_KBPS);
-        assert_eq!(rate.adjust(true), None);
-        assert_eq!(rate.adjust(true), Some(3500));
-        assert_eq!(rate.adjust(false), Some(3570));
+        tick(&mut rate, 4000, 20 * MS, now);
+        assert_eq!(rate.adjust(false), Some(5833), "fast at the start");
+        tick(&mut rate, 4000, 20 * MS, now);
+        assert_eq!(rate.adjust(true), None, "one time is not enough");
+        tick(&mut rate, 4000, 20 * MS, now);
+        assert_eq!(rate.adjust(true), Some(3600), "skips continue");
+        tick(&mut rate, 3400, 90 * MS, now);
+        assert_eq!(rate.adjust(false), Some(3780), "slower after that");
+        tick(&mut rate, 3400, 101 * MS, now);
+        assert_eq!(rate.adjust(false), Some(3060), "a queue in the network");
+        tick(&mut rate, 3400, 101 * MS, now);
+        assert_eq!(rate.adjust(false), None, "the queue becomes empty");
+        assert_eq!(rate.adjust(false), Some(3121), "a static screen");
+        rate.new_path();
+        tick(&mut rate, 3000, 200 * MS, now);
+        assert_eq!(
+            rate.adjust(false),
+            Some(3641),
+            "the new path is only longer"
+        );
+    }
+
+    #[test]
+    fn a_longer_route_is_not_a_queue_forever() {
+        let now = Instant::now();
+        let mut rate = Rate::new(20_000);
+        let frame = rate.sent_frame(1, now);
+        rate.acked_frame(frame, 0, now + MS);
+        for _ in 0..2 * RTT_TICKS {
+            for _ in 0..MIN_SAMPLES {
+                let frame = rate.sent_frame(1, now);
+                rate.acked_frame(frame, 0, now + 200 * MS);
+            }
+            rate.adjust(false);
+        }
+        assert_eq!(rate.min_rtt, Some(200 * MS));
+    }
+
+    #[test]
+    fn bitrate_stays_in_its_limits() {
+        let mut rate = Rate::new(20_000);
         for _ in 0..20 {
             rate.adjust(true);
         }

@@ -4,7 +4,8 @@ Control your Mac from any browser, through your own [expose-rs](https://github.c
 
 > Status: in development. See [docs/PLAN.md](docs/PLAN.md) for what works now.
 
-- No open ports. All traffic goes through one outgoing expose tunnel.
+- No open TCP ports. The page and the login go through one outgoing expose tunnel.
+- After the login, a direct UDP connection (WebRTC) if the networks permit it. If not, the tunnel carries all traffic.
 - End-to-end encrypted. The key is in the link, after `#`. Browsers do not send that part to the server.
 - One small Rust binary: a macOS app and a CLI.
 - No viewer app. Use a browser with WebCodecs.
@@ -22,6 +23,15 @@ Control your Mac from any browser, through your own [expose-rs](https://github.c
 Download the zip from the GitHub releases (Apple Silicon only), and move `expose-desk.app` to Applications.
 The app has no Apple notarization, so macOS blocks the first start. Allow it in
 System Settings > Privacy & Security > Open Anyway.
+
+## Direct connection
+
+The dot in the status indicator flashes while the connection is direct. For it:
+
+- macOS 15 and later asks one time if expose-desk can find devices on the local network. Allow it.
+- If the macOS firewall is on, let expose-desk accept connections.
+- Across the internet, the Mac and the browser ask a public STUN server (Cloudflare) for their public addresses.
+  In the viewer, Settings can change the server, permit only LAN or VPN, or turn the direct connection off.
 
 ## Build and run
 
