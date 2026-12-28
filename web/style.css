@@ -137,14 +137,15 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
 #bottom .panel { bottom: 100%; right: 6px; }
 #shade { display: none; position: absolute; inset: 0; z-index: 1; }
 #app:has(details[open], #window-menu:not([hidden])) #shade { display: block; }
-#window-menu { z-index: 3; margin: 0; padding: 6px; gap: 2px; width: 220px; }
-#window-menu :is(button, summary) {
-  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; border: 0; background: none; color: inherit; text-align: left;
+#window-menu { z-index: 3; margin: 0; padding: 6px; gap: 2px; width: 260px; }
+#window-menu button {
+  display: flex; align-items: center; gap: 10px; min-height: 40px; min-width: 0; border: 0; background: none; text-align: left; white-space: normal;
 }
-#move-to summary svg + svg { width: 16px; height: 16px; margin-left: auto; }
-#move-to[open] summary svg + svg { transform: rotate(90deg); }
-#move-list button { padding-left: 44px; white-space: normal; }
-@media (hover: hover) { #window-menu :is(button, summary):hover { background: #8883; } }
+#window-menu svg { flex: none; }
+#window-menu kbd { margin-left: auto; font: inherit; opacity: .6; }
+#move-list { display: contents; }
+@media (hover: hover) { #window-menu button:hover { background: #8883; } }
+@media (max-height: 500px) and (orientation: landscape) { #window-menu { grid-template-columns: 1fr 1fr; width: 420px; } }
 #handle { display: none; }
 
 @media (max-height: 500px) and (orientation: landscape) {
@@ -255,6 +256,15 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
 #keys:not(.open) button { display: none; }
 #keys svg { width: 21px; height: 21px; }
 #arrows { touch-action: none; }
+#app:has(#arrow-hint:not([hidden])) #arrows { background: var(--accent); color: var(--bg); }
+#arrow-hint {
+  position: absolute; z-index: 1; left: calc(50% - 32px); bottom: 24px; width: 64px; height: 64px; padding: 12px;
+  border-radius: 16px; color: #fff; background: #000b; pointer-events: none;
+}
+#arrow-hint svg { width: 40px; height: 40px; }
+#arrow-hint[data-key=ArrowRight] svg { transform: rotate(90deg); }
+#arrow-hint[data-key=ArrowDown] svg { transform: rotate(180deg); }
+#arrow-hint[data-key=ArrowLeft] svg { transform: rotate(-90deg); }
 #password-form { display: flex; flex: 1; gap: 6px; }
 #password-form ~ button { display: none; }
 #mac-password { flex: 1; min-width: 0; font-size: 16px; padding-right: 44px; }

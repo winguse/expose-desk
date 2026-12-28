@@ -145,12 +145,12 @@ test('touch gestures', () => {
   assert.deepEqual(take().map((c) => c.slice(0, 3)), [['down', 0, 1], ['up', 0, 1], ['down', 0, 2], ['up', 0, 2]]);
 
   touch.start([p(500, 500)]);
-  mock.timers.tick(700);
+  mock.timers.tick(500);
   touch.end([]);
   assert.deepEqual(take(), [['down', 2, 1, 0.5, 0.5], ['up', 2, 1, 0.5, 0.5]]);
 
   touch.start([p(500, 500)]);
-  mock.timers.tick(700);
+  mock.timers.tick(500);
   touch.move([p(600, 500)]);
   touch.end([]);
   assert.deepEqual(take(), [['down', 0, 1, 0.5, 0.5], ['move', 0.6, 0.5], ['up', 0, 1, 0.6, 0.5]]);
@@ -161,7 +161,6 @@ test('touch gestures', () => {
   touch.move([p(300, 80)]);
   touch.end([]);
   const scrolls = take();
-  assert.deepEqual(scrolls.shift(), ['move', 0.15, 0.1]); // the Mac scrolls what is below the fingers
   assert.deepEqual(scrolls[0], ['scroll', 0, 20]);
   assert.ok(scrolls.length > 1 && scrolls.every(([type, dx, dy]) => type === 'scroll' && dx === 0 && dy > 0), 'glides');
   touch.start([p(1, 1)]); // stops the glide
@@ -181,6 +180,59 @@ test('touch gestures', () => {
   assert.deepEqual(take(), []);
   view.zoomAt(0, 0, 0.1);
 
+  // One finger that moves: drag from the place where it landed.
+  touch.start([p(600, 600)]);
+  touch.move([p(700, 600)]);
+  touch.end([]);
+  assert.deepEqual(take(), [['down', 0, 1, 0.6, 0.6], ['move', 0.7, 0.6], ['up', 0, 1, 0.7, 0.6]]);
+
+  // Tap, then touch and move: drag. The first tap is a normal click.
+  touch.start([p(300, 300)]);
+  touch.end([]);
+  touch.start([p(300, 300)]);
+  touch.move([p(400, 300)]);
+  touch.end([]);
+  assert.deepEqual(take(), [
+    ['down', 0, 1, 0.3, 0.3], ['up', 0, 1, 0.3, 0.3],
+    ['down', 0, 1, 0.3, 0.3], ['move', 0.4, 0.3], ['up', 0, 1, 0.4, 0.3],
+  ]);
+
+  // The fingers arrive and leave one after the other.
+  const three = (dx, dy, early = 0) => {
+    const at = (x, y) => [p(300 + x, 500 + y), p(400 + x, 500 + y), p(500 + x, 500 + y)];
+    touch.start(at(0, 0).slice(0, 1));
+    touch.start(at(0, 0).slice(0, 2));
+    if (early) touch.move(at(0, early).slice(0, 2));
+    touch.start(at(0, early));
+    for (const part of [0.5, 1, 2]) touch.move(at(dx * part, early + dy * part));
+    touch.end(at(dx, dy).slice(0, 2));
+    touch.end(at(dx, dy).slice(0, 1));
+    touch.end([]);
+    return take();
+  };
+  assert.deepEqual(three(0, 0), [['tap']]);
+  assert.deepEqual(three(5, -60), [['up']]);
+  assert.deepEqual(three(5, 60), [['down']]);
+  assert.deepEqual(three(-60, 5), [['left']]);
+  assert.deepEqual(three(60, 5), [['right']]);
+  assert.deepEqual(three(0, -60, -10), [['scroll', 0, 10], ['up']]); // two fingers moved before the third came
+
+  touch.scrollSpeed = 6;
+  touch.start([p(100, 100), p(200, 100)]);
+  touch.move([p(100, 80), p(200, 80)]);
+  touch.cancel();
+  assert.deepEqual(take(), [['scroll', 0, 120]]);
+
+  // Touch screen. Two fingers scroll what is below them, a long press is longer.
+  touch.touchscreen = true;
+  touch.start([p(100, 100), p(200, 100)]);
+  touch.move([p(100, 80), p(200, 80)]);
+  touch.cancel();
+  assert.deepEqual(take(), [['move', 0.15, 0.1], ['scroll', 0, 120]]);
+  touch.start([p(500, 500)]);
+  mock.timers.tick(700);
+  touch.end([]);
+  assert.deepEqual(take(), [['down', 2, 1, 0.5, 0.5], ['up', 2, 1, 0.5, 0.5]]);
   // One finger that moves: the pointer goes with it, without the button.
   touch.start([p(600, 600)]);
   touch.move([p(700, 600)]);
@@ -202,7 +254,7 @@ test('touch gestures', () => {
   mock.timers.tick(700);
   touch.move([p(1000, 500)]);
   touch.start([p(1000, 500), p(200, 200)]); // one more finger changes nothing
-  mock.timers.tick(1000);
+  for (let i = 0; i < 60; i++) mock.timers.tick(16);
   assert.deepEqual([view.rect.x, view.rect.y], [-1000, -450]);
   touch.end([]);
   const drag = take();
@@ -210,64 +262,6 @@ test('touch gestures', () => {
   mock.timers.tick(100);
   assert.deepEqual(take(), []);
   view.zoomAt(0, 0, 0.1);
-
-  // In the other modes, tap, then touch and move: drag. The first tap is a normal click.
-  touch.touchscreen = true;
-  touch.start([p(300, 300)]);
-  touch.end([]);
-  touch.start([p(300, 300)]);
-  touch.move([p(400, 300)]);
-  touch.end([]);
-  assert.deepEqual(take(), [
-    ['down', 0, 1, 0.3, 0.3], ['up', 0, 1, 0.3, 0.3],
-    ['down', 0, 1, 0.3, 0.3], ['move', 0.4, 0.3], ['up', 0, 1, 0.4, 0.3],
-  ]);
-  touch.touchscreen = false;
-
-  // The fingers arrive and leave one after the other.
-  const three = (dx, dy, early = 0) => {
-    const at = (x, y) => [p(300 + x, 500 + y), p(400 + x, 500 + y), p(500 + x, 500 + y)];
-    touch.start(at(0, 0).slice(0, 1));
-    touch.start(at(0, 0).slice(0, 2));
-    if (early) touch.move(at(0, early).slice(0, 2));
-    touch.start(at(0, early));
-    for (const part of [0.5, 1, 2]) touch.move(at(dx * part, early + dy * part));
-    touch.end(at(dx, dy).slice(0, 2));
-    touch.end(at(dx, dy).slice(0, 1));
-    touch.end([]);
-    return take();
-  };
-  assert.deepEqual(three(0, 0), [['tap']]);
-  assert.deepEqual(three(5, -60), [['up']]);
-  assert.deepEqual(three(5, 60), [['down']]);
-  assert.deepEqual(three(-60, 5), [['left']]);
-  assert.deepEqual(three(60, 5), [['right']]);
-  assert.deepEqual(three(0, -60, -10), [['move', 0.35, 0.5], ['scroll', 0, 10], ['up']]); // two fingers moved before the third came
-
-  touch.scrollSpeed = 6;
-  touch.start([p(100, 100), p(200, 100)]);
-  touch.move([p(100, 80), p(200, 80)]);
-  touch.cancel();
-  assert.deepEqual(take(), [['move', 0.15, 0.1], ['scroll', 0, 120]]);
-
-  // Touch screen: one finger scrolls the content below it. A touch that stops the glide is not a click.
-  touch.touchscreen = true;
-  touch.width = 2000; // 2 points for each pixel
-  touch.start([p(500, 500)]);
-  touch.move([p(500, 480)]);
-  touch.end([]);
-  assert.deepEqual(take().slice(0, 2), [['move', 0.5, 0.5], ['scroll', 0, 40]]);
-  touch.start([p(500, 500)]);
-  touch.end([]);
-  assert.deepEqual(take(), []);
-  touch.start([p(500, 500)]);
-  touch.end([]);
-  assert.deepEqual(take(), [['down', 0, 1, 0.5, 0.5], ['up', 0, 1, 0.5, 0.5]]);
-  touch.start([p(700, 500)]);
-  mock.timers.tick(500);
-  touch.move([p(800, 500)]);
-  touch.end([]);
-  assert.deepEqual(take(), [['down', 0, 1, 0.7, 0.5], ['move', 0.8, 0.5], ['up', 0, 1, 0.8, 0.5]]);
   touch.touchscreen = false;
 
   // Direct: the button is down while the finger touches, also if the finger does not move.

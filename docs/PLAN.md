@@ -44,6 +44,6 @@ One person or agent does the integration, and owns `Cargo.toml`, `src/lib.rs`, `
 - Three-finger gestures: iOS also uses three fingers for undo and copy in text fields. Test it on an iPhone with the keyboard open.
 - Scan QR code: tested in Chrome with a simulated camera. Not tested with a real phone.
 - Active window fills the display: with Fit screen, rotation, tabs, and restore after disconnect.
-- Window menu: move and split on a real Mac, also with two displays, tabs and terminals.
+- Window menu: move, split, hide, close and quit on a real Mac, also with two displays, tabs and terminals.
 - After Fit screen, macOS can leave windows smaller or in a different position.
 - `CGDisplayBounds` after a change of the display arrangement.

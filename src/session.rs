@@ -913,6 +913,9 @@ impl Desktop<'_> {
                 display,
                 half,
             } => self.change_window(move || windows::place(window, display, half)),
+            ViewerMsg::EndWindow { window, end } => {
+                self.change_window(move || windows::end(window, end));
+            }
             ViewerMsg::Common(message) => self.handle_common(message),
             input => {
                 if let Some(target) = &mut self.input {

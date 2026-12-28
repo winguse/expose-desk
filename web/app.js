@@ -734,13 +734,11 @@ let menuAt = null; // the place of the icon on the page
 function openWindowMenu(window, button) {
   menuWindow = window;
   menuAt = button.getBoundingClientRect();
-  $('move-to').hidden = displays.length < 2;
-  $('move-to').open = false;
   $('move-list').replaceChildren(
-    ...displays.map((d) => {
+    ...(displays.length < 2 ? [] : displays).map((d) => {
       const item = document.createElement('button');
       item.type = 'button';
-      item.textContent = d.name || 'Display';
+      item.append($('next-display').firstElementChild.cloneNode(true), `Move to ${d.name || 'Display'}`);
       item.addEventListener('click', () => placeWindow(d.id, 0));
       return item;
     }),
@@ -759,7 +757,6 @@ function putWindowMenu() {
   windowMenu.style.left = `${Math.max(6, Math.min(x, page.width - w - 6))}px`;
   windowMenu.style.top = `${Math.max(6, Math.min(y, page.height - h - 6))}px`;
 }
-$('move-to').addEventListener('toggle', () => windowMenu.hidden || putWindowMenu());
 function placeWindow(display, half) {
   if (half && fill) setFill(false); // it would make the window large again
   send('PlaceWindow', { window: menuWindow, display, half });
@@ -767,6 +764,12 @@ function placeWindow(display, half) {
 }
 for (const b of windowMenu.querySelectorAll('[data-half]')) {
   b.addEventListener('click', () => placeWindow(0, Number(b.dataset.half)));
+}
+for (const b of windowMenu.querySelectorAll('[data-end]')) {
+  b.addEventListener('click', () => {
+    send('EndWindow', { window: menuWindow, end: Number(b.dataset.end) });
+    closePanels();
+  });
 }
 
 // ---- Clipboard ----
@@ -859,6 +862,15 @@ $('shade').addEventListener('click', () => {
   closePanels();
   if (!coarse) focusMac();
 });
+// A touch that moves or is long gives no click. The Mac must not get this touch.
+$('shade').addEventListener('touchend', (e) => {
+  e.preventDefault();
+  closePanels();
+});
+// The bars are above the shade.
+document.addEventListener('pointerdown', ({ target }) => {
+  if (target !== $('shade') && !windowMenu.contains(target)) windowMenu.hidden = true;
+}, true);
 $('stack').addEventListener('click', () => {
   stackTap = performance.now();
   toggleStrip(true);
@@ -947,7 +959,6 @@ function showDisplays() {
     ...displays.map((d) => new Option(`${d.name || 'Display'} (${d.w} × ${d.h})${d.virtual ? ', virtual' : ''}`, d.id)),
   );
   $('display').value = shown;
-  touch.width = displays.find((d) => d.id === shown)?.w ?? view.video[0];
   $('fit').setAttribute('aria-pressed', showsFit());
   $('next-display').hidden = displays.length < 2;
   $('virtual-remove').disabled = !displays.some((d) => d.id === shown && d.virtual);
@@ -1259,13 +1270,24 @@ $('keys').addEventListener('click', ({ target }) => {
 });
 // Shift, Option and Cmd are for all keys of one drag, for example to select text.
 let arrowUsed = false;
+// The finger covers the button, so the last key shows above the key bar.
+function showArrow(code) {
+  const hint = $('arrow-hint');
+  hint.hidden = false;
+  hint.dataset.key = code;
+  hint.querySelector('use').setAttribute('href', code ? '#i-arrow' : '#i-arrows');
+  if (code) hint.animate([{ scale: 1.25 }, { scale: 1 }], 120); // each key, also if it is the same one
+}
+$('arrows').addEventListener('pointerdown', (e) => e.button || showArrow(''));
 dragArrows(
   $('arrows'),
   (code) => {
     arrowUsed = true;
     input.tapHeld(code);
+    showArrow(code);
   },
   () => {
+    $('arrow-hint').hidden = true;
     if (arrowUsed) input.releaseSticky();
     arrowUsed = false;
   },

@@ -70,6 +70,14 @@ pub enum Common {
     Pong(u64),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum End {
+    /// As Cmd+W, so only the active tab if the window has tabs.
+    Close,
+    Hide,
+    Quit,
+}
+
 /// One half of a display.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Half {
@@ -147,6 +155,11 @@ pub enum ViewerMsg {
         window: u32,
         display: u32,
         half: Option<Half>,
+    },
+    /// Closes a window, or hides or quits its app.
+    EndWindow {
+        window: u32,
+        end: End,
     },
     /// Opens the list of all apps.
     ShowApps,
@@ -309,7 +322,7 @@ impl<'a> Reader<'a> {
 pub fn decode_viewer(msg: &[u8]) -> Result<Option<ViewerMsg>, ()> {
     let mut r = Reader(msg);
     let kind = r.u8().ok_or(())?;
-    if !matches!(kind, 0x10..=0x13 | 0x20..=0x26 | 0x30 | 0x40..=0x44 | 0x46 | 0x50..=0x5a | 0x60..=0x63)
+    if !matches!(kind, 0x10..=0x13 | 0x20..=0x26 | 0x30 | 0x40..=0x44 | 0x46 | 0x50..=0x5b | 0x60..=0x63)
     {
         return Ok(None);
     }
@@ -398,6 +411,15 @@ fn decode_known(kind: u8, r: &mut Reader) -> Option<ViewerMsg> {
         }
         0x57 => FillWindows { on: r.bool()? },
         0x59 => ShowApps,
+        0x5b => EndWindow {
+            window: r.u32()?,
+            end: match r.u8()? {
+                1 => End::Close,
+                2 => End::Hide,
+                3 => End::Quit,
+                _ => return None,
+            },
+        },
         0x5a => PlaceWindow {
             window: r.u32()?,
             display: r.u32()?,
@@ -710,6 +732,13 @@ mod tests {
         let bottom = Some(place(Some(Half::Bottom)));
         assert_eq!(decode_viewer(&message(4)), Ok(bottom));
         assert_eq!(decode_viewer(&message(5)), Err(()));
+        let end = |end| [0x5b, 0, 0, 0, 9, end];
+        let quit = ViewerMsg::EndWindow {
+            window: 9,
+            end: End::Quit,
+        };
+        assert_eq!(decode_viewer(&end(3)), Ok(Some(quit)));
+        assert_eq!(decode_viewer(&end(0)), Err(()));
         let code = "abcdefghijklmnopqrstuv";
         assert_eq!(
             decode_viewer(format!("\x56{code}").as_bytes()),

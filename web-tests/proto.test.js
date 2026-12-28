@@ -30,6 +30,7 @@ test('same vectors as src/proto.rs', () => {
   assert.deepEqual([...encode('SetPrivacy', { on: true })], [0x53, 1]);
   assert.deepEqual([...encode('ShowApps')], [0x59]);
   assert.deepEqual([...encode('PlaceWindow', { window: 9, display: 3, half: 4 })], [0x5a, 0, 0, 0, 9, 0, 0, 0, 3, 4]);
+  assert.deepEqual([...encode('EndWindow', { window: 9, end: 3 })], [0x5b, 0, 0, 0, 9, 3]);
   assert.deepEqual(decode(bytes(0x8d, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 5, 1, 0x61, 2, 0x62, 0x63)), {
     type: 'Stats', kbps: 1, max_kbps: 2, min_rtt_us: 3, in_flight: 4, skipped: 5, mac: 'a', viewer: 'bc',
   });

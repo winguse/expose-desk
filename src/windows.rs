@@ -4,7 +4,7 @@ use crate::{
     cursor::{self, Cursor},
     display,
     privacy::{self, private_function},
-    proto::{Half, HostMsg, Window},
+    proto::{End, Half, HostMsg, Window},
 };
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::*;
@@ -33,6 +33,7 @@ const WINDOWS: usize = 10;
 const ICON: f64 = 96.0;
 /// Smaller ones are helpers of an app.
 const MIN_SIZE: f64 = 50.0;
+const KEY_W: u16 = 0x0D;
 
 type Info = CFDictionary<CFString, CFType>;
 
@@ -411,6 +412,19 @@ fn can_fill(window: &AXUIElement) -> bool {
     kind.as_deref() == Some("AXStandardWindow") && !is_full(window) && settable != 0
 }
 
+fn size(window: &AXUIElement) -> Option<CGSize> {
+    let value = attribute(window, "AXSize")?;
+    let mut size = CGSize::ZERO;
+    // SAFETY: `size` is valid during the call and has the given type.
+    let done = unsafe {
+        let to = NonNull::from(&mut size).cast();
+        value
+            .downcast_ref::<AXValue>()?
+            .value(AXValueType::CGSize, to)
+    };
+    done.then_some(size)
+}
+
 fn set_frame(window: &AXUIElement, rect: CGRect) {
     let (mut origin, mut size) = (rect.origin, rect.size);
     // SAFETY: the pointers are valid during the calls and have the given types.
@@ -430,15 +444,7 @@ fn set_frame(window: &AXUIElement, rect: CGRect) {
 /// Moves a window to `display` (0 = keep its display), or to one half of it, and brings it to the
 /// front. Returns the display. Can wait for the app and for the main thread.
 pub fn place(id: u32, display: u32, half: Option<Half>) -> Result<Option<u32>, String> {
-    let (from, app) = all()
-        .iter()
-        .find(|(_, w)| w.id == id)
-        .map(|(d, w)| (*d, w.app))
-        .ok_or("This window is not visible now")?;
-    // As in `fill`.
-    if app == std::process::id() as i32 {
-        return Err("The window of expose-desk cannot move".into());
-    }
+    let (from, _) = find(id)?;
     let to = if display == 0 { from } else { display };
     let area = |id| {
         display::window_area(id, CGDisplayBounds(id)).ok_or("This display is not available now")
@@ -450,9 +456,6 @@ pub fn place(id: u32, display: u32, half: Option<Half>) -> Result<Option<u32>, S
         let (_, window) = element(id).ok_or("The app of this window does not answer")?;
         if is_full(&window) {
             return Err("This window is in full screen on the Mac".into());
-        }
-        if half.is_some() && !can_fill(&window) {
-            return Err("This window cannot change its size".into());
         }
         // `restore` must not move it back.
         let position = filled.iter().position(|f| f.id == id);
@@ -469,9 +472,58 @@ pub fn place(id: u32, display: u32, half: Option<Half>) -> Result<Option<u32>, S
             }
         };
         set_frame(&window, rect);
+        // Some windows have a fixed or a minimum size. They must stay on the display.
+        if let Some(size) = size(&window).filter(|size| *size != rect.size) {
+            set_frame(&window, inside(CGRect::new(rect.origin, size), target));
+        }
     }
     raise(id).ok_or("This window cannot come to the front")?;
     Ok(Some(to))
+}
+
+/// The display and the app of a visible window. Not for the own windows, as in `fill`.
+fn find(id: u32) -> Result<(u32, i32), String> {
+    let all = all();
+    let found = all.iter().find(|(_, w)| w.id == id);
+    let (display, window) = found.ok_or("This window is not visible now")?;
+    if window.app == std::process::id() as i32 {
+        return Err("This is not possible for the window of expose-desk".into());
+    }
+    Ok((*display, window.app))
+}
+
+/// Closes a window, or hides or quits its app. Returns the display if the app can show a question
+/// there. Can wait for the app.
+pub fn end(id: u32, end: End) -> Result<Option<u32>, String> {
+    let (display, pid) = find(id)?;
+    let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .ok_or("The app is not open now")?;
+    if end == End::Hide {
+        app.hide();
+        return Ok(None);
+    }
+    raise(id).ok_or("This window cannot come to the front")?;
+    if end == End::Quit {
+        app.terminate();
+        return Ok(Some(display));
+    }
+    // The key closes the window that is in front.
+    let in_front = || all().first().is_some_and(|(_, w)| w.id == id);
+    if !(0..20).any(|_| {
+        in_front() || {
+            thread::sleep(POLL);
+            false
+        }
+    }) {
+        return Err("This window cannot come to the front".into());
+    }
+    for down in [true, false] {
+        let event = CGEvent::new_keyboard_event(None, KEY_W, down);
+        CGEvent::set_flags(event.as_deref(), CGEventFlags::MaskCommand);
+        // Only to this app, so that it can never close a window of a different one.
+        CGEvent::post_to_pid(pid, event.as_deref());
+    }
+    Ok(Some(display))
 }
 
 fn half_of(area: CGRect, half: Half) -> CGRect {
