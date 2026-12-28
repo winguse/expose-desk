@@ -369,8 +369,8 @@ const draw = () => {
   if (touch.trackpad) {
     avoidPointer(px, py);
     // A mouse or a finger on the picture must be able to get to the map, but this pointer cannot.
-    const { offsetWidth, offsetHeight } = $('map');
-    const near = py > view.stage[1] - offsetHeight - 60 && (px < offsetWidth + 40 || px > view.stage[0] - offsetWidth - 40);
+    const { offsetWidth, offsetHeight, offsetTop } = $('map');
+    const near = py > offsetTop - 40 && py < offsetTop + offsetHeight + 40 && (px < offsetWidth + 40 || px > view.stage[0] - offsetWidth - 40);
     if (near && !mapGrab) $('map').toggleAttribute('data-left', px > view.stage[0] / 2);
   }
 };
@@ -385,54 +385,66 @@ $('stage').addEventListener('pointermove', (e) => {
   avoidPointer(e.clientX - left, e.clientY - top);
 });
 
-// The small map, if only a part of the picture is visible. The user drags it to see a different part.
-const MAP = 110; // pixels of the long side
-let mapGrab = null; // from the finger to the middle of the frame, in parts of the picture
+// The map, if only a part of the picture is visible: a small button in the bar. It is larger while the user holds the
+// button, or after a double tap until the next one. The user drags the button or the larger map to see a different part.
+const MAP = 220; // pixels of the long side
+let mapPinned = false;
+let mapTap = -DOUBLE_TAP; // time of the last tap on the button
+let mapGrab = null; // the last position of the finger, while it holds the button or the map
+let mapMoved = false;
 function showMap() {
   const part = view.part();
-  const appears = part && $('map').hidden;
-  $('map').hidden = !part;
+  const large = part && (mapGrab || mapPinned);
+  const appears = (part && $('map-button').hidden) || (large && $('map').hidden);
+  $('map-button').hidden = !part;
+  $('map').hidden = !large;
   if (!part) return;
   const [vw, vh] = view.video;
-  const scale = Math.min(MAP / Math.max(vw, vh), (view.stage[1] - 34) / vh);
-  const [w, h] = [vw * scale, vh * scale];
-  Object.assign($('map').style, { width: `${w}px`, height: `${h}px` });
-  Object.assign($('map').lastChild.style, {
-    left: `${part.x * w}px`, top: `${part.y * h}px`, width: `${part.w * w}px`, height: `${part.h * h}px`,
-  });
+  const place = (map, scale) => {
+    const { x, y, w, h } = part;
+    const [mw, mh] = [vw * scale, vh * scale];
+    Object.assign(map.style, { width: `${mw}px`, height: `${mh}px` });
+    Object.assign(map.lastChild.style, { left: `${x * mw}px`, top: `${y * mh}px`, width: `${w * mw}px`, height: `${h * mh}px` });
+  };
+  place($('map-button').firstChild, Math.min(34 / vw, 28 / vh));
+  // Less than half of the width, so that it can move away from the pointer.
+  place($('map'), Math.min(MAP / Math.max(vw, vh), (view.stage[0] * 0.45) / vw, (view.stage[1] - 34) / vh));
   if (!appears) return;
   drawMap();
   if (codecs & HDR) send('KeyframeRequest'); // an HDR canvas can be read only directly after it is drawn
 }
 function drawMap() {
-  if ($('map').hidden) return;
-  const canvas = $('map').firstChild;
-  const [w, h] = [$('map').clientWidth, $('map').clientHeight].map((v) => Math.round(v * devicePixelRatio));
-  if (canvas.width !== w || canvas.height !== h) Object.assign(canvas, { width: w, height: h });
-  canvas.getContext('2d').drawImage($('screen'), 0, 0, w, h);
+  for (const map of document.querySelectorAll('#map-button:not([hidden]) .map, #map:not([hidden])')) {
+    const canvas = map.firstChild;
+    const [w, h] = [map.clientWidth, map.clientHeight].map((v) => Math.round(v * devicePixelRatio));
+    if (canvas.width !== w || canvas.height !== h) Object.assign(canvas, { width: w, height: h });
+    const context = canvas.getContext('2d');
+    context.imageSmoothingQuality = 'high'; // the button is very small
+    context.drawImage($('screen'), 0, 0, w, h);
+  }
 }
-const onMap = (e) => {
-  const { left, top, width, height } = $('map').getBoundingClientRect();
-  return [(e.clientX - left) / width, (e.clientY - top) / height];
-};
-$('map').addEventListener('pointerdown', (e) => {
-  const [x, y] = onMap(e);
-  const part = view.part();
-  if (!part) return;
-  const [dx, dy] = [part.x + part.w / 2 - x, part.y + part.h / 2 - y];
-  // Outside of the frame: the frame comes to the finger.
-  mapGrab = Math.abs(dx) <= part.w / 2 && Math.abs(dy) <= part.h / 2 ? [dx, dy] : [0, 0];
-  $('map').setPointerCapture(e.pointerId);
-  moveMap(e);
-});
+function grabMap(e) {
+  mapGrab = [e.clientX, e.clientY];
+  mapMoved = false;
+  e.currentTarget.setPointerCapture(e.pointerId);
+}
+/** The frame moves as far as the finger, from any place. After the frame stops at an edge, the way back starts at once. */
 function moveMap(e) {
   if (!mapGrab) return;
-  const [x, y] = onMap(e);
-  view.center([x + mapGrab[0], y + mapGrab[1]]);
+  const [dx, dy] = [e.clientX - mapGrab[0], e.clientY - mapGrab[1]];
+  if (!mapMoved && Math.hypot(dx, dy) < 6) return; // a tap
+  if (mapMoved) {
+    const scale = view.rect.w / $('map').clientWidth;
+    view.pan(-dx * scale, -dy * scale);
+  }
+  mapMoved = true;
+  mapGrab = [e.clientX, e.clientY];
   draw();
 }
+$('map').addEventListener('pointerdown', grabMap);
 $('map').addEventListener('pointermove', moveMap);
-$('map').addEventListener('lostpointercapture', () => {
+$('map').addEventListener('lostpointercapture', dropMap);
+function dropMap() {
   mapGrab = null;
   const part = view.part();
   if (!touch.trackpad || !part) return;
@@ -442,7 +454,29 @@ $('map').addEventListener('lostpointercapture', () => {
   touch.cursor = [part.x + part.w / 2, part.y + part.h / 2];
   input.move(touch.cursor);
   moved();
+}
+$('map-button').addEventListener('pointerdown', (e) => {
+  if (e.button) return;
+  closePanels();
+  grabMap(e);
+  $('map').toggleAttribute('data-left', $('map-button').getBoundingClientRect().left < innerWidth / 2); // beside the button
+  draw();
 });
+$('map-button').addEventListener('pointermove', moveMap);
+$('map-button').addEventListener('lostpointercapture', () => {
+  const now = performance.now();
+  const double = !mapMoved && now - mapTap < DOUBLE_TAP;
+  mapTap = mapMoved || double ? -DOUBLE_TAP : now;
+  if (double) pinMap();
+  dropMap();
+  draw();
+});
+$('map-button').addEventListener('click', (e) => e.detail || pinMap()); // from a keyboard
+function pinMap() {
+  mapPinned = !mapPinned;
+  $('map-button').setAttribute('aria-pressed', mapPinned);
+  draw();
+}
 // The map is on the stage, but its events are not for the Mac. The soft keyboard stays open.
 for (const type of ['pointerdown', 'pointermove', 'mousedown', 'mouseup', 'touchstart', 'touchmove', 'touchend', 'touchcancel', 'wheel']) {
   $('map').addEventListener(type, (e) => {

@@ -194,13 +194,25 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
   border-radius: 6px; font-size: 11px; font-variant-numeric: tabular-nums; color: #fff; background: #0009; pointer-events: none;
 }
 #stats[data-left], #map[data-left] { right: auto; left: 6px; }
-/* The whole picture, with a frame around the visible part. Above the statistics. app.js sets the size. */
+/* The whole picture, with a frame around the visible part: in the bar, and larger below it. app.js sets the size. */
+.map { position: relative; overflow: hidden; border-radius: 3px; background: #000; box-shadow: 0 0 0 1px #fff6; }
+.map canvas { display: block; width: 100%; height: 100%; }
+.map span { position: absolute; border: 1px solid #6aa8ff; border-radius: 2px; box-shadow: 0 0 0 300px #0007; }
 #map {
-  position: absolute; z-index: 1; right: 6px; bottom: 28px; overflow: hidden; border-radius: 6px; background: #000;
+  position: absolute; z-index: 1; right: 6px; top: 6px; border-radius: 6px;
   box-shadow: 0 0 0 1px #fff6, 0 2px 8px #0008; opacity: .85; cursor: grab; touch-action: none;
 }
-#map canvas { display: block; width: 100%; height: 100%; }
-#map div { position: absolute; border: 2px solid #6aa8ff; border-radius: 4px; box-shadow: 0 0 0 200px #0007; }
+#map span { border-width: 2px; border-radius: 4px; }
+#map-button { touch-action: none; }
+#map-button[aria-pressed=true] .map { box-shadow: 0 0 0 2px #6aa8ff; }
+.full #map { top: 50px; } /* below the bar */
+/* The bar is at the side, with the button at its end. Above the statistics. */
+@media (max-height: 500px) and (orientation: landscape) {
+  #map { top: auto; bottom: 28px; }
+  /* It does not scroll with the other buttons. They fade above it, not at the end of the bar. */
+  #top > #map-button { position: sticky; bottom: 0; z-index: 1; background: #000; border-radius: 0; box-shadow: 0 -10px 10px #000, 0 6px #000; }
+  #top:has(> #map-button:not([hidden])) { --after: 0px !important; }
+}
 #stats::before { content: '● '; color: #4cd964; }
 #stats.slow::before { content: '▲ '; color: #ffcc00; }
 #stats.bad::before { content: '■ '; color: #ff5b50; }

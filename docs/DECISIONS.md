@@ -63,6 +63,9 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 57 | The viewer shows the letters of an input method (for example Pinyin) while the user types them | Owner request. The real text field is not visible, so typing errors were not visible. |
 | 58 | Touch has a fourth mode: direct touch. The mouse button is down while one finger touches, so a finger or a stylus can draw. Two and three fingers do the same as in the other modes. A hold is not a right click. | Owner request. *(technical)* The button goes down after 80 ms or 8 pixels, so that two fingers do not draw. The line starts where the finger landed. |
 | 59 | In direct touch, an Apple Pencil sends pressure and tilt. Other touches do nothing while it draws. | Owner request. *(technical)* The Mac gets the public tablet events of macOS, as from a pen tablet. Real touch events need macOS 27 and a permission from Apple. Only Safari gives the values of the pen, in its touch events. |
+| 60 | In the mode "pointer goes to the finger", one finger that moves drags. It does not only move the pointer. A hold without movement is still a right click. | Owner request: a touch is a click, not a hover. |
+| 61 | If only a part of the picture is visible, the map (decision 52) is a small live picture at the end of the top bar, after Settings. It does not scroll out of the bar. While the user holds it, a larger map shows beside it. A double tap keeps the larger map open, until the next double tap. | Owner request. The open map still goes to the other side if the trackpad pointer comes near. |
+| 62 | On the map and its button, the visible part moves as far as the finger moves. It never jumps to the finger. | Owner request. *(technical)* The button is near the edge of the screen. After the visible part stops at an edge, the way back starts at once, so the user can get to all parts in one hold. |
 
 ## Known risks
 

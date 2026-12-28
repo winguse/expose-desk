@@ -1,6 +1,7 @@
-// Touch gestures: tap = click, long press or two-finger tap = right click, one finger = move the pointer,
+// Touch gestures: tap = click, long press or two-finger tap = right click, one finger = drag,
 // long press and move = drag, tap then touch and move = drag, two fingers = scroll (x or y) or pinch zoom,
 // three fingers = tap or swipe, app.js selects the action. index.html has the list for the user.
+// As a trackpad, one finger moves the pointer without the button.
 // As a touch screen, one finger scrolls and does not move the pointer.
 // Direct: the mouse button is down while one finger touches, so a finger or a stylus can draw.
 // An Apple Pencil also sends its pressure and tilt, and the hand on the screen does nothing.
@@ -122,7 +123,7 @@ export class Touch {
     if (this.#state === 'press' || this.#state === 'armed') {
       if (distance(p, this.#start) < SLOP) return;
       clearTimeout(this.#timer);
-      const drag = this.direct || this.#state === 'armed' || this.#again;
+      const drag = !(this.trackpad || this.touchscreen) || this.#state === 'armed' || this.#again;
       this.#state = 'move';
       if (drag) this.#press();
       else if (this.touchscreen) {

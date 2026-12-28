@@ -58,9 +58,9 @@ test('the visible part, for the map', () => {
   v.layout();
   assert.equal(v.part(), null);
   v.zoomAt(0, 0, 4); // 1600 x 800
-  v.center([0.5, 0.5]);
+  v.layout(-600, -200);
   assert.deepEqual(v.part(), { x: 0.375, y: 0.25, w: 0.25, h: 0.5 });
-  v.center([1, 0]); // not outside of the picture
+  v.pan(-1e6, 1e6); // not outside of the picture
   assert.deepEqual(v.part(), { x: 0.75, y: 0, w: 0.25, h: 0.5 });
 });
 
@@ -140,6 +140,12 @@ test('touch gestures', () => {
   assert.equal(view.zoom, 2);
   assert.deepEqual(take(), []);
   view.zoomAt(0, 0, 0.1);
+
+  // One finger that moves: drag from the place where it landed.
+  touch.start([p(600, 600)]);
+  touch.move([p(700, 600)]);
+  touch.end([]);
+  assert.deepEqual(take(), [['down', 0, 1, 0.6, 0.6], ['move', 0.7, 0.6], ['up', 0, 1, 0.7, 0.6]]);
 
   // Tap, then touch and move: drag. The first tap is a normal click.
   touch.start([p(300, 300)]);
