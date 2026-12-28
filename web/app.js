@@ -664,6 +664,17 @@ for (const id of ['top', 'bottom']) {
 $('mode').hidden = !navigator.maxTouchPoints;
 for (const b of document.querySelectorAll('nav button:not([title])')) b.title = b.ariaLabel ?? '';
 
+/** Makes the buttons of a row that scrolls a little larger, so that its end always cuts one: the user sees that there are more. */
+function cutLast(row) {
+  row.style.removeProperty('--item');
+  const { flexDirection, paddingTop } = getComputedStyle(row);
+  const side = flexDirection === 'column';
+  const [size, all] = side ? [row.clientHeight - parseFloat(paddingTop), row.scrollHeight] : [row.clientWidth, row.scrollWidth];
+  if (all <= (side ? row.clientHeight : size) + 1) return;
+  const visible = 0.65; // of the last button
+  const count = Math.floor(size / (side ? 44 : 48) - visible);
+  if (count > 0) row.style.setProperty('--item', `${size / (count + visible)}px`);
+}
 /** Shows with a fade that a row has more buttons. */
 function fade(row) {
   const side = getComputedStyle(row).flexDirection === 'column';
@@ -673,8 +684,11 @@ function fade(row) {
 }
 for (const id of ['top', 'bottom', 'actions', 'strip', 'keys']) {
   const row = $(id);
-  const update = () => fade(row);
-  row.addEventListener('scroll', update, { passive: true });
+  const update = () => {
+    if (id !== 'keys') cutLast(row);
+    fade(row);
+  };
+  row.addEventListener('scroll', () => fade(row), { passive: true });
   new ResizeObserver(update).observe(row);
   new MutationObserver(update).observe(row, { childList: true, subtree: true, attributeFilter: ['hidden', 'open'] });
   // A mouse has only a vertical wheel.

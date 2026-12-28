@@ -103,7 +103,12 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
   flex: 1; min-width: 0; min-height: 0; display: flex; overflow: auto; overscroll-behavior: contain; scrollbar-width: none; touch-action: pan-x;
 }
 #actions > span { display: contents; }
-#actions button, #strip button { flex: none; }
+#actions button, #strip button { flex: none; width: var(--item, 48px); } /* --item: app.js */
+/* After a swipe too, the end cuts a button. Not with a mouse: the small steps of a wheel would go back. */
+@media (pointer: coarse) {
+  #actions, #strip { scroll-snap-type: both mandatory; }
+  #actions button, #strip button { scroll-snap-align: start; }
+}
 /* The end of a row fades if there is more. */
 #actions, #strip, #keys {
   --before: 0px; --after: 0px; --to: right;
@@ -119,9 +124,9 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
 #stack:has(img) svg { display: none; }
 #stack img + img { width: 26px; height: 26px; margin-left: -18px; z-index: 1; opacity: .8; }
 #stack img + img + img { z-index: 0; opacity: .5; }
-#strip button { position: relative; width: 48px; height: 44px; padding: 0; border: 0; border-radius: 12px; background: none; }
+#strip button { position: relative; height: 44px; padding: 0; border: 0; border-radius: 12px; background: none; }
 #strip img { display: block; width: 32px; height: 32px; margin: auto; pointer-events: none; -webkit-touch-callout: none; }
-#strip [aria-current=true]::after { content: ''; position: absolute; left: 22px; bottom: 0; width: 4px; height: 4px; border-radius: 2px; background: #fff; }
+#strip [aria-current=true]::after { content: ''; position: absolute; left: calc(50% - 2px); bottom: 0; width: 4px; height: 4px; border-radius: 2px; background: #fff; }
 #strip:not(.open), #strip:not(.open) + #launcher, #bottom:has(#strip.open) :is(#stack, #actions, #shortcuts-panel) { display: none; }
 @media (prefers-reduced-motion: no-preference) {
   #stack, #actions { animation: show .2s ease-out; }
@@ -154,6 +159,8 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
   #top .panel { inset: 0 auto auto calc(env(safe-area-inset-left) + 48px); margin: 6px; }
   #bottom .panel { inset: auto calc(env(safe-area-inset-right) + 48px) env(safe-area-inset-bottom) auto; margin: 6px; }
   #actions, #strip { --to: bottom; flex-direction: column; touch-action: pan-y; }
+  #actions button, #strip button { width: 48px; }
+  :is(#top, #bottom) :is(button, summary):not(.panel *) { height: var(--item, 44px); }
   /* Above the soft keyboard, the side is too short for buttons that do not scroll. */
   #app:has(#keys.open) { padding-bottom: 0; }
   #app:has(#keys.open) #bottom { display: flex; }
