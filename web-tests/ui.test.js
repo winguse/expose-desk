@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { Input, KEYS, View, codeForChar, fitSize, toRemote, wheelPixels } from '../web/input.js';
 import { Touch } from '../web/touch.js';
 import { Files } from '../web/files.js';
-import { offset } from '../web/apps.js';
+import { CHOICES, DEFAULTS, symbols } from '../web/shortcuts.js';
 import { codecString } from '../web/video.js';
 
 const read = (name) => readFileSync(new URL('../web/' + name, import.meta.url), 'utf8');
@@ -223,14 +223,15 @@ test('Option+Tab switches apps as Cmd+Tab', () => {
   assert.deepEqual(take(), [[0x3a, true], [0x3a, false], [0x37, true], ...tab, ...tab, [0x37, false]]);
 });
 
-test('the app strip turns only if it has more icons than places', () => {
-  const at = (pos, n) => Array.from({ length: n }, (_, i) => offset(i, pos, n, 3) + 0);
-  assert.deepEqual(at(0, 5), [0, 1, 2, -2, -1]);
-  assert.deepEqual(at(-1, 5), at(4, 5));
-  assert.deepEqual(at(12, 5), at(2, 5));
-  assert.deepEqual(at(0, 3), [0, 1, 2]);
-  assert.equal(offset(7, 0, 8, 6.9), -1);
-  assert.equal(offset(6, 0, 7, 6.9), 6);
+test('shortcuts', () => {
+  const { input, take } = inputSetup();
+  input.shortcut('ShiftLeft', 'MetaLeft', 'KeyZ');
+  assert.deepEqual(take(), [[0x38, true], [0x37, true], [6, true], [6, false], [0x37, false], [0x38, false]]);
+  input.shortcut('Home');
+  assert.deepEqual(take(), [[0x73, true], [0x73, false]]);
+  assert.equal(symbols('ShiftLeft MetaLeft KeyZ'), '⇧⌘Z');
+  for (const code of [...CHOICES, ...DEFAULTS.flatMap(([, combo]) => combo.split(' '))]) assert.ok(code in KEYS, code);
+  assert.equal(new Set(CHOICES).size, CHOICES.length);
 });
 
 test('sticky modifier, text and large text', () => {
@@ -373,7 +374,7 @@ test('codec strings', () => {
 });
 
 test('files, element ids and CSP rules', () => {
-  const expected = 'app.js apps.js audio.js crypto.js files.js hdr.js icon.png index.html input.js manifest.json proto.js qr.wasm scan.js screens.js style.css touch.js video.js';
+  const expected = 'app.js apps.js audio.js crypto.js files.js hdr.js icon.png index.html input.js manifest.json proto.js qr.wasm scan.js screens.js shortcuts.js style.css touch.js video.js';
   assert.equal(readdirSync(new URL('../web/', import.meta.url)).sort().join(' '), expected);
   const html = read('index.html');
   for (const [, id] of read('app.js').matchAll(/\$\('([\w-]+)'\)/g)) assert.ok(html.includes(`id="${id}"`), id);

@@ -28,6 +28,7 @@ test('same vectors as src/proto.rs', () => {
   assert.deepEqual([...encode('ArrangeDisplays', { list: bytes(1, 2) })], [0x58, 1, 2]);
   assert.deepEqual([...encode('WatchWindows', { mode: 2 })], [0x54, 2]);
   assert.deepEqual([...encode('SetPrivacy', { on: true })], [0x53, 1]);
+  assert.deepEqual([...encode('ShowApps')], [0x59]);
   assert.equal(decode(bytes(0x7f, 1, 2)), null);
   const shortName = [0x80, 1, 0, 0, 0, 1, 7, 8, 4, 3, 3, 9, 65];
   for (const bad of [[], [0x20, 0], [0x12, 0], [0x24, 0xff], [0x80, 1, 0], [0x82, 0], shortName]) {

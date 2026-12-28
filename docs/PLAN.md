@@ -33,6 +33,8 @@ One person or agent does the integration, and owns `Cargo.toml`, `src/lib.rs`, `
 - Two pointers: the video contains the Mac pointer, and a mouse user also sees the local one.
 - A static screen must become sharp in about one second after fast motion.
 - Android: a word possibly reaches the Mac only when it is complete.
+- Bars: tested only in Chromium with simulated devices and a simulated Mac. Test the handle in full screen in Safari, Chrome and Firefox on a desktop. Test on an iPhone: safe areas, keyboard, rotation, paste, Fit screen between the bars, and the button for all apps.
+- Privacy screen at login, with a locked and an unlocked Mac. The Dock button, Fn Delete, Home, End, Page Up and Page Down on a real Mac.
 - Fit screen: mirroring of one display and of all displays (double tap), phone rotation, and restore after disconnect. The automatic test `fits_one_display_and_restores` is ignored, because it changes the real displays.
 - Extra displays (prototype): full screen on all screens in Chrome, input in all windows, reconnect, restore. Drag of a Mac window between screens, and the arrangement of the displays.
 - Privacy screen: cover, block of local input, Esc for 3 seconds with a countdown, backlight, external displays in standby, state after disconnect. Only the event rules have automatic tests.

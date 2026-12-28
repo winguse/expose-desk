@@ -11,9 +11,11 @@ use objc2_app_kit::*;
 use objc2_application_services::{AXError, AXUIElement, AXValue, AXValueType};
 use objc2_core_foundation::*;
 use objc2_core_graphics::*;
+use objc2_foundation::{NSString, NSURL};
 use std::{
     collections::HashSet,
     ffi::c_void,
+    path::Path,
     ptr::{null, NonNull},
     sync::{
         atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering::Relaxed},
@@ -228,6 +230,17 @@ fn icon(pid: i32) -> Option<HostMsg> {
         name: app.localizedName()?.to_string(),
         png: cursor::png(&*app.icon()?, ICON, ICON)?,
     })
+}
+
+/// Opens the list of all apps: Apps since macOS 26, Launchpad before.
+pub fn show_apps() {
+    autoreleasepool(|_| {
+        let paths = ["Apps", "Launchpad"].map(|app| format!("/System/Applications/{app}.app"));
+        if let Some(path) = paths.iter().find(|path| Path::new(path).exists()) {
+            let url = NSURL::fileURLWithPath(&NSString::from_str(path));
+            NSWorkspace::sharedWorkspace().openURL(&url);
+        }
+    });
 }
 
 /// Brings one window to the front, and returns its display. Can wait for the app.

@@ -317,10 +317,12 @@ export class Input {
     this.#releaseSticky();
   }
 
-  shortcut(modifier, code) {
-    this.#key('shortcut', KEYS[modifier], true);
-    this.tap(code);
-    this.#key('shortcut', KEYS[modifier], false);
+  /** Modifiers, then one key. */
+  shortcut(...codes) {
+    const key = codes.pop();
+    for (const code of codes) this.#key('shortcut ' + code, KEYS[code], true);
+    this.tap(key);
+    for (const code of codes.reverse()) this.#key('shortcut ' + code, KEYS[code], false);
   }
 
   /** Holds a modifier until the next key, or releases it. */

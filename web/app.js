@@ -8,6 +8,7 @@ import { Input, View, fitSize } from './input.js';
 import { Touch } from './touch.js';
 import { Files } from './files.js';
 import { Apps, DOUBLE_TAP } from './apps.js';
+import { showShortcuts } from './shortcuts.js';
 import { Screens, hasMoreScreens } from './screens.js';
 import { Scanner, secretIn } from './scan.js';
 
@@ -101,8 +102,9 @@ function opened(c) {
   clearTimeout(c.timer);
   retry = 0;
   $('card').hidden = true;
-  $('menu').hidden = false;
+  $('app').classList.add('live');
   input.start();
+  watchWindows();
   if (!coarse) focusMac();
   const ping = () => {
     if (c.unanswered++ >= 7) return lost(c);
@@ -114,6 +116,8 @@ function opened(c) {
   requestStream();
   sendFit(); // without `fitted`, this removes the display of a viewer before this one
   send('FillWindows', { on: fill }); // after FitDisplay, because the Mac restores the windows after the display
+  // Not sent if it is off: the privacy screen stays on until a viewer turns it off.
+  if (wantPrivacy) send('SetPrivacy', { on: true });
   stayAwake();
 }
 
@@ -131,9 +135,10 @@ function stop(c) {
   if (retryTimer) screens.pause();
   else screens.close();
   toggleKeys(false);
-  toggleMenu(false);
+  closePanels();
+  $('app').classList.remove('live');
   showPrivacy(false); // the Mac sends the state again if it is on
-  $('menu').hidden = $('stats').hidden = $('pop').hidden = true;
+  $('stats').hidden = $('pop').hidden = true;
   wakeLock?.release();
   wakeLock = null;
   if (document.fullscreenElement && !retryTimer) document.exitFullscreen();
@@ -265,7 +270,8 @@ function receive(msg) {
       secret = msg.text;
       return keepSecret();
     case 'Privacy':
-      if (msg.on !== privacy) {
+      if (msg.on === wantPrivacy && msg.on !== privacy && toldPrivacy !== msg.on) {
+        toldPrivacy = msg.on;
         toast(
           msg.on
             ? 'Privacy screen on. It stays on after you disconnect. At the Mac, hold Esc for 3 seconds to lock it.'
@@ -312,8 +318,8 @@ function showStats() {
   const { delay } = stats;
   $('stats').hidden = delay === null;
   $('stats').className = delay > 250 ? 'bad' : delay > 100 ? 'slow' : '';
-  // The menu shows all values. Without it, only the delay.
-  $('stats').textContent = `${delay} ms` + ($('bar').hidden ? '' : ` · ${stats.text}`);
+  // Only the settings show all values.
+  $('stats').textContent = `${delay} ms` + ($('settings-panel').open ? ` · ${stats.text}` : '');
 }
 
 let wakeLock = null;
@@ -381,7 +387,7 @@ new ResizeObserver(() => {
   if (!input.soft || view.full?.[0] !== view.stage[0]) view.full = view.stage;
   view.layout();
   if (input.soft) view.reveal(touch.cursor);
-  placeDock();
+  $('app').style.setProperty('--space', `${view.stage[1] - 12}px`); // the height for a panel
   draw();
 }).observe($('stage'));
 
@@ -437,8 +443,9 @@ const files = new Files(send, buffered, {
     button.addEventListener('click', cancel);
     item.append(label, bar, button);
     $('transfers').prepend(item);
-    toggleMenu(true);
+    closePanels($('files-panel'));
     $('files-panel').open = true;
+    showBars(true);
     return {
       progress: (bytes) => (bar.value = bytes),
       done(text) {
@@ -457,15 +464,28 @@ const files = new Files(send, buffered, {
   },
 });
 
+const BROWSER = /Safari|Chrome|Chromium|Firefox|Edge|Brave|Opera|Vivaldi|^Arc$/; // the bar has buttons for these
 let allWindows = false; // the strip shows all displays
-const watchWindows = (on) => send('WatchWindows', { mode: !on ? 0 : allWindows ? 2 : 1 });
-const apps = new Apps($('apps'), $('strip'), $('app-title'), {
-  activate: (window) => send('ActivateWindow', { window }),
+const watchWindows = () => send('WatchWindows', { mode: allWindows ? 2 : 1 });
+const apps = new Apps($('strip'), {
+  activate(window) {
+    send('ActivateWindow', { window });
+    toggleStrip(false);
+  },
+  apps(list) {
+    const icons = list.slice(0, 3).map(({ url }) => {
+      const image = new Image();
+      image.src = url;
+      image.alt = '';
+      return image;
+    });
+    $('stack').replaceChildren($('stack').firstElementChild, ...icons);
+    $('for-browser').hidden = !BROWSER.test(list[0]?.name);
+  },
   double() {
     allWindows = !allWindows;
-    $('apps').classList.toggle('all', allWindows);
     toast(allWindows ? 'Windows of all displays' : 'Windows of this display', 2000);
-    watchWindows(true);
+    watchWindows();
   },
 });
 
@@ -515,62 +535,104 @@ $('send-clipboard').addEventListener('click', async () => {
   }
 });
 
-// ---- Toolbar ----
+// ---- Bars ----
 
 const focusMac = () => $('sink').focus({ preventScroll: true });
 
-function toggleMenu(open) {
-  if (open === $('bar').hidden) watchWindows(open);
-  $('bar').hidden = !open;
-  $('menu').setAttribute('aria-expanded', open);
-  if (stats.delay !== null && ready()) showStats();
-  placeDock();
+// One open panel at a time. A tap beside it closes it.
+function toggleStrip(open) {
+  if (open === $('strip').classList.contains('open')) return;
+  const from = $('stack').getBoundingClientRect();
+  $('strip').classList.toggle('open', open);
+  $('stack').setAttribute('aria-expanded', open);
+  if (!open) return;
+  $('strip').querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  // The icons come out of the stack.
+  for (const icon of $('strip').children) {
+    const { left, top } = icon.getBoundingClientRect();
+    icon.animate([{ transform: `translate(${from.left - left}px, ${from.top - top}px)`, opacity: 0 }, {}], {
+      duration: 300,
+      easing: 'cubic-bezier(.2, .9, .3, 1.1)',
+    });
+  }
 }
-$('menu').addEventListener('click', () => (drag?.moved ? (drag = null) : toggleMenu($('bar').hidden)));
-
-// The dock is at the left or right side, at any height. The user can drag it by the menu button.
-const DOCK = 'expose-desk dock';
-const EDGE = 6;
-const BUTTON = 42;
-let spot = JSON.parse(localStorage.getItem(DOCK)) ?? { right: true, y: 0 }; // y: 0 = top, 1 = bottom
-let drag = null;
-
-function placeDock() {
-  const { offsetLeft: left, offsetTop: top, clientWidth: w, clientHeight: h } = $('stage');
-  const y = EDGE + spot.y * Math.max(0, h - BUTTON - 2 * EDGE);
-  const up = y > h / 2;
-  const space = (up ? y : h - y - BUTTON) - 2 * EDGE;
-  $('dock').className = `${spot.right ? 'right' : ''} ${up ? 'up' : ''}`;
-  $('dock').style.left = `${left + (spot.right ? w - BUTTON - EDGE : EDGE)}px`;
-  $('dock').style.top = `${top + y}px`;
-  $('dock').style.setProperty('--space', `${Math.max(120, space)}px`);
+function closePanels(except) {
+  for (const panel of document.querySelectorAll('details[open]')) if (panel !== except) panel.open = false;
+  if (except !== $('stack')) toggleStrip(false);
 }
-$('menu').addEventListener('pointerdown', (e) => {
-  const { left, top } = $('dock').getBoundingClientRect();
-  drag = { x: e.clientX, y: e.clientY, dx: e.clientX - left, dy: e.clientY - top, moved: false };
-  $('menu').setPointerCapture(e.pointerId);
+for (const id of ['top', 'bottom']) {
+  $(id).addEventListener('click', ({ target }) => {
+    if (!target.closest('.panel, #apps')) closePanels(target.closest('details, button'));
+  }, true);
+}
+$('shade').addEventListener('click', () => {
+  closePanels();
+  if (!coarse) focusMac();
 });
-$('menu').addEventListener('pointermove', (e) => {
-  if (!drag || !$('menu').hasPointerCapture(e.pointerId)) return;
-  drag.moved ||= Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 8;
-  if (!drag.moved) return;
-  const app = $('app').getBoundingClientRect();
-  $('dock').style.left = `${e.clientX - drag.dx - app.left}px`;
-  $('dock').style.top = `${e.clientY - drag.dy - app.top}px`;
+$('stack').addEventListener('click', () => toggleStrip(true));
+$('stage').addEventListener('pointerdown', () => toggleStrip(false));
+$('launcher').addEventListener('click', () => send('ShowApps')); // closePanels shows the buttons again
+$('mode').addEventListener('click', () => {
+  $('trackpad').click();
+  toast(touch.trackpad ? 'Touch works as a trackpad' : 'The pointer goes to your finger', 2000);
 });
-$('menu').addEventListener('lostpointercapture', () => {
-  if (!drag?.moved) return;
-  const stage = $('stage').getBoundingClientRect();
-  const { left, top } = $('dock').getBoundingClientRect();
-  const y = (top - stage.top - EDGE) / Math.max(1, stage.height - BUTTON - 2 * EDGE);
-  spot = { right: left + BUTTON / 2 > stage.left + stage.width / 2, y: Math.min(1, Math.max(0, y)) };
-  localStorage.setItem(DOCK, JSON.stringify(spot));
-  placeDock();
-  setTimeout(() => (drag = null)); // after the click event of this drag
-});
+$('settings-panel').addEventListener('toggle', () => stats.delay !== null && ready() && showStats());
 
-// After a mouse click on a button, keys go to the Mac again. Keyboard users stay in the toolbar.
-$('bar').addEventListener('click', (e) => e.detail && !coarse && ready() && e.target.closest('button') && focusMac());
+// After a mouse click on a button, keys go to the Mac again. Keyboard users stay in the bar.
+for (const id of ['top', 'bottom']) {
+  $(id).addEventListener('click', (e) => e.detail && !coarse && ready() && e.target.closest('button') && focusMac());
+}
+$('mode').hidden = !navigator.maxTouchPoints;
+for (const b of document.querySelectorAll('nav button:not([title])')) b.title = b.ariaLabel ?? '';
+
+/** Shows with a fade that a row has more buttons. */
+function fade(row) {
+  const side = row.scrollHeight > row.clientHeight + 1;
+  const [at, size, all] = side ? [row.scrollTop, row.clientHeight, row.scrollHeight] : [row.scrollLeft, row.clientWidth, row.scrollWidth];
+  row.classList.toggle('before', at > 1);
+  row.classList.toggle('after', at + size < all - 1);
+}
+for (const id of ['actions', 'strip', 'keys']) {
+  const row = $(id);
+  const update = () => fade(row);
+  row.addEventListener('scroll', update, { passive: true });
+  new ResizeObserver(update).observe(row);
+  new MutationObserver(update).observe(row, { childList: true, subtree: true, attributeFilter: ['hidden'] });
+  // A mouse has only a vertical wheel.
+  row.addEventListener('wheel', (e) => !e.deltaX && (row.scrollLeft += e.deltaY), { passive: true });
+}
+
+// With a mouse in full screen, the picture has all the space. The bar comes from the handle at the top.
+const wholeScreen = matchMedia('(display-mode: fullscreen)');
+const oneBar = matchMedia('(min-width: 900px) and (min-height: 501px)');
+const mouse = matchMedia('(hover: hover) and (pointer: fine)').matches;
+let barTimer = 0;
+function showBars(on) {
+  clearTimeout(barTimer);
+  barTimer = 0;
+  $('app').classList.toggle('peek', on);
+  if (!on) closePanels();
+}
+function placeBars() {
+  showBars(false);
+  $('app').classList.toggle('full', mouse && oneBar.matches && (wholeScreen.matches || !!document.fullscreenElement));
+}
+for (const query of [wholeScreen, oneBar]) query.addEventListener('change', placeBars);
+document.addEventListener('fullscreenchange', placeBars);
+placeBars();
+$('handle').addEventListener('pointerenter', () => (barTimer = setTimeout(showBars, 150, true))); // not if the pointer only passes
+$('handle').addEventListener('pointerleave', () => clearTimeout(barTimer));
+$('handle').addEventListener('click', () => showBars(true));
+$('stage').addEventListener('pointermove', () => {
+  if ($('app').classList.contains('peek')) barTimer ||= setTimeout(showBars, 400, false);
+});
+for (const id of ['top', 'bottom']) {
+  $(id).addEventListener('pointerenter', () => {
+    clearTimeout(barTimer);
+    barTimer = 0;
+  });
+}
 
 function showDisplays() {
   $('display').replaceChildren(
@@ -647,7 +709,15 @@ for (const type of ['pointerdown', 'pointermove']) {
     showCursor();
   });
 }
-$('privacy').addEventListener('click', () => send('SetPrivacy', { on: !privacy }));
+// It is on by default. This device remembers the choice.
+const PRIVACY = 'expose-desk privacy';
+let wantPrivacy = localStorage.getItem(PRIVACY) !== 'false';
+let toldPrivacy = null; // the message is not necessary again after each login
+$('privacy').addEventListener('click', () => {
+  wantPrivacy = !privacy;
+  localStorage.setItem(PRIVACY, wantPrivacy);
+  send('SetPrivacy', { on: wantPrivacy });
+});
 
 const showsFit = () => displays.some((d) => d.fit && d.id === shown);
 const macSize = (size) => fitSize(size, Number($('fit-zoom').value) / 100);
@@ -820,14 +890,25 @@ $('keys').addEventListener('click', ({ target: { dataset } }) => {
 for (const b of document.querySelectorAll('[data-combo]')) {
   b.addEventListener('click', () => input.shortcut(...b.dataset.combo.split(' ')));
 }
-$('paste').addEventListener('click', async () => {
+async function paste() {
   try {
     if (!toMac(await navigator.clipboard.readText())) return;
   } catch {
     // Not permitted. Paste what the Mac has.
   }
   input.shortcut('MetaLeft', 'KeyV');
-});
+}
+showShortcuts(
+  {
+    list: $('shortcuts-list'),
+    edit: $('shortcuts-edit'),
+    form: $('shortcuts-form'),
+    key: $('shortcuts-key'),
+    name: $('shortcuts-name'),
+    reset: $('shortcuts-reset'),
+  },
+  (combo) => (combo === 'MetaLeft KeyV' ? paste() : input.shortcut(...combo.split(' '))),
+);
 
 $('pick').addEventListener('click', () => $('picker').click());
 $('picker').addEventListener('change', () => {
@@ -869,6 +950,8 @@ for (const el of document.querySelectorAll('[data-save]')) {
     input.swap = $('swap').checked;
     for (const e of screens.all) e.input.swap = input.swap;
     touch.trackpad = $('trackpad').checked;
+    $('mode').querySelector('use').setAttribute('href', touch.trackpad ? '#i-trackpad' : '#i-finger');
+    $('mode').title = $('mode').ariaLabel = touch.trackpad ? 'Trackpad mode' : 'Touch mode';
     touch.scrollSpeed = Number($('scroll-speed').value);
   };
   apply();

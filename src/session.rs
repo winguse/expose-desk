@@ -799,6 +799,7 @@ impl Desktop<'_> {
                     spawn_blocking(windows::restore);
                 }
             }
+            ViewerMsg::ShowApps => drop(spawn_blocking(windows::show_apps)),
             ViewerMsg::AddCode(code) => self.settings.codes.insert(code),
             ViewerMsg::ActivateWindow { window } => {
                 let out = self.late.clone();

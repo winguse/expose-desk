@@ -48,32 +48,17 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
 #camera { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; background: #000; }
 #password { display: block; width: 100%; margin-top: 4px; font-size: 16px; }
 
-/* app.js sets the position of the dock, and --space: the height for a panel. */
-#dock { position: absolute; z-index: 2; }
-#dock svg { width: 24px; height: 24px; display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-#dock > button, #bar > button, #bar > details { width: 42px; }
-#menu, #bar > button, #bar > details > summary { height: 42px; padding: 8px 0; border-radius: 12px; }
-#menu svg, #bar > button svg, summary svg { margin: auto; }
-#menu { opacity: .55; touch-action: none; }
-#menu:hover, #menu:focus-visible, #menu[aria-expanded=true] { opacity: 1; }
-/* One row beside the menu button. The buttons get narrower if the screen is too small. */
-#bar {
-  position: absolute; left: 100%; top: 0; margin: 0 3px; display: flex; gap: 3px;
-  width: max-content; max-width: calc(100vw - 12px - 45px - env(safe-area-inset-left) - env(safe-area-inset-right));
-}
-#bar > * { flex: 0 1 42px; min-width: 0; }
+#app svg { width: 24px; height: 24px; display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* app.js sets --space: the height for a panel. */
 .panel {
-  position: absolute; left: -45px; top: 100%; margin: 6px 0; padding: 12px; width: min(300px, calc(100vw - 12px));
+  position: absolute; margin: 6px 0; padding: 12px; width: min(300px, calc(100vw - 12px));
   display: grid; gap: 10px; max-height: var(--space); overflow: auto;
 }
-.right #bar { left: auto; right: 100%; }
-.right .panel { left: auto; right: -45px; }
-.up .panel { top: auto; bottom: 100%; }
 .panel h2 { margin: 0; font-size: 15px; }
 .panel fieldset { border: 1px solid var(--line); border-radius: 6px; display: grid; gap: 8px; }
 /* The full width of a phone. A long display name must not make the panel wider. */
 #settings {
-  width: min(960px, calc(100vw - 12px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  width: min(480px, calc(100vw - 12px - env(safe-area-inset-left) - env(safe-area-inset-right)));
   grid-template-columns: minmax(0, 1fr); overflow-x: hidden;
 }
 #settings label:has(select) { display: flex; align-items: center; gap: 8px; }
@@ -82,22 +67,110 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
 #settings dl { margin: 0; display: grid; grid-template-columns: auto auto; justify-content: start; gap: 4px 16px; font-size: 13px; }
 #settings dd { margin: 0; opacity: .7; }
 .panel small { opacity: .7; margin-top: -6px; }
-.shortcuts { grid-template-columns: 1fr 1fr; }
-.shortcuts h2 { grid-column: 1 / -1; }
-/* The windows of the Mac, below the menu buttons. A panel uses the same place. apps.js knows the 48px. */
-#apps { position: absolute; inset: 100% 0 auto; margin: 6px 0; display: flex; flex-direction: column; align-items: center; gap: 4px; }
-.up #apps { inset: auto 0 100%; flex-direction: column-reverse; }
-#bar:has(details[open]) #apps { display: none; }
-#strip { position: relative; width: 100%; height: 54px; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
-#apps.all #strip { border-color: var(--accent); }
-#strip, #app-title { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; }
-#strip button { position: absolute; left: 0; top: 0; width: 48px; height: 52px; padding: 0; border: 0; background: none; opacity: .6; }
-#strip button.middle { opacity: 1; }
+.shortcuts { grid-template-columns: 1fr auto; align-items: center; }
+#shortcuts-list, #shortcuts-form { grid-column: 1 / -1; display: grid; gap: 8px; }
+#shortcuts-list { grid-template-columns: 1fr 1fr; }
+#shortcuts-list button { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#shortcuts-form div { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+#shortcuts-name { flex: 1; min-width: 0; font-size: 16px; }
+/*
+ * The buttons are in two bars beside the picture, and never on it. Small screens: above and below. Low screens, such
+ * as a phone in landscape: at the sides. Large screens: both together in one row at the top.
+ */
+#app { padding-bottom: 0; }
+#top, #bottom {
+  position: relative; z-index: 2; flex: none; display: flex; align-items: center; padding: 0 8px; background: #000;
+  user-select: none; -webkit-user-select: none;
+}
+#app:not(.live) :is(#top, #bottom) { visibility: hidden; } /* keeps the size of the stage */
+/* A part of the area of the home indicator is free for the buttons. */
+#bottom { order: 1; justify-content: space-between; padding-bottom: calc(env(safe-area-inset-bottom) * .3); }
+#keys { order: 2; }
+#app:has(#keys.open) #bottom { display: none; }
+#top > button, #bottom > button, #actions button, #top > details > summary, #bottom > details > summary {
+  width: 48px; height: 44px; padding: 0; border: 0; border-radius: 12px; background: none; color: #fff;
+  display: flex; align-items: center; justify-content: center;
+}
+:is(#top > button, #actions button)[aria-pressed=true], :is(#top, #bottom) > details[open] > summary { color: #6aa8ff; background: none; }
+#top > * { flex: 1 1 0; min-width: 0; }
+#top > details > summary { width: auto; }
+@media (hover: hover) {
+  :is(#top > button, #bottom > button, #actions button, #strip button, #top > details > summary, #bottom > details > summary):hover { background: #fff2; }
+}
+
+/* The buttons, or after a tap on the stack the windows, in one row that scrolls */
+#actions, #strip {
+  flex: 1; min-width: 0; min-height: 0; display: flex; overflow: auto; overscroll-behavior: contain; scrollbar-width: none; touch-action: pan-x;
+}
+#actions > span { display: contents; }
+#actions button, #strip button { flex: none; }
+/* The end of a row fades if there is more. */
+#actions, #strip, #keys {
+  --before: 0px; --after: 0px; --to: right;
+  -webkit-mask-image: linear-gradient(to var(--to), #0000, #000 var(--before), #000 calc(100% - var(--after)), #0000);
+  mask-image: linear-gradient(to var(--to), #0000, #000 var(--before), #000 calc(100% - var(--after)), #0000);
+}
+.before { --before: 40px !important; }
+.after { --after: 40px !important; }
+
+/* The icons of some apps, the active one in front */
+#bottom > #stack { width: 58px; flex: none; justify-content: flex-start; padding-left: 4px; }
+#stack img { width: 32px; height: 32px; position: relative; z-index: 2; pointer-events: none; }
+#stack:has(img) svg { display: none; }
+#stack img + img { width: 26px; height: 26px; margin-left: -18px; z-index: 1; opacity: .8; }
+#stack img + img + img { z-index: 0; opacity: .5; }
+#strip button { position: relative; width: 48px; height: 44px; padding: 0; border: 0; border-radius: 12px; background: none; }
 #strip img { display: block; width: 32px; height: 32px; margin: auto; pointer-events: none; -webkit-touch-callout: none; }
-#strip .middle img { width: 42px; height: 42px; }
-#strip [aria-current=true]::after { content: ''; position: absolute; left: 22px; bottom: 1px; width: 4px; height: 4px; border-radius: 2px; background: var(--accent); }
-#app-title { max-width: 100%; padding: 2px 9px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#app-title:empty { display: none; }
+#strip [aria-current=true]::after { content: ''; position: absolute; left: 22px; bottom: 0; width: 4px; height: 4px; border-radius: 2px; background: #fff; }
+#strip:not(.open), #strip:not(.open) + #launcher, #bottom:has(#strip.open) :is(#stack, #actions, #shortcuts-panel) { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  #stack, #actions { animation: show .2s ease-out; }
+  @keyframes show { from { opacity: 0; transform: translateX(16px); } }
+}
+
+#top .panel { top: 100%; right: 6px; }
+#bottom .panel { bottom: 100%; right: 6px; }
+#shade { display: none; position: absolute; inset: 0; z-index: 1; }
+#app:has(details[open]) #shade { display: block; }
+#handle { display: none; }
+
+@media (max-height: 500px) and (orientation: landscape) {
+  #app { padding-bottom: env(safe-area-inset-bottom); display: grid; grid-template: "top stage bottom" minmax(0, 1fr) "keys keys keys" auto / auto minmax(0, 1fr) auto; }
+  #top { grid-area: top; }
+  #stage { grid-area: stage; }
+  #bottom { grid-area: bottom; }
+  #keys.open { grid-area: keys; }
+  #top, #bottom { flex-direction: column; padding: 6px 0; min-height: 0; }
+  #top { justify-content: space-between; }
+  #top > * { flex: 0 1 44px; min-height: 0; }
+  #top > details > summary { width: 48px; }
+  #bottom > #stack { width: 48px; }
+  #top .panel { max-width: 60vw; inset: 0 auto auto 100%; margin: 6px; }
+  #bottom .panel { inset: auto 100% 0 auto; margin: 6px; }
+  #actions, #strip { --to: bottom; flex-direction: column; touch-action: pan-y; }
+}
+
+@media (min-width: 900px) and (min-height: 501px) {
+  #app { padding-bottom: env(safe-area-inset-bottom); display: grid; grid-template: "bottom top" auto "stage stage" minmax(0, 1fr) "keys keys" auto / minmax(0, 1fr) auto; }
+  #top { grid-area: top; }
+  #stage { grid-area: stage; }
+  #bottom, #app:has(#keys.open) #bottom { grid-area: bottom; display: flex; justify-content: flex-start; padding-bottom: 0; }
+  #keys.open { grid-area: keys; }
+  #top > * { flex: none; }
+  #top > details > summary { width: 48px; }
+  #actions, #strip { flex: 0 1 auto; }
+  #bottom .panel { top: 100%; right: auto; bottom: auto; }
+
+  /* Full screen with a mouse: the bar is on the picture, but only after the pointer goes to the handle. */
+  .full #stage { grid-row: 1 / 3; }
+  .full .panel { max-height: calc(var(--space) - 44px); }
+  .full :is(#top, #bottom) { transition: transform .2s, visibility .2s; }
+  .full:not(.peek) :is(#top, #bottom) { transform: translateY(-100%); visibility: hidden; }
+  .full.live:not(.peek) #handle {
+    display: block; position: absolute; z-index: 2; left: 50%; top: 0; width: 88px; height: 14px; margin-left: -44px;
+    padding: 4px 12px; border: 0; background: #fffc content-box; border-radius: 0; opacity: .5; filter: drop-shadow(0 0 2px #000);
+  }
+}
 #stats {
   position: absolute; z-index: 1; right: 6px; bottom: 6px; padding: 1px 7px;
   border-radius: 6px; font-size: 11px; font-variant-numeric: tabular-nums; color: #fff; background: #0009; pointer-events: none;

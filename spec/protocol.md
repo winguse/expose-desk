@@ -59,10 +59,11 @@ Plaintext = `type u8` + body.
 | `0x50` | VirtualDisplayAdd | `w u16`, `h u16`, `fps u8`, `hidpi u8` |
 | `0x51` | VirtualDisplayRemove | `display u32` |
 | `0x53` | SetPrivacy | `on u8` |
-| `0x54` | WatchWindows | `mode u8` (0 = off, 1 = the streamed display, 2 = all displays). The host sends `Windows` and `AppIcon` only while this is not 0. The viewer sends 0 when the menu closes. |
+| `0x54` | WatchWindows | `mode u8` (0 = off, 1 = the streamed display, 2 = all displays). The host sends `Windows` and `AppIcon` only while this is not 0. The viewer turns it on after login, because the bar always shows the apps. |
 | `0x55` | ActivateWindow | `window u32`. Brings one window to the front. The host answers with `ActiveDisplay`, or with a Notice. |
 | `0x56` | AddCode | text, 22 characters: a one-time code that the viewer made (128 random bits, base64url). Another browser can log in with it one time in the next 30 s, as with a QR code. |
 | `0x57` | FillWindows | `on u8`. While it is on, the host makes the active window as large as the streamed display. |
+| `0x59` | ShowApps | empty. Opens the list of all apps on the Mac: Apps (macOS 26), or Launchpad. |
 | `0x58` | ArrangeDisplays | for each display: `id u32`, `x i32`, `y i32` |
 | `0x52` | FitDisplay | `display u32`, `w u16`, `h u16`, `fps u8`, `all u8`. `w` = 0 removes it. |
 

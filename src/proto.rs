@@ -125,6 +125,8 @@ pub enum ViewerMsg {
     ActivateWindow {
         window: u32,
     },
+    /// Opens the list of all apps.
+    ShowApps,
     /// The active window fills the streamed display.
     FillWindows {
         on: bool,
@@ -247,7 +249,7 @@ impl<'a> Reader<'a> {
 pub fn decode_viewer(msg: &[u8]) -> Result<Option<ViewerMsg>, ()> {
     let mut r = Reader(msg);
     let kind = r.u8().ok_or(())?;
-    if !matches!(kind, 0x10..=0x13 | 0x20..=0x25 | 0x30 | 0x40..=0x44 | 0x46 | 0x50..=0x58 | 0x60 | 0x61)
+    if !matches!(kind, 0x10..=0x13 | 0x20..=0x25 | 0x30 | 0x40..=0x44 | 0x46 | 0x50..=0x59 | 0x60 | 0x61)
     {
         return Ok(None);
     }
@@ -330,6 +332,7 @@ fn decode_known(kind: u8, r: &mut Reader) -> Option<ViewerMsg> {
             ArrangeDisplays(list)
         }
         0x57 => FillWindows { on: r.bool()? },
+        0x59 => ShowApps,
         0x56 if r.0.len() == 22 => AddCode(r.text()?),
         0x30 if r.0.len() <= MAX_CLIPBOARD => Common(self::Common::Clipboard(r.text()?)),
         0x40 => Common(self::Common::FileBegin {
@@ -582,6 +585,7 @@ mod tests {
             decode_viewer(&[0x57, 1]),
             Ok(Some(ViewerMsg::FillWindows { on: true }))
         );
+        assert_eq!(decode_viewer(&[0x59]), Ok(Some(ViewerMsg::ShowApps)));
         let code = "abcdefghijklmnopqrstuv";
         assert_eq!(
             decode_viewer(format!("\x56{code}").as_bytes()),
