@@ -6,6 +6,7 @@ import { HDR, Video, supportedCodecs } from './video.js';
 import { Audio, audioSupported } from './audio.js';
 import { Input, View, fitSize } from './input.js';
 import { Touch } from './touch.js';
+import { Keyboard } from './keyboard.js';
 import { Files } from './files.js';
 import { Apps, DOUBLE_TAP } from './apps.js';
 import { showShortcuts } from './shortcuts.js';
@@ -357,6 +358,7 @@ function toast(text, ms = 5000) {
 // ---- Media, input, files ----
 
 const view = new View();
+let covered = 0; // pixels of the page below the soft keyboard
 const draw = () => {
   const { x, y, w, h } = view.rect;
   Object.assign($('screen').style, { width: `${w}px`, height: `${h}px`, transform: `translate(${x}px, ${y}px)` });
@@ -384,7 +386,8 @@ function moved() {
 new ResizeObserver(() => {
   view.stage = [$('stage').clientWidth || 1, $('stage').clientHeight || 1];
   // The soft keyboard covers a part of the picture, but does not make it smaller.
-  if (!input.soft || view.full?.[0] !== view.stage[0]) view.full = view.stage;
+  if (!input.soft) view.full = view.stage;
+  else if (view.full?.[0] !== view.stage[0]) view.full = [view.stage[0], view.stage[1] + covered]; // after a rotation
   view.layout();
   if (input.soft) view.reveal(touch.cursor);
   $('app').style.setProperty('--space', `${view.stage[1] - 12}px`); // the height for a panel
@@ -588,17 +591,17 @@ for (const b of document.querySelectorAll('nav button:not([title])')) b.title = 
 
 /** Shows with a fade that a row has more buttons. */
 function fade(row) {
-  const side = row.scrollHeight > row.clientHeight + 1;
+  const side = getComputedStyle(row).flexDirection === 'column';
   const [at, size, all] = side ? [row.scrollTop, row.clientHeight, row.scrollHeight] : [row.scrollLeft, row.clientWidth, row.scrollWidth];
   row.classList.toggle('before', at > 1);
   row.classList.toggle('after', at + size < all - 1);
 }
-for (const id of ['actions', 'strip', 'keys']) {
+for (const id of ['top', 'bottom', 'actions', 'strip', 'keys']) {
   const row = $(id);
   const update = () => fade(row);
   row.addEventListener('scroll', update, { passive: true });
   new ResizeObserver(update).observe(row);
-  new MutationObserver(update).observe(row, { childList: true, subtree: true, attributeFilter: ['hidden'] });
+  new MutationObserver(update).observe(row, { childList: true, subtree: true, attributeFilter: ['hidden', 'open'] });
   // A mouse has only a vertical wheel.
   row.addEventListener('wheel', (e) => !e.deltaX && (row.scrollLeft += e.deltaY), { passive: true });
 }
@@ -961,13 +964,29 @@ for (const el of document.querySelectorAll('[data-save]')) {
   });
 }
 
-// iOS does not resize the page for the soft keyboard.
+// iOS does not resize the page for the soft keyboard. Only in home screen apps on an iPhone, its values can be wrong.
+const HEIGHTS = 'expose-desk keyboard size';
+const keyboard =
+  navigator.standalone && /iPhone/.test(navigator.userAgent) ? new Keyboard(JSON.parse(localStorage.getItem(HEIGHTS)) ?? {}) : null;
 const fit = () => {
-  $('app').style.height = `${visualViewport.height}px`;
-  $('app').style.top = `${visualViewport.offsetTop}px`;
+  const { height } = visualViewport;
+  const typing = !!document.activeElement?.matches('textarea, input:not([type=checkbox], [type=file])');
+  const visible =
+    keyboard?.visible(
+      { width: innerWidth, height, typing, screen: [screen.width, screen.height].sort((a, b) => a - b), now: performance.now() },
+      (sizes) => localStorage.setItem(HEIGHTS, JSON.stringify(sizes)),
+    ) ?? height;
+  covered = Math.max(0, (keyboard?.page ?? document.documentElement.clientHeight) - visible);
+  $('app').style.height = `${visible}px`;
+  if (scrollY) scrollTo(0, 0); // iOS can scroll the page to show the text field
+  // After the keyboard closes, iOS can keep an old offset.
+  const space = document.documentElement.clientHeight - height;
+  $('app').style.top = `${Math.max(0, Math.min(visualViewport.offsetTop, space))}px`;
 };
 visualViewport.addEventListener('resize', fit);
 visualViewport.addEventListener('scroll', fit);
+// During these events, iOS can still have the old values (WebKit bugs 237851 and 218983), and no other event comes.
+if (coarse) setInterval(fit, 250);
 
 // ---- Start ----
 

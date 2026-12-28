@@ -5,6 +5,7 @@ import { Input, KEYS, View, codeForChar, fitSize, toRemote, wheelPixels } from '
 import { Touch } from '../web/touch.js';
 import { Files } from '../web/files.js';
 import { CHOICES, DEFAULTS, symbols } from '../web/shortcuts.js';
+import { Keyboard } from '../web/keyboard.js';
 import { codecString } from '../web/video.js';
 
 const read = (name) => readFileSync(new URL('../web/' + name, import.meta.url), 'utf8');
@@ -223,6 +224,49 @@ test('Option+Tab switches apps as Cmd+Tab', () => {
   assert.deepEqual(take(), [[0x3a, true], [0x3a, false], [0x37, true], ...tab, ...tab, [0x37, false]]);
 });
 
+test('height above the iPhone keyboard, also after a rotation', () => {
+  let saved;
+  let now = 0;
+  let k = new Keyboard();
+  const once = (width, height, typing) =>
+    k.visible({ width, height, typing, screen: [393, 852], now: (now += 250) }, (s) => (saved = structuredClone(s)));
+  const see = (...values) => [1, 2, 3, 4, 5].map(() => once(...values)).at(-1);
+  const portrait = { page: 793, covered: 396 };
+  assert.equal(see(393, 397, true), 397); // before the height of the page is known
+  assert.equal(saved, undefined);
+  assert.equal(see(393, 793, false), 793);
+  assert.equal(see(393, 397, true), 397);
+  assert.deepEqual(saved, { 393: portrait });
+  assert.equal(see(393, 360, true), 360); // a larger keyboard
+  assert.equal(see(393, 397, true), 397);
+  once(393, 520, true); // the keyboard moves during the rotation
+  once(393, 650, true);
+  once(852, 852, false); // half turned
+  assert.deepEqual(saved, { 393: portrait });
+  assert.equal(see(852, 393, false), 393);
+  assert.equal(see(852, 325, true), 112); // only the bar: an estimate
+  assert.equal(see(852, 130, true), 130); // the other side is correct
+  assert.deepEqual(saved, { 393: portrait, 852: { page: 393, covered: 263 } });
+  assert.equal(see(852, 325, true), 130);
+  assert.equal(see(393, 793, false), 793);
+  assert.equal(see(393, 725, true), 397); // back in portrait, only the bar
+  assert.equal(see(393, 423, true), 397); // too small by the bar
+  assert.equal(see(393, 530, true), 397); // the keyboard of the landscape
+  see(393, 852, false); // the page now starts at the top of the screen
+  assert.equal(see(393, 784, true), 456);
+  // Starts in landscape. The keyboard opens immediately after the turn.
+  k = new Keyboard();
+  see(852, 393, false);
+  once(393, 793, false);
+  assert.equal(see(393, 725, true), 397);
+  // The next session starts in portrait, and turns with the keyboard open.
+  k = new Keyboard(saved);
+  see(393, 793, false);
+  see(393, 397, true);
+  assert.equal(see(852, 325, true), 130);
+  assert.equal(k.page, 393);
+});
+
 test('shortcuts', () => {
   const { input, take } = inputSetup();
   input.shortcut('ShiftLeft', 'MetaLeft', 'KeyZ');
@@ -374,7 +418,7 @@ test('codec strings', () => {
 });
 
 test('files, element ids and CSP rules', () => {
-  const expected = 'app.js apps.js audio.js crypto.js files.js hdr.js icon.png index.html input.js manifest.json proto.js qr.wasm scan.js screens.js shortcuts.js style.css touch.js video.js';
+  const expected = 'app.js apps.js audio.js crypto.js files.js hdr.js icon.png index.html input.js keyboard.js manifest.json proto.js qr.wasm scan.js screens.js shortcuts.js style.css touch.js video.js';
   assert.equal(readdirSync(new URL('../web/', import.meta.url)).sort().join(' '), expected);
   const html = read('index.html');
   for (const [, id] of read('app.js').matchAll(/\$\('([\w-]+)'\)/g)) assert.ok(html.includes(`id="${id}"`), id);

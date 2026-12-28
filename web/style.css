@@ -135,19 +135,30 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
 #handle { display: none; }
 
 @media (max-height: 500px) and (orientation: landscape) {
-  #app { padding-bottom: env(safe-area-inset-bottom); display: grid; grid-template: "top stage bottom" minmax(0, 1fr) "keys keys keys" auto / auto minmax(0, 1fr) auto; }
+  #app { padding-bottom: env(safe-area-inset-bottom); display: grid; grid-template: "top stage bottom" minmax(0, 1fr) "top keys bottom" auto / auto minmax(0, 1fr) auto; }
   #top { grid-area: top; }
   #stage { grid-area: stage; }
   #bottom { grid-area: bottom; }
   #keys.open { grid-area: keys; }
-  #top, #bottom { flex-direction: column; padding: 6px 0; min-height: 0; }
+  /* They scroll if the soft keyboard leaves little height. The panels are not inside of the scroll area: #app positions them. */
+  #top, #bottom { --to: bottom; position: static; flex-direction: column; padding: 6px 0; min-height: 0; overflow: hidden auto; scrollbar-width: none; touch-action: pan-y; }
   #top { justify-content: space-between; }
-  #top > * { flex: 0 1 44px; min-height: 0; }
+  #top > * { flex: none; }
+  :is(#top, #bottom):not(:has(details[open])) {
+    -webkit-mask-image: linear-gradient(#0000, #000 var(--before, 0px), #000 calc(100% - var(--after, 0px)), #0000);
+    mask-image: linear-gradient(#0000, #000 var(--before, 0px), #000 calc(100% - var(--after, 0px)), #0000);
+  }
   #top > details > summary { width: 48px; }
   #bottom > #stack { width: 48px; }
-  #top .panel { max-width: 60vw; inset: 0 auto auto 100%; margin: 6px; }
-  #bottom .panel { inset: auto 100% 0 auto; margin: 6px; }
+  .panel { max-width: 60vw; max-height: calc(100% - 12px - env(safe-area-inset-bottom)); }
+  #top .panel { inset: 0 auto auto calc(env(safe-area-inset-left) + 48px); margin: 6px; }
+  #bottom .panel { inset: auto calc(env(safe-area-inset-right) + 48px) env(safe-area-inset-bottom) auto; margin: 6px; }
   #actions, #strip { --to: bottom; flex-direction: column; touch-action: pan-y; }
+  /* Above the soft keyboard, the side is too short for buttons that do not scroll. */
+  #app:has(#keys.open) { padding-bottom: 0; }
+  #app:has(#keys.open) #bottom { display: flex; }
+  #app:has(#keys.open) :is(#actions, #strip) { flex: none; overflow: visible; -webkit-mask-image: none; mask-image: none; }
+  #app:has(#keys.open) #bottom > * { flex-shrink: 0; }
 }
 
 @media (min-width: 900px) and (min-height: 501px) {
@@ -184,8 +195,11 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
 #transfers progress { width: 60%; margin-right: 8px; accent-color: var(--accent); }
 
 #keys { display: flex; gap: 6px; overflow-x: auto; padding: 6px; background: var(--bg); flex: none; }
-/* The soft keyboard needs a text field with the focus, but nobody must see it. iOS zooms in below 16px. */
-#sink { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; resize: none; font-size: 16px; opacity: 0; pointer-events: none; }
+/*
+ * The soft keyboard needs a text field with the focus, but nobody must see it. iOS zooms in below 16px.
+ * It is at the top, so that iOS does not move the page to show it above the keyboard.
+ */
+#sink { position: absolute; left: 0; top: 0; width: 1px; height: 1px; padding: 0; border: 0; resize: none; font-size: 16px; opacity: 0; pointer-events: none; }
 #keys:not(.open) { position: absolute; bottom: 0; left: 0; width: 1px; height: 1px; padding: 0; overflow: hidden; opacity: 0; pointer-events: none; }
 #keys:not(.open) button { display: none; }
 
