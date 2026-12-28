@@ -66,6 +66,8 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 60 | In the mode "pointer goes to the finger", one finger that moves drags. It does not only move the pointer. A hold without movement is still a right click. | Owner request: a touch is a click, not a hover. |
 | 61 | If only a part of the picture is visible, the map (decision 52) is a small live picture at the end of the top bar, after Settings. It does not scroll out of the bar. While the user holds it, a larger map shows beside it. A double tap keeps the larger map open, until the next double tap. | Owner request. The open map still goes to the other side if the trackpad pointer comes near. |
 | 62 | On the map and its button, the visible part moves as far as the finger moves. It never jumps to the finger. | Owner request. *(technical)* The button is near the edge of the screen. After the visible part stops at an edge, the way back starts at once, so the user can get to all parts in one hold. |
+| 63 | A tap on the open map moves it to the next of the 4 corners, clockwise. A double tap on it changes between two sizes. | Owner request. *(technical)* The move waits 350 ms, because the tap can become a double tap. |
+| 64 | A tap on the status indicator (delay) moves it to the next corner, clockwise. A double tap shows or hides the data rate and the frame rate. | Owner request. *(technical)* It moves away only from the trackpad pointer, as the map does. If it also moved away from a mouse or a finger, the user could not tap it. |
 
 ## Known risks
 

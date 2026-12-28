@@ -307,7 +307,7 @@ function receive(msg) {
 }
 
 // Delay and data rate since the last ping
-const stats = { bytes: 0, frames: 0, delay: null, since: 0, text: '' };
+const stats = { bytes: 0, frames: 0, delay: null, since: 0, text: '', detail: false };
 
 /** Called at each ping, and when its answer arrives. */
 function showStats() {
@@ -320,8 +320,7 @@ function showStats() {
   const { delay } = stats;
   $('stats').hidden = delay === null;
   $('stats').className = delay > 250 ? 'bad' : delay > 100 ? 'slow' : '';
-  // Only the settings show all values.
-  $('stats').textContent = `${delay} ms` + ($('settings-panel').open ? ` · ${stats.text}` : '');
+  $('stats').textContent = `${delay} ms` + (stats.detail || $('settings-panel').open ? ` · ${stats.text}` : '');
 }
 
 let wakeLock = null;
@@ -366,29 +365,44 @@ const draw = () => {
   const [px, py] = [x + touch.cursor[0] * w, y + touch.cursor[1] * h];
   $('pointer').style.transform = `translate(${px}px, ${py}px)`;
   showMap();
+  // A mouse or a finger on the picture must be able to get to them, but this pointer cannot.
   if (touch.trackpad) {
-    avoidPointer(px, py);
-    // A mouse or a finger on the picture must be able to get to the map, but this pointer cannot.
-    const { offsetWidth, offsetHeight, offsetTop } = $('map');
-    const near = py > offsetTop - 40 && py < offsetTop + offsetHeight + 40 && (px < offsetWidth + 40 || px > view.stage[0] - offsetWidth - 40);
-    if (near && !mapGrab) $('map').toggleAttribute('data-left', px > view.stage[0] / 2);
+    avoid($('stats'), px, py);
+    if (!mapGrab) avoid($('map'), px, py);
   }
 };
-/** Moves the statistics to the other corner if the pointer comes near. */
-function avoidPointer(x, y) {
-  const { clientWidth: w, clientHeight: h } = $('stage');
-  if (y > h - 70) $('stats').toggleAttribute('data-left', x > w / 2);
+/** Moves the statistics or the map to the other side if the pointer comes near. */
+function avoid(box, x, y) {
+  const { offsetWidth: w, offsetHeight: h, offsetTop: top } = box;
+  const near = y > top - 40 && y < top + h + 40 && (x < w + 40 || x > view.stage[0] - w - 40);
+  if (near) box.toggleAttribute('data-left', x > view.stage[0] / 2);
 }
-$('stage').addEventListener('pointermove', (e) => {
-  if (e.pointerType === 'touch' && touch.trackpad) return;
-  const { left, top } = $('stage').getBoundingClientRect();
-  avoidPointer(e.clientX - left, e.clientY - top);
+/** For a tap on the statistics or the map: it moves to the next corner, clockwise. A double tap calls `double`. */
+function cornerTap(box, double) {
+  let timer = 0; // of a tap that can become a double tap
+  return () => {
+    const second = timer;
+    clearTimeout(timer);
+    timer = 0;
+    if (second) return double();
+    timer = setTimeout(() => {
+      timer = 0;
+      box.toggleAttribute('left' in box.dataset === 'bottom' in box.dataset ? 'data-bottom' : 'data-left');
+    }, DOUBLE_TAP);
+  };
+}
+const tapStats = cornerTap($('stats'), () => {
+  stats.detail = !stats.detail;
+  showStats();
 });
+$('stats').addEventListener('pointerup', (e) => e.button || tapStats());
 
 // The map, if only a part of the picture is visible: a small button in the bar. It is larger while the user holds the
 // button, or after a double tap until the next one. The user drags the button or the larger map to see a different part.
+// A tap on the larger map moves it to the next corner, and a double tap changes its size.
 const MAP = 220; // pixels of the long side
 let mapPinned = false;
+let mapSmall = false;
 let mapTap = -DOUBLE_TAP; // time of the last tap on the button
 let mapGrab = null; // the last position of the finger, while it holds the button or the map
 let mapMoved = false;
@@ -408,7 +422,8 @@ function showMap() {
   };
   place($('map-button').firstChild, Math.min(34 / vw, 28 / vh));
   // Less than half of the width, so that it can move away from the pointer.
-  place($('map'), Math.min(MAP / Math.max(vw, vh), (view.stage[0] * 0.45) / vw, (view.stage[1] - 34) / vh));
+  const scale = Math.min(MAP / Math.max(vw, vh), (view.stage[0] * 0.45) / vw, (view.stage[1] - 34) / vh);
+  place($('map'), mapSmall ? scale * 0.6 : scale);
   if (!appears) return;
   drawMap();
   if (codecs & HDR) send('KeyframeRequest'); // an HDR canvas can be read only directly after it is drawn
@@ -424,6 +439,7 @@ function drawMap() {
   }
 }
 function grabMap(e) {
+  if (e.button) return;
   mapGrab = [e.clientX, e.clientY];
   mapMoved = false;
   e.currentTarget.setPointerCapture(e.pointerId);
@@ -443,7 +459,15 @@ function moveMap(e) {
 }
 $('map').addEventListener('pointerdown', grabMap);
 $('map').addEventListener('pointermove', moveMap);
-$('map').addEventListener('lostpointercapture', dropMap);
+$('map').addEventListener('lostpointercapture', () => {
+  if (!mapMoved) tapMap();
+  dropMap();
+});
+const tapMap = cornerTap($('map'), () => {
+  mapSmall = !mapSmall;
+  $('map').hidden = true; // showMap then draws it again in the new size
+  draw();
+});
 function dropMap() {
   mapGrab = null;
   const part = view.part();
@@ -459,7 +483,11 @@ $('map-button').addEventListener('pointerdown', (e) => {
   if (e.button) return;
   closePanels();
   grabMap(e);
-  $('map').toggleAttribute('data-left', $('map-button').getBoundingClientRect().left < innerWidth / 2); // beside the button
+  if (!mapPinned) {
+    const { left, top } = $('map-button').getBoundingClientRect(); // the map is beside it
+    $('map').toggleAttribute('data-left', left < innerWidth / 2);
+    $('map').toggleAttribute('data-bottom', top > innerHeight / 2);
+  }
   draw();
 });
 $('map-button').addEventListener('pointermove', moveMap);
@@ -477,12 +505,14 @@ function pinMap() {
   $('map-button').setAttribute('aria-pressed', mapPinned);
   draw();
 }
-// The map is on the stage, but its events are not for the Mac. The soft keyboard stays open.
+// The map and the statistics are on the stage, but their events are not for the Mac. The soft keyboard stays open.
 for (const type of ['pointerdown', 'pointermove', 'mousedown', 'mouseup', 'touchstart', 'touchmove', 'touchend', 'touchcancel', 'wheel']) {
-  $('map').addEventListener(type, (e) => {
-    e.stopPropagation();
-    if (!type.startsWith('pointer')) e.preventDefault();
-  }, { passive: false });
+  for (const id of ['map', 'stats']) {
+    $(id).addEventListener(type, (e) => {
+      e.stopPropagation();
+      if (!type.startsWith('pointer')) e.preventDefault();
+    }, { passive: false });
+  }
 }
 
 /** Shows where the pointer goes, before the video shows it. */
