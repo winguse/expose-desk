@@ -691,7 +691,7 @@ async function fitScreens() {
   if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ screen: currentScreen }).catch(() => {});
   screens.open(details);
   await new Promise((done) => setTimeout(done, 600)); // after the page has its new size
-  if (!screens.all.length) return; // closed again
+  if (!screens.all.length && !screens.missing.length) return; // the user closed them again
   if (showsFit() && fitAll) screens.displays(displays);
   else toggleFit(true);
   // After the message of toggleFit, which it replaces.
