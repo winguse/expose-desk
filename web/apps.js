@@ -9,6 +9,7 @@ export class Apps {
   #on;
   #list = [];
   #icons = new Map(); // app: { name, url }
+  #last = new Map(); // app: its window that was active last
   #tap = 0; // the timer of a tap that can become a double tap
   #press = 0; // the timer of a long press
   #held = false; // this press opened the menu, so its click does nothing
@@ -55,12 +56,28 @@ export class Apps {
       button.setAttribute('aria-label', [name, w.title].filter(Boolean).join(': '));
       button.setAttribute('aria-current', w.front);
     });
-    const active = list.find((w) => w.front)?.app;
+    const front = list.find((w) => w.front);
+    if (front) this.#last.set(front.app, front.id);
+    const active = front?.app;
     const ids = new Set([active, ...list.map((w) => w.app)]);
     this.#on.apps([...ids].map((id) => this.#icons.get(id)).filter(Boolean));
   }
 
+  /** Activates the next app of the list, and after the last one the first. */
+  next() {
+    const list = this.#list;
+    const apps = [...new Set(list.map((w) => w.app))];
+    const active = list.find((w) => w.front)?.app;
+    const app = apps[(apps.indexOf(active) + 1) % apps.length];
+    if (app === active) return;
+    const next = list.find((w) => w.id === this.#last.get(app)) ?? list.find((w) => w.app === app);
+    // The Mac answers late, and the user can tap again before that.
+    for (const w of list) w.front = w === next;
+    this.#on.activate(next.id);
+  }
+
   reset() {
+    this.#last.clear();
     for (const { url } of this.#icons.values()) URL.revokeObjectURL(url);
     this.#icons.clear();
     clearTimeout(this.#tap);

@@ -127,7 +127,7 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
 #strip button { position: relative; height: 44px; padding: 0; border: 0; border-radius: 12px; background: none; }
 #strip img { display: block; width: 32px; height: 32px; margin: auto; pointer-events: none; -webkit-touch-callout: none; }
 #strip [aria-current=true]::after { content: ''; position: absolute; left: calc(50% - 2px); bottom: 0; width: 4px; height: 4px; border-radius: 2px; background: #fff; }
-#strip:not(.open), #strip:not(.open) + #launcher, #bottom:has(#strip.open) :is(#stack, #actions, #shortcuts-panel) { display: none; }
+#bottom:not(.unfolded) > #strip:not(.open), #bottom:not(.unfolded) > #strip:not(.open) + #launcher, #bottom.unfolded > #stack, #bottom:has(#strip.open) :is(#stack, #actions, #shortcuts-panel) { display: none; }
 @media (prefers-reduced-motion: no-preference) {
   #stack, #actions { animation: show .2s ease-out; }
   @keyframes show { from { opacity: 0; transform: translateX(16px); } }

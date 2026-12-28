@@ -706,7 +706,7 @@ const watchWindows = () => send('WatchWindows', { mode: allWindows ? 2 : 1 });
 const apps = new Apps($('strip'), {
   activate(window) {
     send('ActivateWindow', { window });
-    toggleStrip(false);
+    closePanels();
   },
   apps(list) {
     const icons = list.slice(0, 3).map(({ url }) => {
@@ -876,6 +876,7 @@ $('stack').addEventListener('click', () => {
   toggleStrip(true);
 });
 $('stage').addEventListener('pointerdown', () => toggleStrip(false));
+$('next-app').addEventListener('click', () => apps.next());
 $('launcher').addEventListener('click', () => send('ShowApps')); // closePanels shows the buttons again
 $('mode').addEventListener('click', () => {
   const select = $('touch-mode');
@@ -927,6 +928,17 @@ for (const id of ['top', 'bottom', 'actions', 'strip', 'keys']) {
 const wholeScreen = matchMedia('(display-mode: fullscreen)');
 const oneBar = matchMedia('(min-width: 900px) and (min-height: 501px)');
 const mouse = matchMedia('(hover: hover) and (pointer: fine)').matches;
+/** On a large screen, shows the windows beside the buttons if there is space for all of them. */
+function unfold() {
+  const buttons = [...$('bottom').querySelectorAll('#strip button, #launcher, #actions button, summary')];
+  const count = buttons.filter((b) => !b.closest('[hidden]')).length;
+  const on = oneBar.matches && count * 48 + 16 <= $('bottom').clientWidth; // 16: the padding
+  if (on) toggleStrip(false);
+  $('bottom').classList.toggle('unfolded', on);
+}
+new ResizeObserver(unfold).observe($('bottom'));
+new MutationObserver(unfold).observe($('bottom'), { childList: true, subtree: true, attributeFilter: ['hidden'] });
+oneBar.addEventListener('change', unfold);
 let barTimer = 0;
 function showBars(on) {
   clearTimeout(barTimer);

@@ -79,6 +79,8 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 73 | A long press on the icon of a window opens a menu: move to a display, split left, right, top, bottom, hide, close, quit. A split turns off "active window fills the display". | Owner request. *(technical)* A right click does the same. The viewer then shows the display of the window. |
 | 74 | In the key bar, one button before Cmd has the four arrow keys. Each step of a drag on it is one key, relative to the last step. If the finger stops, the key repeats. During the drag, the button has a color, and the last key shows above the key bar. The keys have the Mac symbols as icons, but Home and End are text, because their symbols are not clear. | Owner request. *(technical)* Shift, Option and Cmd of the key bar stay down until the drag ends, so that a drag can select text. |
 | 75 | In the touch screen mode, one finger moves the content of the Mac as on a real touch screen: in all directions, it glides after a flick, and it bounces at the end. A tap directly before does not make it a drag. | Owner request. *(technical)* Scroll events with the phases of a trackpad. Marionette sends real touches, but only to macOS 27.3 or later, through the virtual touch screen of Apple's Screen Sharing. An app needs a permission from Apple for one. |
+| 76 | One button goes through all apps in the row of windows, in its order. It replaces the button for Cmd+Tab. | Owner request. Cmd+Tab only changes between the last two apps. *(technical)* It activates the window of the app that was active last. |
+| 77 | On a large screen, the windows are always beside the buttons if there is space for all of them. If not, they are in the stack (decision 46). | Owner request. |
 
 ## Known risks
 

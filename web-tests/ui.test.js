@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { Input, KEYS, View, codeForChar, fitSize, toRemote, wheelPixels } from '../web/input.js';
 import { Touch, dragArrows, penOf } from '../web/touch.js';
+import { Apps } from '../web/apps.js';
 import { Files } from '../web/files.js';
 import { joiner, split, stunServer } from '../web/direct.js';
 import { CHOICES, DEFAULTS, symbols } from '../web/shortcuts.js';
@@ -631,4 +632,24 @@ test('files, element ids and CSP rules', () => {
   for (const [, id] of read('app.js').matchAll(/\$\('([\w-]+)'\)/g)) assert.ok(html.includes(`id="${id}"`), id);
   assert.doesNotMatch(html, / style=| on\w+=|<style|<script(?! type="module" src)|https?:/);
   for (const [, code] of html.matchAll(/data-(?:key|mod)="(\w+)"/g)) assert.ok(code in KEYS, code);
+});
+
+test('the button for the next app goes through all apps', () => {
+  const element = () => ({ setAttribute() {}, append() {} });
+  globalThis.document = { createElement: element };
+  const strip = { children: [], addEventListener() {}, replaceChildren(...all) { this.children = all; } };
+  const activated = [];
+  const apps = new Apps(strip, { activate: (id) => activated.push(id), apps() {} });
+  const list = (front) => [[1, 10], [1, 11], [2, 20], [3, 30]].map(([app, id]) => ({ app, id, title: '', front: id === front }));
+  apps.next(); // no windows
+  apps.set(list(11));
+  for (let i = 0; i < 4; i++) apps.next(); // also before the Mac answers
+  assert.deepEqual(activated, [20, 30, 11, 20]);
+  apps.set(list(30));
+  apps.next();
+  assert.equal(activated.at(-1), 11);
+  apps.set([{ app: 1, id: 10, title: '', front: true }]);
+  apps.next(); // only one app
+  assert.equal(activated.length, 5);
+  delete globalThis.document;
 });

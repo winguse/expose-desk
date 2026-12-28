@@ -358,7 +358,7 @@ fn fill(active: &Window, display: u32, bounds: CGRect) {
     if !has_middle(&bounds, &now) {
         return;
     }
-    let Some((_, window)) = element(active.id) else {
+    let Some((app, window)) = element(active.id) else {
         return; // An app that starts does not answer immediately.
     };
     let position = filled.iter().position(|f| f.id == active.id);
@@ -370,7 +370,7 @@ fn fill(active: &Window, display: u32, bounds: CGRect) {
         .unwrap_or(now);
     let can = can_fill(&window);
     if can {
-        set_frame(&window, area);
+        set_frame(&app, &window, area);
     }
     let new = Filled {
         id: active.id,
@@ -396,10 +396,14 @@ fn near(a: &CGRect, b: &CGRect) -> bool {
     .all(|d| d.abs() < NEAR)
 }
 
+fn is_true(element: &AXUIElement, name: &'static str) -> bool {
+    let value = attribute(element, name);
+    value.is_some_and(|v| v.downcast_ref::<CFBoolean>().is_some_and(|v| v.as_bool()))
+}
+
 /// True in macOS full screen.
 fn is_full(window: &AXUIElement) -> bool {
-    let full = attribute(window, "AXFullScreen");
-    full.is_some_and(|f| f.downcast_ref::<CFBoolean>().is_some_and(|f| f.as_bool()))
+    is_true(window, "AXFullScreen")
 }
 
 /// Not for dialogs, windows with a fixed size and windows in macOS full screen.
@@ -425,7 +429,10 @@ fn size(window: &AXUIElement) -> Option<CGSize> {
     done.then_some(size)
 }
 
-fn set_frame(window: &AXUIElement, rect: CGRect) {
+fn set_frame(app: &AXUIElement, window: &AXUIElement, rect: CGRect) {
+    // With this, for example in Chrome, macOS animates each change, and the next change stops it.
+    const ANIMATES: &str = "AXEnhancedUserInterface";
+    let animates = is_true(app, ANIMATES);
     let (mut origin, mut size) = (rect.origin, rect.size);
     // SAFETY: the pointers are valid during the calls and have the given types.
     unsafe {
@@ -434,10 +441,16 @@ fn set_frame(window: &AXUIElement, rect: CGRect) {
         let (Some(origin), Some(size)) = (origin, size) else {
             return;
         };
+        if animates {
+            app.set_attribute_value(&text(ANIMATES), CFBoolean::new(false));
+        }
         // macOS limits the size by the position, and the position by the size.
         window.set_attribute_value(&text("AXSize"), &size);
         window.set_attribute_value(&text("AXPosition"), &origin);
         window.set_attribute_value(&text("AXSize"), &size);
+        if animates {
+            app.set_attribute_value(&text(ANIMATES), CFBoolean::new(true));
+        }
     }
 }
 
@@ -453,7 +466,7 @@ pub fn place(id: u32, display: u32, half: Option<Half>) -> Result<Option<u32>, S
     let (source, target) = (area(from)?, area(to)?);
     {
         let mut filled = FILLED.lock().unwrap();
-        let (_, window) = element(id).ok_or("The app of this window does not answer")?;
+        let (app, window) = element(id).ok_or("The app of this window does not answer")?;
         if is_full(&window) {
             return Err("This window is in full screen on the Mac".into());
         }
@@ -471,10 +484,14 @@ pub fn place(id: u32, display: u32, half: Option<Half>) -> Result<Option<u32>, S
                 inside(rect, target)
             }
         };
-        set_frame(&window, rect);
+        set_frame(&app, &window, rect);
         // Some windows have a fixed or a minimum size. They must stay on the display.
         if let Some(size) = size(&window).filter(|size| *size != rect.size) {
-            set_frame(&window, inside(CGRect::new(rect.origin, size), target));
+            set_frame(
+                &app,
+                &window,
+                inside(CGRect::new(rect.origin, size), target),
+            );
         }
     }
     raise(id).ok_or("This window cannot come to the front")?;
@@ -558,10 +575,10 @@ pub fn put_back(limit: bool) {
     let mut filled = FILLED.lock().unwrap();
     // The first tab has the correct frame, so it is the last one here.
     for f in filled.drain(..).rev() {
-        let (Some(old), Some((_, window))) = (f.old, element(f.id)) else {
+        let (Some(old), Some((app, window))) = (f.old, element(f.id)) else {
             continue;
         };
-        set_frame(&window, if limit { inside(old, f.area) } else { old });
+        set_frame(&app, &window, if limit { inside(old, f.area) } else { old });
     }
 }
 
