@@ -51,6 +51,19 @@ test('letterbox mapping, zoom and pan', () => {
   assert.deepEqual(wheelPixels({ deltaMode: 1, deltaX: 0, deltaY: -3 }, 500), [0, -48]);
 });
 
+test('the visible part, for the map', () => {
+  const v = new View();
+  v.stage = [400, 400];
+  v.video = [800, 400];
+  v.layout();
+  assert.equal(v.part(), null);
+  v.zoomAt(0, 0, 4); // 1600 x 800
+  v.center([0.5, 0.5]);
+  assert.deepEqual(v.part(), { x: 0.375, y: 0.25, w: 0.25, h: 0.5 });
+  v.center([1, 0]); // not outside of the picture
+  assert.deepEqual(v.part(), { x: 0.75, y: 0, w: 0.25, h: 0.5 });
+});
+
 test('fit size and soft keyboard', () => {
   assert.deepEqual(fitSize([390, 760]), [640, 1248]);
   assert.deepEqual(fitSize([760, 390]), [1248, 640]);

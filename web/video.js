@@ -50,7 +50,7 @@ export class Video {
   #errors = 0;
   #asked = 0;
 
-  /** `on.size(w, h)` after a size change. `on.canvas()` after a new canvas. `on.fallback()` if HDR or HEVC does not work. */
+  /** `on.size(w, h)` after a size change. `on.canvas()` after a new canvas. `on.drawn()` after each picture. `on.fallback()` if HDR or HEVC does not work. */
   constructor(canvas, send, on) {
     this.#canvas = canvas;
     this.#send = send;
@@ -148,6 +148,7 @@ export class Video {
       this.#on.size(w, h);
     }
     this.#paint(f);
+    this.#on.drawn?.();
     f.close();
   }
 

@@ -76,6 +76,20 @@ export class View {
     this.pan(clamp(px, margin, sw - margin) - px, clamp(py, margin, sh - margin) - py);
   }
 
+  /** The visible part of the video, 0 to 1, or null if all of it is visible. */
+  part() {
+    const { x, y, w, h } = this.rect;
+    const [sw, sh] = this.stage;
+    if (w <= sw + 1 && h <= sh + 1) return null;
+    return { x: Math.max(0, -x / w), y: Math.max(0, -y / h), w: Math.min(1, sw / w), h: Math.min(1, sh / h) };
+  }
+
+  /** Pans so that a point (0 to 1) of the video is in the middle, as far as possible. */
+  center([fx, fy]) {
+    const { w, h } = this.rect;
+    this.layout(this.stage[0] / 2 - fx * w, this.stage[1] / 2 - fy * h);
+  }
+
   /** Stage pixels to a point of the video, 0 to 1. */
   fraction(x, y) {
     const r = this.rect;
