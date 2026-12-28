@@ -56,6 +56,7 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 50 | *(technical)* In full screen with a mouse, the bar is hidden. It comes when the pointer stops on a small handle at the top, in the middle. | The picture gets the full screen, so Fit screen has the correct shape. The middle of the Mac menu bar is usually empty, and the Dock is at the bottom. |
 | 51 | *(technical)* On an iPhone home screen app, the viewer remembers the height above the keyboard for each orientation, and estimates it if it is not known | After a rotation, iOS reports only the bar above the keyboard until the user starts the app again. The estimate is from an iPhone 15 Pro. A hardware keyboard then also gets this space. |
 | 52 | A small map shows the visible part if the picture is larger than its area. The user can drag it. | Owner request. *(technical)* In trackpad mode the Mac pointer comes along, because the next movement would bring the old part back. |
+| 53 | The microphone and the camera of the viewer are not inputs of the Mac | Owner decision after a study: [MIC-CAMERA.md](MIC-CAMERA.md). |
 
 ## Known risks
 
