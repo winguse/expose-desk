@@ -9,6 +9,7 @@ import { Input, View, fitSize } from './input.js';
 import { Touch } from './touch.js';
 import { Keyboard } from './keyboard.js';
 import { Files } from './files.js';
+import { Details, pairOf } from './stats.js';
 import { Apps, DOUBLE_TAP } from './apps.js';
 import { showShortcuts } from './shortcuts.js';
 import { Screens, hasMoreScreens } from './screens.js';
@@ -149,12 +150,15 @@ function opened(c) {
   input.start();
   watchWindows();
   if (!coarse) focusMac();
+  const now = performance.now();
+  Object.assign(stats, { bytes: 0, frames: 0, drawn: 0, total: 0, start: now, since: now, mac: null, pair: null });
   const ping = () => {
-    if (c.unanswered++ >= 7) return lost(c);
+    if (c.unanswered++ >= 14) return lost(c);
+    sampleStats();
     send('Ping', { value: Math.round(performance.now()) });
     showStats();
   };
-  c.timer = setInterval(ping, 2000);
+  c.timer = setInterval(ping, 1000);
   ping();
   requestStream();
   sendFit(); // without `fitted`, this removes the display of a viewer before this one
@@ -345,6 +349,9 @@ function receive(msg) {
     case 'Ping':
       // 0 keeps the tunnel open, so the answer uses it too.
       return msg.value ? send('Pong', { value: msg.value }) : current.session.send(encode('Pong', { value: 0 }));
+    case 'Stats':
+      stats.mac = msg;
+      return;
     case 'RtcAnswer':
       return current.direct?.answer(msg.sdp);
     case 'Direct':
@@ -354,21 +361,56 @@ function receive(msg) {
   }
 }
 
-// Delay and data rate since the last ping
-const stats = { bytes: 0, frames: 0, delay: null, since: 0, text: '', detail: false };
+// `bytes`, `frames` and `drawn` are since the last sample. `mac` has the values from the Mac.
+const stats = { bytes: 0, frames: 0, drawn: 0, total: 0, start: 0, since: 0, delay: null, text: '', detail: false, mac: null, rates: '', pair: null };
+const details = new Details($('stats-detail'));
 
-/** Called at each ping, and when its answer arrives. */
-function showStats() {
+/** Each second. */
+function sampleStats() {
   const now = performance.now();
   const seconds = (now - stats.since) / 1000;
-  if (seconds > 1.5) {
-    stats.text = `${((stats.bytes * 8) / seconds / 1e6).toFixed(1)} Mbps · ${Math.round(stats.frames / seconds)} fps`;
-    Object.assign(stats, { bytes: 0, frames: 0, since: now });
-  }
+  if (seconds < 0.5) return;
+  const mbps = (stats.bytes * 8) / seconds / 1e6;
+  const [fps, drawn] = [stats.frames, stats.drawn].map((n) => Math.round(n / seconds));
+  stats.text = `${mbps.toFixed(1)} Mbps · ${fps} fps`;
+  stats.rates = `${fps} received, ${drawn} drawn, ${stats.mac?.skipped ?? 0} skipped by the Mac`;
+  details.add({ time: now, fps, mbps, delay: stats.delay, target: stats.mac && stats.mac.kbps / 1000 });
+  stats.total += stats.bytes;
+  Object.assign(stats, { bytes: 0, frames: 0, drawn: 0, since: now });
+  if (stats.detail && isDirect()) current.direct.report()?.then((report) => (stats.pair = pairOf(report)));
+}
+
+function showStats() {
   const { delay } = stats;
   $('stats').hidden = delay === null;
-  $('stats').className = (delay > 250 ? 'bad' : delay > 100 ? 'slow' : '') + (isDirect() ? ' direct' : '');
-  $('stats').textContent = `${delay} ms` + (stats.detail || $('settings-panel').open ? ` · ${stats.text} · ${isDirect() ? 'direct' : 'server'}` : '');
+  $('stats').className = [delay > 250 ? 'bad' : delay > 100 && 'slow', isDirect() && 'direct', stats.detail && 'detail'].filter(Boolean).join(' ');
+  $('stats-line').textContent = `${delay} ms` + (stats.detail || $('settings-panel').open ? ` · ${stats.text} · ${isDirect() ? 'direct' : 'server'}` : '');
+  $('stats-detail').hidden = !stats.detail;
+  if (stats.detail && delay !== null) details.show(statRows(), performance.now());
+}
+
+function statRows() {
+  const { mac, pair } = stats;
+  const info = video.info;
+  const direct = isDirect();
+  const seconds = Math.round((performance.now() - stats.start) / 1000);
+  const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  const source = displays.find((d) => d.id === shown);
+  const kind = (text) => (text ? ` (${text})` : '');
+  // Behind NAT, the browser sees a different address of the Mac than the Mac itself.
+  const outside = pair?.macAddress && pair.macAddress !== mac?.mac ? `${pair.macAddress}${kind(pair.mac)}` : '';
+  return [
+    ['Connection', `${direct ? 'WebRTC, UDP' : 'WebSocket, through ' + location.host} · ${time}`],
+    ['Mac', direct && mac?.mac && mac.mac + (outside ? `, seen as ${outside}` : kind(pair?.mac))],
+    ['This device', direct && mac?.viewer && mac.viewer + kind([pair?.here, pair?.network].filter(Boolean).join(', '))],
+    ['Round trip', mac && `${stats.delay} ms, video at least ${(mac.min_rtt_us / 1000).toFixed(1)} ms`],
+    ['Video', info && `${info.w} × ${info.h}` + (source ? ` of ${source.w} × ${source.h}` : '')],
+    ['Codec', info && info.codec + (info.hdr ? ', HDR' : '')],
+    ['Bit rate', mac && `target ${(mac.kbps / 1000).toFixed(1)}, limit ${(mac.max_kbps / 1000).toFixed(1)} Mbps`],
+    ['Frames/s', stats.rates],
+    ['Waiting', mac && `${Math.round(mac.in_flight / 1024)} KB in the network, ${info?.queue ?? 0} frames in the decoder`],
+    ['Received', `${((stats.total + stats.bytes) / 1e6).toFixed(1)} MB`],
+  ];
 }
 
 let wakeLock = null;
@@ -589,7 +631,10 @@ const video = new Video($('screen'), send, {
     $('pop').hidden = popDisplay === null;
   },
   canvas: () => document.pictureInPictureElement && fillSmall(),
-  drawn: drawMap,
+  drawn() {
+    stats.drawn++;
+    drawMap();
+  },
   fallback() {
     codecs = codecs & HDR ? codecs & ~HDR : 1;
     requestStream();

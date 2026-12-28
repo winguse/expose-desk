@@ -519,6 +519,9 @@ struct Desktop<'a> {
     gate: Arc<Gate>,
     media: mpsc::Receiver<HostMsg>,
     stream: Option<Stream>,
+    /// Images that were not encoded since the last Stats, which goes out at each second tick.
+    skipped: u32,
+    stats_tick: bool,
     /// What the viewer permits for all streams together.
     max_kbps: u32,
     /// By the number that the viewer selected.
@@ -559,6 +562,8 @@ impl Desktop<'_> {
             gate: Arc::default(),
             media: mpsc::channel(1).1,
             stream: None,
+            skipped: 0,
+            stats_tick: false,
             max_kbps: settings.max_kbps,
             extras: BTreeMap::new(),
             mute: None,
@@ -603,6 +608,7 @@ impl Desktop<'_> {
         };
         match event {
             Some(direct::Event::Answer(sdp)) => self.send(HostMsg::RtcAnswer { sdp }),
+            Some(direct::Event::Path(mac, viewer)) => direct.path = Some((mac, viewer)),
             Some(direct::Event::Open) => {
                 direct.on = true;
                 self.tunnel = Some(HostMsg::Direct);
@@ -665,9 +671,14 @@ impl Desktop<'_> {
             self.send(HostMsg::Privacy { on });
         }
         if let Some(stream) = &self.stream {
-            let skipped = self.gate.skipped.swap(0, Relaxed) > 0;
-            if let Some(kbps) = self.rate.adjust(skipped) {
+            let skipped = self.gate.skipped.swap(0, Relaxed);
+            self.skipped += skipped;
+            if let Some(kbps) = self.rate.adjust(skipped > 0) {
                 stream.set_kbps(kbps);
+            }
+            self.stats_tick = !self.stats_tick;
+            if self.stats_tick {
+                self.send_stats();
             }
         }
         for extra in self.extras.values_mut() {
@@ -676,6 +687,23 @@ impl Desktop<'_> {
                 extra.stream.set_kbps(kbps);
             }
         }
+    }
+
+    fn send_stats(&mut self) {
+        let path = self.direct.as_ref().filter(|d| d.on).and_then(|d| d.path);
+        let (mac, viewer) = path
+            .map(|(mac, viewer)| (mac.to_string(), viewer.to_string()))
+            .unwrap_or_default();
+        let stats = Stats {
+            kbps: self.rate.kbps,
+            max_kbps: self.rate.max_kbps,
+            min_rtt_us: self.rate.min_rtt.unwrap_or_default().as_micros() as u32,
+            in_flight: self.rate.in_flight() as u32,
+            skipped: std::mem::take(&mut self.skipped) as u16,
+            mac,
+            viewer,
+        };
+        self.send(HostMsg::Stats(stats));
     }
 
     fn update_gate(&self) {
@@ -1140,8 +1168,12 @@ impl Rate {
         self.kbps as usize * time.as_millis() as usize / 8
     }
 
+    fn in_flight(&self) -> usize {
+        self.frames.iter().map(|f| f.1).sum()
+    }
+
     fn has_room(&self) -> bool {
-        self.frames.iter().map(|f| f.1).sum::<usize>() < self.limit()
+        self.in_flight() < self.limit()
     }
 
     /// Half the limit, and not part of it. If files could fill the limit, video would stop.

@@ -52,6 +52,7 @@ const SPEC = {
   Cursor: [0x8a, 'w u16 h u16 x u16 y u16 png bytes'],
   ExtraVideo: [0x8b, 'stream u8 message bytes'],
   RtcAnswer: [0x8c, 'sdp text'],
+  Stats: [0x8d, 'kbps u32 max_kbps u32 min_rtt_us u32 in_flight u32 skipped u16 mac short viewer short'],
   Notice: [0x8f, 'code u8 text text'],
 };
 

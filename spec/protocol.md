@@ -98,6 +98,7 @@ Plaintext = `type u8` + body.
 | `0x8A` | Cursor | `w u16`, `h u16`, `x u16`, `y u16`, then a PNG image with 2 × 2 pixels for each point. Size and hot spot of the Mac pointer, in points. Sent after each change while the privacy screen is on. |
 | `0x8B` | ExtraVideo | `stream u8`, then one VideoConfig or VideoFrame of an extra display |
 | `0x8C` | RtcAnswer | SDP answer |
+| `0x8D` | Stats | `kbps u32`, `max_kbps u32`, `min_rtt_us u32`, `in_flight u32`, `skipped u16`, `mac_len u8`, `mac`, `viewer_len u8`, `viewer`. Each second while a stream runs: bitrate for the encoder and its limit, minimum time from a frame to its FrameAck, bytes without FrameAck, images that were not encoded, and the two addresses (`ip:port`) of the direct connection as the Mac sees them, or empty. |
 | `0x8F` | Notice | `code u8`, then text to show. Codes: 1 information, 2 error, 3 permission missing. |
 
 - After login, the host sends one Notice with code 3 for each missing permission (Screen Recording, Accessibility).

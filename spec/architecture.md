@@ -35,6 +35,7 @@ One process, one binary, one crate. The QR code reader of the viewer is a separa
 | `src/app/` | AppKit menu bar item and window |
 | `web/` | Viewer. Embedded with `include_bytes!`. |
 | `web/direct.js` | Direct connection, browser side |
+| `web/stats.js` | Details of the status indicator: values and graphs |
 | `web/screens.js` | The windows for the extra displays |
 | `web/keyboard.js` | The height above the iPhone keyboard, which iOS reports wrong after a rotation |
 | `web/shortcuts.js` | The list of shortcuts, which the user can change |

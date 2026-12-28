@@ -57,6 +57,12 @@ export class Video {
     this.#on = on;
   }
 
+  /** For the statistics. */
+  get info() {
+    const c = this.#config;
+    return c && { codec: codecString(c.codec, c.description), hdr: c.codec === HDR, w: c.w, h: c.h, queue: this.#decoder?.decodeQueueSize ?? 0 };
+  }
+
   configure(msg) {
     this.reset();
     this.#config = msg;

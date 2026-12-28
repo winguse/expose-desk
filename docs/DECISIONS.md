@@ -74,6 +74,7 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 68 | *(technical)* `str0m` with `apple-crypto` for WebRTC | A Rust library without its own sockets or threads. The TailRTC code of TailRemote is 11,000 lines of C and needs Mbed TLS. Measured in a test program: Apple's crypto is 0.7 MB smaller than the other choices. The binary of the app grows from 1.5 MB to 2.8 MB. It needs the Swift compiler of Xcode for the build. |
 | 69 | *(technical)* `libc` for `getifaddrs` | The list of local addresses. It was already an indirect dependency. |
 | 70 | The quality adapts to the network on both ways: first the bitrate, then the size of the picture | Owner request. *(technical)* The gate already reduces the frame rate. See "Rate control" in the architecture. |
+| 71 | The details of the status indicator (double tap) show the addresses, the video values, and graphs of the last 60 s: frame rate, data rate with the target bitrate, and delay | Owner request. *(technical)* The host sends its values each second, also without the details, so that the graphs have a history when they open. |
 
 ## Known risks
 

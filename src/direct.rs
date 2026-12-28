@@ -46,6 +46,8 @@ pub enum Event {
     /// Messages can be sent now.
     Open,
     Message(Vec<u8>),
+    /// The addresses of the Mac and the viewer that are in use now.
+    Path(SocketAddr, SocketAddr),
 }
 
 pub struct Direct {
@@ -55,6 +57,7 @@ pub struct Direct {
     pub events: mpsc::Receiver<Event>,
     /// The host sends here and not through the tunnel.
     pub on: bool,
+    pub path: Option<(SocketAddr, SocketAddr)>,
     /// The viewer sent its last message through the tunnel.
     viewer_on: bool,
     /// Messages that came before that last message.
@@ -80,6 +83,7 @@ impl Direct {
             out,
             events,
             on: false,
+            path: None,
             viewer_on: false,
             early: Vec::new(),
             task: task.abort_handle(),
@@ -160,12 +164,19 @@ async fn run(
     // The message that is being sent, and how much of it is done.
     let mut sending: Option<(ChannelId, Vec<u8>, usize)> = None;
     let mut packet = vec![0; 2000];
+    let mut path = None;
     loop {
         let wake =
             loop {
                 match rtc.poll_output().ok()? {
                     Output::Timeout(at) => break at,
                     Output::Transmit(t) => {
+                        // DTLS (RFC 7983) uses only the selected addresses. STUN also tries others.
+                        let is_data = matches!(t.contents.first(), Some(20..=63));
+                        if is_data && path != Some((t.source, t.destination)) {
+                            path = Some((t.source, t.destination));
+                            inbox.push_back(Event::Path(t.source, t.destination));
+                        }
                         if let Some((_, socket)) = sockets.iter().find(|s| s.0 == t.source) {
                             // A lost packet is normal.
                             let _ = socket.send_to(&t.contents, t.destination).await;
@@ -510,6 +521,12 @@ mod tests {
         let viewer = tokio::spawn(viewer(socket, rtc, channels, done));
 
         let test = async {
+            match direct.events.recv().await {
+                Some(Event::Path(mac, viewer)) => {
+                    assert_eq!((mac.ip(), viewer), (local.ip(), local))
+                }
+                _ => panic!("no path"),
+            }
             assert!(matches!(direct.events.recv().await, Some(Event::Open)));
             for n in 0..8u8 {
                 let message = vec![n; 1 + usize::from(n) * 25_000];

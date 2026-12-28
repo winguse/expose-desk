@@ -158,6 +158,23 @@ pub enum ViewerMsg {
     Common(Common),
 }
 
+/// Values of the first video stream, for the details of the status indicator.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stats {
+    /// The bitrate for the encoder now, and its limit.
+    pub kbps: u32,
+    pub max_kbps: u32,
+    /// Minimum time from sending a frame to its FrameAck. 0 = not known.
+    pub min_rtt_us: u32,
+    /// Bytes of the frames without FrameAck.
+    pub in_flight: u32,
+    /// Images that were not encoded in the last second.
+    pub skipped: u16,
+    /// Addresses of the direct connection as the Mac sees them, or empty.
+    pub mac: String,
+    pub viewer: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum HostMsg {
     /// VideoConfig or VideoFrame of an extra display.
@@ -172,6 +189,7 @@ pub enum HostMsg {
     RtcAnswer {
         sdp: String,
     },
+    Stats(Stats),
     /// The last message of this side through the tunnel, except Ping.
     Direct,
     Displays(Vec<Display>),
@@ -422,6 +440,19 @@ impl HostMsg {
             HostMsg::Extra { stream, message } => put!(0x8B, [*stream], message.encode()),
             HostMsg::RtcAnswer { sdp } => put!(0x8C, sdp),
             HostMsg::Direct => vec![0x63],
+            HostMsg::Stats(s) => {
+                let mut out = put!(
+                    0x8D,
+                    s.kbps.to_be_bytes(),
+                    s.max_kbps.to_be_bytes(),
+                    s.min_rtt_us.to_be_bytes(),
+                    s.in_flight.to_be_bytes(),
+                    s.skipped.to_be_bytes()
+                );
+                put_short(&mut out, &s.mac);
+                put_short(&mut out, &s.viewer);
+                out
+            }
             HostMsg::Displays(list) => {
                 let mut out = vec![0x80, list.len() as u8];
                 for d in list {
@@ -656,6 +687,23 @@ mod tests {
         assert_eq!(
             HostMsg::Cursor { w, h, x, y, png }.encode(),
             [0x8A, 0, 32, 0, 33, 0, 4, 0, 5, 7]
+        );
+    }
+
+    #[test]
+    fn encodes_stats() {
+        let stats = Stats {
+            kbps: 1,
+            max_kbps: 2,
+            min_rtt_us: 3,
+            in_flight: 4,
+            skipped: 5,
+            mac: "a".into(),
+            viewer: "bc".into(),
+        };
+        assert_eq!(
+            HostMsg::Stats(stats).encode(),
+            b"\x8D\0\0\0\x01\0\0\0\x02\0\0\0\x03\0\0\0\x04\0\x05\x01a\x02bc"
         );
     }
 

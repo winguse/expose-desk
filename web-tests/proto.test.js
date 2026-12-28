@@ -29,6 +29,9 @@ test('same vectors as src/proto.rs', () => {
   assert.deepEqual([...encode('WatchWindows', { mode: 2 })], [0x54, 2]);
   assert.deepEqual([...encode('SetPrivacy', { on: true })], [0x53, 1]);
   assert.deepEqual([...encode('ShowApps')], [0x59]);
+  assert.deepEqual(decode(bytes(0x8d, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 5, 1, 0x61, 2, 0x62, 0x63)), {
+    type: 'Stats', kbps: 1, max_kbps: 2, min_rtt_us: 3, in_flight: 4, skipped: 5, mac: 'a', viewer: 'bc',
+  });
   assert.deepEqual([...encode('RtcOffer', { stun: 'a:1', sdp: 'v=0' })], [0x62, 3, 0x61, 0x3a, 0x31, 0x76, 0x3d, 0x30]);
   assert.equal(decode(bytes(0x7f, 1, 2)), null);
   const shortName = [0x80, 1, 0, 0, 0, 1, 7, 8, 4, 3, 3, 9, 65];

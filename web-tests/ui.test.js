@@ -6,6 +6,7 @@ import { Touch, penOf } from '../web/touch.js';
 import { Files } from '../web/files.js';
 import { joiner, split, stunServer } from '../web/direct.js';
 import { CHOICES, DEFAULTS, symbols } from '../web/shortcuts.js';
+import { Details, lines, pairOf } from '../web/stats.js';
 import { Keyboard } from '../web/keyboard.js';
 import { codecString } from '../web/video.js';
 
@@ -72,6 +73,29 @@ test('messages in chunks for the direct connection', () => {
   for (const m of messages) split(m).forEach(join);
   assert.deepEqual(got, messages);
   assert.deepEqual(split(messages[2]).map((c) => [c[0], c.length]), [[0, 16385], [1, 2]]);
+});
+
+test('graph lines have a gap where there are no samples', () => {
+  const samples = [0, 1000, 30000, 31000].map((time) => ({ time, fps: 30, delay: time ? 5 : null }));
+  assert.deepEqual(lines(samples, 'fps', 60000, 60).map((l) => l.map(([x]) => Math.round(x * 60))), [[0, 1], [30, 31]]);
+  assert.equal(lines(samples, 'fps', 60000, 60)[0][0][1], 0.5);
+  assert.equal(lines(samples, 'delay', 60000, 60)[0].length, 1);
+  const history = Object.assign(Object.create(Details.prototype), { samples: [] });
+  for (let time = 0; time <= 90000; time += 1000) history.add({ time });
+  assert.equal(history.samples[0].time, 30000);
+});
+
+test('addresses of the direct connection', () => {
+  const report = new Map(
+    [
+      { id: 'T', type: 'transport', selectedCandidatePairId: 'P' },
+      { id: 'P', type: 'candidate-pair', localCandidateId: 'L', remoteCandidateId: 'R' },
+      { id: 'L', type: 'local-candidate', candidateType: 'srflx', networkType: 'wifi' },
+      { id: 'R', type: 'remote-candidate', candidateType: 'host', address: 'fd00::1', port: 5 },
+    ].map((s) => [s.id, s]),
+  );
+  assert.deepEqual(pairOf(report), { here: 'public', mac: 'local', macAddress: '[fd00::1]:5', network: 'wifi' });
+  assert.equal(pairOf(new Map()), null);
 });
 
 test('STUN server from the text of the user', () => {
@@ -536,7 +560,7 @@ test('codec strings', () => {
 });
 
 test('files, element ids and CSP rules', () => {
-  const expected = 'app.js apps.js audio.js crypto.js direct.js files.js hdr.js icon.png index.html input.js keyboard.js manifest.json proto.js qr.wasm scan.js screens.js shortcuts.js style.css touch.js video.js';
+  const expected = 'app.js apps.js audio.js crypto.js direct.js files.js hdr.js icon.png index.html input.js keyboard.js manifest.json proto.js qr.wasm scan.js screens.js shortcuts.js stats.js style.css touch.js video.js';
   assert.equal(readdirSync(new URL('../web/', import.meta.url)).sort().join(' '), expected);
   const html = read('index.html');
   for (const [, id] of read('app.js').matchAll(/\$\('([\w-]+)'\)/g)) assert.ok(html.includes(`id="${id}"`), id);

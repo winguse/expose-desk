@@ -41,6 +41,7 @@ files! {
     "/" "index.html" "text/html; charset=utf-8",
     "/style.css" "style.css" "text/css; charset=utf-8",
     "/app.js" "app.js" "text/javascript; charset=utf-8",
+    "/stats.js" "stats.js" "text/javascript; charset=utf-8",
     "/direct.js" "direct.js" "text/javascript; charset=utf-8",
     "/keyboard.js" "keyboard.js" "text/javascript; charset=utf-8",
     "/proto.js" "proto.js" "text/javascript; charset=utf-8",

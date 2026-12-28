@@ -108,6 +108,10 @@ export class Direct {
     }
   }
 
+  report() {
+    return this.#pc?.getStats();
+  }
+
   get buffered() {
     return this.#main.bufferedAmount;
   }
