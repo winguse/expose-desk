@@ -109,32 +109,40 @@ export class Input {
   #pressed = new Map();
   #buttons = new Set();
   #move = null;
+  #moveTo; // sends #move
   #scroll = [0, 0];
   #raf = 0;
   #pasteTimer = 0;
   #caps; // undefined until the first event
   #sentCaps;
+  #win = globalThis; // the window of the stage
 
-  /** `handlers`: `busy()`, `paste(text)` (false if it cannot send), `sticky()` */
+  /**
+   * `handlers`: `busy()`, `paste(text)` (false if it cannot send), `sticky()`, and `over(e, win)`: if a drag is
+   * over a different window, the `[point, send]` of that window.
+   */
   constructor(send, handlers) {
     this.#send = send;
     this.#handlers = handlers;
   }
 
-  attach(stage, sink, view) {
+  /** `win`: the window of `stage`. */
+  attach(stage, sink, view, win = window) {
+    const { document } = win;
+    this.#win = win;
     this.sink = sink;
     const at = (e) => {
       const r = stage.getBoundingClientRect();
-      return view.fraction(e.clientX - r.left, e.clientY - r.top);
+      return this.#handlers.over?.(e, win) ?? [view.fraction(e.clientX - r.left, e.clientY - r.top)];
     };
     stage.addEventListener('pointerdown', (e) => e.pointerType !== 'touch' && stage.setPointerCapture(e.pointerId));
-    stage.addEventListener('pointermove', (e) => e.pointerType !== 'touch' && this.move(at(e)));
+    stage.addEventListener('pointermove', (e) => e.pointerType !== 'touch' && this.move(...at(e)));
     stage.addEventListener('mousedown', (e) => {
       e.preventDefault();
       sink.focus({ preventScroll: true });
-      this.button(e.button, true, e.detail, at(e));
+      this.button(e.button, true, e.detail, ...at(e));
     });
-    stage.addEventListener('mouseup', (e) => this.button(e.button, false, e.detail, at(e)));
+    stage.addEventListener('mouseup', (e) => this.button(e.button, false, e.detail, ...at(e)));
     stage.addEventListener('contextmenu', (e) => e.preventDefault());
     stage.addEventListener(
       'wheel',
@@ -145,9 +153,9 @@ export class Input {
       { passive: false },
     );
 
-    addEventListener('keydown', (e) => this.keydown(e));
-    addEventListener('keyup', (e) => this.keyup(e));
-    addEventListener('blur', () => this.release());
+    win.addEventListener('keydown', (e) => this.keydown(e));
+    win.addEventListener('keyup', (e) => this.keyup(e));
+    win.addEventListener('blur', () => this.release());
     document.addEventListener('visibilitychange', () => document.hidden && this.release());
 
     this.#clearSink();
@@ -164,12 +172,13 @@ export class Input {
     });
     // The browser gives the Caps Lock state only in events. Autofill events do not have it.
     for (const type of ['keydown', 'keyup', 'pointermove', 'pointerdown']) {
-      addEventListener(type, (e) => e.getModifierState && this.capsLock(e.getModifierState('CapsLock')), true);
+      win.addEventListener(type, (e) => e.getModifierState && this.capsLock(e.getModifierState('CapsLock')), true);
     }
   }
 
-  move(point) {
+  move(point, send = this.#send) {
     this.#move = toRemote(point);
+    this.#moveTo = send;
     this.#schedule();
   }
 
@@ -179,13 +188,13 @@ export class Input {
     this.#schedule();
   }
 
-  button(button, down, clicks, point) {
+  button(button, down, clicks, point, send = this.#send) {
     if (button > 2 || this.#buttons.has(button) === down) return;
     if (down) this.#buttons.add(button);
     else this.#buttons.delete(button);
     this.#move = null; // the button message has the position
     this.#flush();
-    this.#send('PointerButton', { button, down, clicks: clamp(clicks, 1, 255), ...toRemote(point) });
+    send('PointerButton', { button, down, clicks: clamp(clicks, 1, 255), ...toRemote(point) });
   }
 
   #schedule() {
@@ -198,7 +207,7 @@ export class Input {
   }
 
   #flush() {
-    if (this.#move) this.#send('PointerMove', this.#move);
+    if (this.#move) this.#moveTo('PointerMove', this.#move);
     this.#move = null;
     const [dx, dy] = this.#scroll.map((v) => clamp(Math.trunc(v), -32768, 32767));
     if (!dx && !dy) return;
@@ -216,7 +225,7 @@ export class Input {
 
   /** False for events of the toolbar and the login form. */
   #mine(e) {
-    return this.on && (e.target === document.body || e.target === this.sink);
+    return this.on && (e.target === this.#win.document.body || e.target === this.sink);
   }
 
   /** Sends the state if the Mac does not have it. */

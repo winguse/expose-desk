@@ -7,7 +7,8 @@ import { Audio, audioSupported } from './audio.js';
 import { Input, View, fitSize } from './input.js';
 import { Touch } from './touch.js';
 import { Files } from './files.js';
-import { Apps } from './apps.js';
+import { Apps, DOUBLE_TAP } from './apps.js';
+import { Screens, hasMoreScreens } from './screens.js';
 import { Scanner, secretIn } from './scan.js';
 
 const $ = (id) => document.getElementById(id);
@@ -30,6 +31,7 @@ let displays = [];
 let audioOn = false;
 let fitted = false; // the user wants a Mac display with the shape of this screen
 let fitSource = 0; // the display that it replaces
+let fitAll = false; // it replaces all displays
 
 const ready = () => !!current?.session?.ready;
 const send = (type, values) => ready() && current.session.send(encode(type, values));
@@ -126,6 +128,8 @@ function stop(c) {
   video.reset();
   files.reset();
   apps.reset();
+  if (retryTimer) screens.pause();
+  else screens.close();
   toggleKeys(false);
   toggleMenu(false);
   showPrivacy(false); // the Mac sends the state again if it is on
@@ -229,6 +233,8 @@ function receive(msg) {
     case 'VideoFrame':
       stats.frames++;
       return video.receive(msg);
+    case 'ExtraVideo':
+      return screens.receive(msg);
     case 'AudioFrame':
       return audio.receive(msg);
     case 'VideoConfig':
@@ -252,6 +258,7 @@ function receive(msg) {
         display = fit?.id ?? (has(fitSource) ? fitSource : 0);
         requestStream();
       }
+      screens.displays(displays);
       return showDisplays();
     }
     case 'Password': // the secret was a one-time code
@@ -323,13 +330,15 @@ async function stayAwake() {
 }
 document.addEventListener('visibilitychange', () => !document.hidden && ready() && stayAwake());
 
+function streamValues() {
+  const [max_kbps, limit] = $('quality').value.split(' ').map(Number);
+  return { max_kbps, limit, fps: Number($('fps').value), codecs: hdrScreen.matches ? codecs : codecs & ~HDR };
+}
 function requestStream() {
-  const [kbps, limit] = $('quality').value.split(' ').map(Number);
+  const { limit, ...values } = streamValues();
   // The same limit for both sides, so a phone can rotate without a new stream.
   const side = limit || Math.min(65535, Math.round(Math.max(screen.width, screen.height) * devicePixelRatio));
-  const fps = Number($('fps').value);
-  const usable = hdrScreen.matches ? codecs : codecs & ~HDR;
-  send('StreamRequest', { display, max_w: side, max_h: side, fps, codecs: usable, max_kbps: kbps, audio: audioOn });
+  send('StreamRequest', { ...values, display, max_w: side, max_h: side, audio: audioOn });
 }
 
 function toast(text, ms = 5000) {
@@ -395,7 +404,7 @@ const audio = new Audio(() => {
   setAudio(false);
 });
 
-const input = new Input(send, { busy: () => buffered() > 64 << 10, paste: toMac, sticky: showSticky });
+const input = new Input(send, { over: (e, win) => screens.over(e, win), busy: () => buffered() > 64 << 10, paste: toMac, sticky: showSticky });
 input.attach($('stage'), $('sink'), view);
 // The same directions as on a Mac trackpad: the picture moves with the fingers.
 const SWIPES = {
@@ -475,7 +484,9 @@ async function copyWaiting() {
   const text = waiting;
   if (text === null) return;
   try {
-    await navigator.clipboard.writeText(text);
+    // Only the window with the focus can do it.
+    const { clipboard } = (screens.all.find((e) => e.win.document.hasFocus())?.win ?? window).navigator;
+    await clipboard.writeText(text);
     if (waiting === text) waiting = null;
   } catch {
     // Not permitted now. The next user action tries again.
@@ -588,10 +599,14 @@ $('next-display').addEventListener('click', () => stepDisplay(1));
 /** Shows the display with the active window. */
 function followTo(id) {
   const next = displays.find((d) => d.id === id);
-  if (next && id !== (display || shown)) goTo(next);
+  if (next && id !== (display || shown) && !screens.has(id)) goTo(next);
 }
-$('quality').addEventListener('change', requestStream);
-$('fps').addEventListener('change', requestStream);
+for (const id of ['quality', 'fps']) {
+  $(id).addEventListener('change', () => {
+    requestStream();
+    screens.restart();
+  });
+}
 // The user moved the page to a different screen.
 hdrScreen.addEventListener('change', () => codecs & HDR && requestStream());
 
@@ -623,6 +638,7 @@ function showCursor() {
       : { width: '', height: '', left: '', top: '', backgroundImage: '' },
   );
   $('stage').style.cursor = image ? `image-set(url("${url}") 2x) ${x} ${y}, auto` : '';
+  for (const e of screens.all) e.stage.style.cursor = $('stage').style.cursor;
 }
 for (const type of ['pointerdown', 'pointermove']) {
   $('stage').addEventListener(type, (e) => {
@@ -634,16 +650,69 @@ for (const type of ['pointerdown', 'pointermove']) {
 $('privacy').addEventListener('click', () => send('SetPrivacy', { on: !privacy }));
 
 const showsFit = () => displays.some((d) => d.fit && d.id === shown);
+const macSize = (size) => fitSize(size, Number($('fit-zoom').value) / 100);
 function sendFit() {
-  const [w, h] = fitted ? fitSize(view.full, Number($('fit-zoom').value) / 100) : [0, 0];
-  send('FitDisplay', { display: fitSource, w, h, fps: Number($('fps').value) });
+  const [w, h] = fitted ? macSize(view.full) : [0, 0];
+  send('FitDisplay', { display: fitSource, w, h, fps: Number($('fps').value), all: fitAll });
 }
-$('fit').addEventListener('click', () => {
-  fitted = !showsFit();
-  if (fitted) fitSource = shown;
+/** `all`: the Mac has only this one display. */
+function toggleFit(all) {
+  const shows = showsFit();
+  fitted = !shows || (all && !fitAll);
+  fitAll = fitted && all;
+  if (fitted && !shows) fitSource = shown;
+  if (!fitted) screens.close();
   toggleKeys(false);
-  toast(fitted ? 'Fitting this display to your screen…' : 'Restoring the display…');
+  toast(!fitted ? 'Restoring the display…' : all ? 'Fitting all displays to your screen…' : 'Fitting this display to your screen…');
   sendFit();
+}
+// The other screens of this device, each with its own Mac display.
+const screens = new Screens(send, { stage: $('stage'), view }, {
+  size: macSize,
+  stream: streamValues,
+  swap: () => input.swap,
+  busy: () => buffered() > 64 << 10,
+  paste: toMac,
+  closed: () => toast('One display is closed'),
+});
+/** Full screen on all screens. The Mac gets one display for each. */
+async function fitScreens() {
+  let details;
+  try {
+    details = await getScreenDetails();
+  } catch {
+    toast('Without the permission for window management, only one screen is possible.', 8000);
+    return toggleFit(true);
+  }
+  // The question for the permission can use up the click.
+  if (!navigator.userActivation.isActive) return toast('Double-click “Fit screen” again to use all screens.', 8000);
+  // In this order, and with `screen`: only then Chrome permits both with one click.
+  const { currentScreen } = details;
+  if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ screen: currentScreen }).catch(() => {});
+  screens.open(details);
+  await new Promise((done) => setTimeout(done, 600)); // after the page has its new size
+  if (!screens.all.length) return; // closed again
+  if (showsFit() && fitAll) screens.displays(displays);
+  else toggleFit(true);
+  // After the message of toggleFit, which it replaces.
+  if (screens.missing.length) {
+    // A page cannot open the settings or change them.
+    toast(
+      `The browser opens only one window for each click. To open all at once: go to chrome://settings/content/popups, add ${location.origin} to the allowed sites, then reload this page. For now, click the new window to open the next one.`,
+      25000,
+    );
+  }
+}
+let fitTap = 0; // the timer of a tap that can become a double tap
+$('fit').addEventListener('click', () => {
+  const double = fitTap;
+  clearTimeout(fitTap);
+  fitTap = 0;
+  if (double) return hasMoreScreens() && (screens.missing.length || !(showsFit() && fitAll)) ? fitScreens() : toggleFit(true);
+  fitTap = setTimeout(() => {
+    fitTap = 0;
+    toggleFit(false);
+  }, DOUBLE_TAP);
 });
 function refit() {
   if (!fitted) return;
@@ -677,7 +746,8 @@ function setAudio(on) {
 $('audio').addEventListener('click', () => setAudio(!audioOn));
 $('audio').hidden = !audioSupported();
 
-$('fullscreen').hidden = !document.fullscreenEnabled;
+// A home screen app on a phone already has the full screen.
+$('fullscreen').hidden = !document.fullscreenEnabled || (coarse && matchMedia('(display-mode: standalone)').matches);
 $('fullscreen').addEventListener('click', () => {
   if (document.fullscreenElement) document.exitFullscreen();
   else document.documentElement.requestFullscreen().catch(() => {});
@@ -797,6 +867,7 @@ for (const el of document.querySelectorAll('[data-save]')) {
   if (saved !== null) el[field] = field === 'checked' ? saved === 'true' : saved;
   const apply = () => {
     input.swap = $('swap').checked;
+    for (const e of screens.all) e.input.swap = input.swap;
     touch.trackpad = $('trackpad').checked;
     touch.scrollSpeed = Number($('scroll-speed').value);
   };

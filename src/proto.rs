@@ -113,6 +113,7 @@ pub enum ViewerMsg {
         w: u16,
         h: u16,
         fps: u8,
+        all: bool,
     },
     VirtualDisplayRemove {
         display: u32,
@@ -128,6 +129,13 @@ pub enum ViewerMsg {
     FillWindows {
         on: bool,
     },
+    /// A stream or pointer message for an extra display. `display` = 0 in StreamRequest stops its stream.
+    Extra {
+        stream: u8,
+        message: Box<ViewerMsg>,
+    },
+    /// The id and the origin in points of virtual displays. The main display is at 0, 0.
+    ArrangeDisplays(Vec<(u32, i32, i32)>),
     /// The viewer made a one-time code.
     AddCode(String),
     Common(Common),
@@ -135,6 +143,11 @@ pub enum ViewerMsg {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum HostMsg {
+    /// VideoConfig or VideoFrame of an extra display.
+    Extra {
+        stream: u8,
+        message: Box<HostMsg>,
+    },
     /// After a login with a one-time code.
     Password {
         text: String,
@@ -215,6 +228,9 @@ impl<'a> Reader<'a> {
     fn u32(&mut self) -> Option<u32> {
         self.bytes().map(u32::from_be_bytes)
     }
+    fn i32(&mut self) -> Option<i32> {
+        self.bytes().map(i32::from_be_bytes)
+    }
     fn u64(&mut self) -> Option<u64> {
         self.bytes().map(u64::from_be_bytes)
     }
@@ -231,7 +247,7 @@ impl<'a> Reader<'a> {
 pub fn decode_viewer(msg: &[u8]) -> Result<Option<ViewerMsg>, ()> {
     let mut r = Reader(msg);
     let kind = r.u8().ok_or(())?;
-    if !matches!(kind, 0x10..=0x12 | 0x20..=0x25 | 0x30 | 0x40..=0x44 | 0x46 | 0x50..=0x57 | 0x60 | 0x61)
+    if !matches!(kind, 0x10..=0x13 | 0x20..=0x25 | 0x30 | 0x40..=0x44 | 0x46 | 0x50..=0x58 | 0x60 | 0x61)
     {
         return Ok(None);
     }
@@ -260,6 +276,12 @@ fn decode_known(kind: u8, r: &mut Reader) -> Option<ViewerMsg> {
             decode_queue: r.u8()?,
         },
         0x12 => KeyframeRequest,
+        // Not 0x13 again, so the depth is limited.
+        0x13 if matches!(r.0.get(1), Some(0x10..=0x12 | 0x20 | 0x21)) => {
+            let (stream, kind) = (r.u8()?, r.u8()?);
+            let message = Box::new(decode_known(kind, r)?);
+            Extra { stream, message }
+        }
         0x20 => PointerMove {
             x: r.u16()?,
             y: r.u16()?,
@@ -294,11 +316,19 @@ fn decode_known(kind: u8, r: &mut Reader) -> Option<ViewerMsg> {
             w: r.u16()?,
             h: r.u16()?,
             fps: r.u8()?,
+            all: r.bool()?,
         },
         0x51 => VirtualDisplayRemove { display: r.u32()? },
         0x54 => WatchWindows { mode: r.u8()? },
         0x55 => ActivateWindow { window: r.u32()? },
         // 128 bits as base64url. A short code would be weak.
+        0x58 => {
+            let mut list = Vec::new();
+            while !r.0.is_empty() {
+                list.push((r.u32()?, r.i32()?, r.i32()?));
+            }
+            ArrangeDisplays(list)
+        }
         0x57 => FillWindows { on: r.bool()? },
         0x56 if r.0.len() == 22 => AddCode(r.text()?),
         0x30 if r.0.len() <= MAX_CLIPBOARD => Common(self::Common::Clipboard(r.text()?)),
@@ -344,6 +374,7 @@ fn put_short(out: &mut Vec<u8>, text: &str) {
 impl HostMsg {
     pub fn encode(&self) -> Vec<u8> {
         match self {
+            HostMsg::Extra { stream, message } => put!(0x8B, [*stream], message.encode()),
             HostMsg::Displays(list) => {
                 let mut out = vec![0x80, list.len() as u8];
                 for d in list {
@@ -456,6 +487,47 @@ mod tests {
                 y: 0xffff
             }))
         );
+    }
+
+    #[test]
+    fn decodes_the_arrangement() {
+        let mut message = vec![0x58, 0, 0, 0, 7, 0xff, 0xff, 0xff, 0xfe, 0, 0, 0, 3];
+        let list = vec![(7, -2, 3)];
+        assert_eq!(
+            decode_viewer(&message),
+            Ok(Some(ViewerMsg::ArrangeDisplays(list)))
+        );
+        message.push(0);
+        assert_eq!(decode_viewer(&message), Err(()));
+    }
+
+    #[test]
+    fn extra_display_messages() {
+        let message = Box::new(ViewerMsg::KeyframeRequest);
+        assert_eq!(
+            decode_viewer(&[0x13, 2, 0x12]),
+            Ok(Some(ViewerMsg::Extra { stream: 2, message }))
+        );
+        // Not in itself, and only for video and pointer.
+        for bad in [
+            &[0x13][..],
+            &[0x13, 2, 0x13, 2, 0x12],
+            &[0x13, 2, 0x25],
+            &[0x13, 2, 0x12, 0],
+        ] {
+            assert_eq!(decode_viewer(bad), Err(()));
+        }
+        let config = HostMsg::VideoConfig {
+            codec: 1,
+            display: 2,
+            w: 3,
+            h: 4,
+            fps: 5,
+            description: vec![6],
+        };
+        let expected = [&[0x8B, 2][..], &config.encode()].concat();
+        let message = Box::new(config);
+        assert_eq!(HostMsg::Extra { stream: 2, message }.encode(), expected);
     }
 
     #[test]

@@ -51,6 +51,7 @@ files! {
     "/files.js" "files.js" "text/javascript; charset=utf-8",
     "/scan.js" "scan.js" "text/javascript; charset=utf-8",
     "/apps.js" "apps.js" "text/javascript; charset=utf-8",
+    "/screens.js" "screens.js" "text/javascript; charset=utf-8",
     "/qr.wasm" "qr.wasm" "application/wasm",
 }
 

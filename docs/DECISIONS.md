@@ -24,7 +24,7 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 18 | *(technical)* Only H.264 uses VideoToolbox low latency mode | It made 4K HEVC slower (19 ms, not 9 ms) and dropped a frame. |
 | 19 | *(technical)* Audio is Opus only | AudioToolbox encodes it, so AAC is not necessary in the host. |
 | 20 | Touch devices start in trackpad mode | Owner request. The setting can turn it off. |
-| 21 | *(technical)* "Fit screen" mirrors only the display that the viewer shows, to one virtual display with the shape of the viewer's screen | A normal virtual display is an empty desktop. With mirroring, the windows of the user are on it. Owner decision: the other displays do not change. |
+| 21 | *(technical)* "Fit screen" mirrors only the display that the viewer shows, to one virtual display with the shape of the viewer's screen | A normal virtual display is an empty desktop. With mirroring, the windows of the user are on it. Owner decision: the other displays do not change, except after a double tap (decision 43). |
 | 22 | *(technical)* The viewer draws a small dot at the pointer position while a finger moves it | The pointer in the video is late by the network delay. |
 | 23 | The privacy screen stays on after a disconnect | Owner decision. The Mac stays protected and available. |
 | 24 | *(technical)* The privacy screen lets only marked events pass | The input of the viewer goes through the same event path as the real keyboard. |
@@ -46,6 +46,9 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 40 | Picture in picture is a normal video window that only shows the picture | Owner request. It also works while the tab is hidden. Browsers give a small window that accepts input only on desktop Chrome. |
 | 41 | In a home screen app on iOS, picture in picture opens Safari with a one-time code in the link | Owner request. The viewer makes the code, because iOS can block a link that opens later than the tap. Tested on an iPhone: a `_blank` link and `window.open` do not work, only Safari does. The user must tap one time in Safari, because a browser starts picture in picture only after a tap. |
 | 42 | The active window fills the shown display. A menu button changes this. It is on by default if the main pointer of the device is a finger. | Owner request, and the owner selected this and not macOS full screen or a zoom in the viewer. The windows get their old size after the session. |
+| 43 | A double tap on "Fit screen" makes all displays of the Mac mirror the fitted display | Owner request: the Mac has only one display, with the shape of the viewer's screen. *(technical)* Mirroring and not turning the displays off: it uses a public function, and macOS moves all windows to the one desktop. |
+| 44 | A home screen app on a touch device has no full screen button | Owner request. It already has the full screen. |
+| 45 | With more than one screen on the viewer, a double tap on "Fit screen" gives the Mac one display for each screen | Owner request, prototype. *(technical)* Only browsers with the Window Management API (desktop Chrome and Edge). All displays mirror the fitted one, and each other one is a virtual display. All streams use the same connection. |
 
 ## Known risks
 

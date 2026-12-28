@@ -48,6 +48,7 @@ Plaintext = `type u8` + body.
 | `0x10` | StreamRequest | `display u32` (0 = main), `max_w u16`, `max_h u16`, `fps u8`, `codecs u8`, `max_kbps u32`, `audio u8` |
 | `0x11` | FrameAck | `frame u32`, `decode_queue u8` |
 | `0x12` | KeyframeRequest | empty |
+| `0x13` | Extra | `stream u8`, then one StreamRequest, FrameAck, KeyframeRequest, PointerMove or PointerButton for an extra display |
 | `0x20` | PointerMove | `x u16`, `y u16` |
 | `0x21` | PointerButton | `button u8` (0 left, 1 middle, 2 right), `down u8`, `clicks u8`, `x u16`, `y u16` |
 | `0x22` | Scroll | `dx i16`, `dy i16`, in pixels, same sign as DOM `deltaX` and `deltaY` |
@@ -62,13 +63,16 @@ Plaintext = `type u8` + body.
 | `0x55` | ActivateWindow | `window u32`. Brings one window to the front. The host answers with `ActiveDisplay`, or with a Notice. |
 | `0x56` | AddCode | text, 22 characters: a one-time code that the viewer made (128 random bits, base64url). Another browser can log in with it one time in the next 30 s, as with a QR code. |
 | `0x57` | FillWindows | `on u8`. While it is on, the host makes the active window as large as the streamed display. |
-| `0x52` | FitDisplay | `display u32`, `w u16`, `h u16`, `fps u8`. `w` = 0 removes it. |
+| `0x58` | ArrangeDisplays | for each display: `id u32`, `x i32`, `y i32` |
+| `0x52` | FitDisplay | `display u32`, `w u16`, `h u16`, `fps u8`, `all u8`. `w` = 0 removes it. |
 
 - `x` and `y`: 0 to 65535 across the streamed display.
 - Caps Lock: send the state after login, after each change, and after ReleaseAll.
 - Mac browsers do not report `keyup` for a key that is released while Command is down. The viewer sends these releases itself when Command goes up.
 - VirtualDisplayAdd: `w` and `h` are points. With `hidpi` = 1, the display has 2 × 2 pixels for each point.
-- FitDisplay: makes one HiDPI virtual display of `w` × `h` points (320 to 4096), or changes its size. Only `display` mirrors it, so it shows the windows of that display. The other displays do not change, but macOS can move them to close a gap. If there is one already and `display` is a different display of the list, the host restores the old one first. If `display` is not in the list, the host keeps the current one, or uses the main display. When the session ends, the host removes all virtual displays and restores the arrangement and resolution of the others. It does this immediately if the viewer closes the WebSocket or the user of the Mac disconnects it, and after 30 s if the connection was lost, so that the viewer can connect again. The viewer sends FitDisplay after each login, with `w` = 0 if it does not want one. `Displays` does not contain displays that mirror another one.
+- FitDisplay: makes one HiDPI virtual display of `w` × `h` points (320 to 4096), or changes its size. Only `display` mirrors it, so it shows the windows of that display. The other displays do not change, but macOS can move them to close a gap. With `all` = 1, all displays mirror it, so the Mac has one desktop with all windows. If `all` changes, the host restores the old arrangement first. If there is one already and `display` is a different display of the list, the host restores the old one first. If `display` is not in the list, the host keeps the current one, or uses the main display. When the session ends, the host removes all virtual displays and restores the arrangement and resolution of the others. It does this immediately if the viewer closes the WebSocket or the user of the Mac disconnects it, and after 30 s if the connection was lost, so that the viewer can connect again. The viewer sends FitDisplay after each login, with `w` = 0 if it does not want one. `Displays` does not contain displays that mirror another one.
+- Extra: a prototype. The viewer selects the number `stream`. StreamRequest starts one more video stream without audio, and `display` = 0 stops it. At most 5 extra streams. All streams have separate frame numbers and rate control, and share `max_kbps` of the first one equally. Keys, text and scrolling have no display, so they use the normal messages.
+- ArrangeDisplays: moves displays that VirtualDisplayAdd made, and ignores others. `x` and `y` are points from the top left corner of the main display.
 - FillWindows: the window gets the display without the menu bar and the Dock, one time for each window and each size of the display. It does not change dialogs, windows with a fixed size, windows in macOS full screen and the window of expose-desk. With `on` = 0, the host gives the windows their old frames, but keeps them inside a fitted display. When the session ends, it does the same, with the same delay as for FitDisplay. The viewer sends FillWindows after each login, after FitDisplay.
 - `codecs` bits: 1 = H.264, 2 = HEVC 8-bit, 4 = HEVC 10-bit HDR. The host uses the highest bit that it supports, and HDR only if the display supports it and macOS is 15 or later. H.264 is always the fallback. The viewer sends bit 4 only if its screen supports HDR.
 - HDR video: Display P3 with the PQ curve and the BT.709 matrix, video range. 100 nits is SDR white. The colour tags in the stream say sRGB, so that the decoder of the browser does not change the values.
@@ -88,6 +92,7 @@ Plaintext = `type u8` + body.
 | `0x88` | AppIcon | `app u32`, `name_len u8`, `name`, then a PNG image. Sent one time for each app, before the first `Windows` that contains it. |
 | `0x89` | ActiveDisplay | `display u32`. Sent when a different window becomes active and it is not on the streamed display. The viewer then changes to this display. |
 | `0x8A` | Cursor | `w u16`, `h u16`, `x u16`, `y u16`, then a PNG image with 2 × 2 pixels for each point. Size and hot spot of the Mac pointer, in points. Sent after each change while the privacy screen is on. |
+| `0x8B` | ExtraVideo | `stream u8`, then one VideoConfig or VideoFrame of an extra display |
 | `0x8F` | Notice | `code u8`, then text to show. Codes: 1 information, 2 error, 3 permission missing. |
 
 - After login, the host sends one Notice with code 3 for each missing permission (Screen Recording, Accessibility).

@@ -33,7 +33,8 @@ One person or agent does the integration, and owns `Cargo.toml`, `src/lib.rs`, `
 - Two pointers: the video contains the Mac pointer, and a mouse user also sees the local one.
 - A static screen must become sharp in about one second after fast motion.
 - Android: a word possibly reaches the Mac only when it is complete.
-- Fit screen: mirroring, phone rotation, and restore after disconnect. The automatic test `fits_one_display_and_restores` is ignored, because it changes the real displays.
+- Fit screen: mirroring of one display and of all displays (double tap), phone rotation, and restore after disconnect. The automatic test `fits_one_display_and_restores` is ignored, because it changes the real displays.
+- Extra displays (prototype): full screen on all screens in Chrome, input in all windows, reconnect, restore. Drag of a Mac window between screens, and the arrangement of the displays.
 - Privacy screen: cover, block of local input, Esc for 3 seconds with a countdown, backlight, external displays in standby, state after disconnect. Only the event rules have automatic tests.
 - App strip: Cmd+Tab from the keyboard of the viewer. In full screen the page asks the browser for all keys, but if a Mac browser gets Cmd+Tab is not known. Option+Tab always works.
 - Three-finger gestures: iOS also uses three fingers for undo and copy in text fields. Test it on an iPhone with the keyboard open.

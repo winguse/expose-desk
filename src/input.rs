@@ -35,8 +35,9 @@ impl Input {
         }
     }
 
-    pub fn set_display(&mut self, display: u32) {
-        self.display = display;
+    /// Returns the old one.
+    pub fn set_display(&mut self, display: u32) -> u32 {
+        std::mem::replace(&mut self.display, display)
     }
 
     /// Handles the `0x20` to `0x25` messages. Ignores others.

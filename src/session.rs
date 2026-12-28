@@ -16,10 +16,11 @@ use crate::{
 };
 use futures_util::{stream::FuturesUnordered, SinkExt, StreamExt};
 use std::{
-    collections::VecDeque,
-    future::pending,
+    collections::{BTreeMap, VecDeque},
+    future::{pending, poll_fn},
     pin::pin,
     sync::{atomic::Ordering::Relaxed, Arc},
+    task::Poll,
     time::Duration,
 };
 use tokio::{
@@ -52,6 +53,8 @@ const CLOSE_LEFT: u16 = 1001;
 const CLOSE_TRY_LATER: u16 = 1013;
 
 const MEDIA_QUEUE: usize = 32;
+/// Video streams besides the first one.
+const MAX_EXTRAS: usize = 5;
 const FILE_QUEUE: usize = 2;
 /// Stop reading from the viewer above this, so that it cannot fill the memory.
 const MAX_CONTROL_QUEUE: usize = 64;
@@ -429,6 +432,7 @@ async fn exchange(
                 sending = false;
             }
             Some(message) = desktop.media.recv() => desktop.media_message(message),
+            (stream, message) = next_extra(&mut desktop.extras) => desktop.extra_message(stream, message),
             record = receive(&mut ws_rx), if desktop.out.control.len() < MAX_CONTROL_QUEUE => {
                 last_message = Instant::now();
                 let message = match record {
@@ -458,6 +462,28 @@ async fn exchange(
     }
 }
 
+/// The stream of an extra display.
+struct Extra {
+    display: u32,
+    stream: Stream,
+    media: mpsc::Receiver<HostMsg>,
+    gate: Arc<Gate>,
+    rate: Rate,
+}
+
+/// The next message of any extra stream. Waits forever if there is none.
+async fn next_extra(extras: &mut BTreeMap<u8, Extra>) -> (u8, HostMsg) {
+    poll_fn(|cx| {
+        for (&stream, extra) in extras.iter_mut() {
+            if let Poll::Ready(Some(message)) = extra.media.poll_recv(cx) {
+                return Poll::Ready((stream, message));
+            }
+        }
+        Poll::Pending
+    })
+    .await
+}
+
 struct Desktop<'a> {
     settings: &'a Settings,
     out: Outbox,
@@ -465,6 +491,10 @@ struct Desktop<'a> {
     gate: Arc<Gate>,
     media: mpsc::Receiver<HostMsg>,
     stream: Option<Stream>,
+    /// What the viewer permits for all streams together.
+    max_kbps: u32,
+    /// By the number that the viewer selected.
+    extras: BTreeMap<u8, Extra>,
     /// While the viewer plays the sound.
     mute: Option<Mute>,
     input: Option<Input>,
@@ -499,6 +529,8 @@ impl Desktop<'_> {
             gate: Arc::default(),
             media: mpsc::channel(1).1,
             stream: None,
+            max_kbps: settings.max_kbps,
+            extras: BTreeMap::new(),
             mute: None,
             input: None,
             files: Files::new(files.clone()),
@@ -568,11 +600,100 @@ impl Desktop<'_> {
                 stream.set_kbps(kbps);
             }
         }
+        for extra in self.extras.values_mut() {
+            let skipped = extra.gate.skipped.swap(0, Relaxed) > 0;
+            if let Some(kbps) = extra.rate.adjust(skipped) {
+                extra.stream.set_kbps(kbps);
+            }
+        }
     }
 
     fn update_gate(&self) {
-        let closed = !self.rate.is_idle() && (!self.rate.has_room() || self.rate.decoder_is_slow());
-        self.gate.closed.store(closed, Relaxed);
+        self.gate.closed.store(self.rate.is_full(), Relaxed);
+    }
+
+    fn extra_message(&mut self, stream: u8, mut message: HostMsg) {
+        let Some(extra) = self.extras.get_mut(&stream) else {
+            return;
+        };
+        match &mut message {
+            HostMsg::VideoFrame { frame, data, .. } => {
+                *frame = extra.rate.sent_frame(data.len(), Instant::now());
+                extra.gate.closed.store(extra.rate.is_full(), Relaxed);
+            }
+            HostMsg::VideoConfig { .. } => {}
+            _ => return self.send(message),
+        }
+        let message = Box::new(message);
+        self.out.media(HostMsg::Extra { stream, message });
+    }
+
+    fn handle_extra(&mut self, stream: u8, message: ViewerMsg) {
+        if let ViewerMsg::StreamRequest(request) = message {
+            return self.start_extra(stream, request);
+        }
+        let Some(extra) = self.extras.get_mut(&stream) else {
+            return;
+        };
+        match message {
+            ViewerMsg::FrameAck {
+                frame,
+                decode_queue,
+            } => {
+                extra.rate.acked_frame(frame, decode_queue, Instant::now());
+                extra.gate.closed.store(extra.rate.is_full(), Relaxed);
+            }
+            ViewerMsg::KeyframeRequest => extra.stream.request_keyframe(),
+            pointer => {
+                if let Some(input) = &mut self.input {
+                    let first = input.set_display(extra.display);
+                    input.handle(&pointer);
+                    input.set_display(first);
+                }
+            }
+        }
+    }
+
+    fn start_extra(&mut self, stream: u8, mut request: StreamRequest) {
+        // Keeps the frame number, so an old FrameAck cannot match a new frame.
+        let old = self.extras.remove(&stream).map(|e| e.rate);
+        self.out
+            .video
+            .retain(|m| !matches!(m, HostMsg::Extra { stream: s, .. } if *s == stream));
+        let exists = self.displays.iter().any(|d| d.id == request.display);
+        if exists && self.extras.len() < MAX_EXTRAS {
+            request.fps = request.fps.clamp(1, self.settings.fps.max(1));
+            request.max_kbps = self.max_kbps / (self.extras.len() as u32 + 2);
+            request.audio = false;
+            let (media_tx, media) = mpsc::channel(MEDIA_QUEUE);
+            let gate = Arc::<Gate>::default();
+            let mut rate = old.unwrap_or_else(|| Rate::new(request.max_kbps));
+            rate.restart(request.max_kbps);
+            match Stream::start(&request, media_tx, gate.clone()) {
+                Ok(started) => {
+                    started.set_kbps(rate.kbps);
+                    let extra = Extra {
+                        display: request.display,
+                        stream: started,
+                        media,
+                        gate,
+                        rate,
+                    };
+                    self.extras.insert(stream, extra);
+                }
+                Err(text) => self.error(text),
+            }
+        }
+        self.share_kbps();
+    }
+
+    /// Each stream gets the same part. The next tick tells the encoders.
+    fn share_kbps(&mut self) {
+        let kbps = (self.max_kbps / (self.extras.len() as u32 + 1)).max(MIN_KBPS);
+        self.rate.max_kbps = kbps;
+        for extra in self.extras.values_mut() {
+            extra.rate.max_kbps = kbps;
+        }
     }
 
     fn media_message(&mut self, mut message: HostMsg) {
@@ -600,6 +721,7 @@ impl Desktop<'_> {
     fn handle(&mut self, message: ViewerMsg) {
         match message {
             ViewerMsg::StreamRequest(request) => self.start_stream(request),
+            ViewerMsg::Extra { stream, message } => self.handle_extra(stream, *message),
             ViewerMsg::FrameAck {
                 frame,
                 decode_queue,
@@ -639,9 +761,15 @@ impl Desktop<'_> {
                     }
                 });
             }
-            ViewerMsg::FitDisplay { display, w, h, fps } => {
+            ViewerMsg::FitDisplay {
+                display,
+                w,
+                h,
+                fps,
+                all,
+            } => {
                 self.changed_displays = true;
-                display::want_fit((w > 0).then_some((display, (w, h, fps))));
+                display::want_fit((w > 0).then_some(((display, all), (w, h, fps))));
                 let out = self.late.clone();
                 spawn_blocking(move || {
                     if let Err(text) = display::apply_fit() {
@@ -653,6 +781,15 @@ impl Desktop<'_> {
             ViewerMsg::VirtualDisplayRemove { display } => {
                 display::remove_virtual(display);
                 self.update_displays();
+            }
+            ViewerMsg::ArrangeDisplays(list) => {
+                let out = self.late.clone();
+                spawn_blocking(move || {
+                    if let Err(text) = display::arrange(&list) {
+                        let code = NOTICE_ERROR;
+                        let _ = out.blocking_send(HostMsg::Notice { code, text });
+                    }
+                });
             }
             ViewerMsg::WatchWindows { mode } => self.wanted.mode.store(mode, Relaxed),
             ViewerMsg::FillWindows { on } => {
@@ -725,9 +862,13 @@ impl Desktop<'_> {
         request.max_kbps = request.max_kbps.min(self.settings.max_kbps);
         request.audio &= self.settings.audio;
         self.rate.restart(request.max_kbps);
+        self.max_kbps = request.max_kbps;
+        self.share_kbps();
 
         match &mut self.input {
-            Some(input) => input.set_display(request.display),
+            Some(input) => {
+                input.set_display(request.display);
+            }
             None => self.input = Some(Input::new(request.display)),
         }
         let (media_tx, media) = mpsc::channel(MEDIA_QUEUE);
@@ -779,9 +920,10 @@ impl Outbox {
         }
     }
 
+    /// Not the video of the extra displays, because their streams continue.
     fn clear_media(&mut self) {
         self.audio.clear();
-        self.video.clear();
+        self.video.retain(|m| matches!(m, HostMsg::Extra { .. }));
     }
 
     fn pop(&mut self) -> Option<HostMsg> {
@@ -872,6 +1014,11 @@ impl Rate {
 
     fn decoder_is_slow(&self) -> bool {
         self.decode_queue > SLOW_DECODE_QUEUE
+    }
+
+    /// True if the next image must wait.
+    fn is_full(&self) -> bool {
+        !self.is_idle() && (!self.has_room() || self.decoder_is_slow())
     }
 
     /// In bytes: bitrate × (minimum round-trip time + 100 ms).

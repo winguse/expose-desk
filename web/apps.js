@@ -2,7 +2,7 @@
 
 const SLOT = 48; // pixels for one icon, as in style.css
 const SLOP = 6; // pixels before a touch becomes a swipe
-const DOUBLE_TAP = 250; // ms
+export const DOUBLE_TAP = 250; // ms
 const NOTCH = 100; // pixels of the mouse wheel for one icon
 
 /** The strip turns only if an icon can go from one end to the other while nobody sees it. */

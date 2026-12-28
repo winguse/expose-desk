@@ -32,6 +32,7 @@ One process, one binary, one crate. The QR code reader of the viewer is a separa
 | `src/control.rs`, `src/cli.rs` | Unix control socket, CLI |
 | `src/app/` | AppKit menu bar item and window |
 | `web/` | Viewer. Embedded with `include_bytes!`. |
+| `web/screens.js` | The windows for the extra displays |
 | `qr/` | QR code reader for the viewer. `qr/build.sh` makes `web/qr.wasm` from it. The result is in git, so a normal build does not need the WebAssembly target. The browser loads it only for a scan. |
 
 ## Threads
