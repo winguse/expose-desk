@@ -23,6 +23,7 @@ Control your Mac from any browser, through your own [expose-rs](https://github.c
 Download the zip from the GitHub releases (Apple Silicon only), and move `expose-desk.app` to Applications.
 The app has no Apple notarization, so macOS blocks the first start. Allow it in
 System Settings > Privacy & Security > Open Anyway.
+Then enter the URL of your expose-rs server in the Settings of the app, and select Save.
 
 ## Direct connection
 
@@ -36,11 +37,12 @@ The dot in the status indicator flashes while the connection is direct. For it:
 ## Build and run
 
 ```sh
-make cert     # one time (`make run` also does it): macOS then keeps the permissions after a new build
-make bundle
-dist/expose-desk.app/Contents/MacOS/expose-desk config set server -   # paste wss://host/token, Return, Ctrl-D
-make run
+make server   # one time: asks for the URL of your expose-rs server, wss://host/token
+make run      # builds and starts the app, then shows the link and a QR code
 ```
+
+Without the server URL, `make run` fails and tells you to set it. To change the URL, run `make server` again.
+Both commands also make a local certificate one time (`make cert`), so that macOS keeps the permissions after a new build.
 
 With this certificate, macOS still asks for access to the Keychain after each new build. To stop that, make a free
 Apple certificate one time: Xcode > Settings > Accounts > add your Apple ID > Manage Certificates > + > Apple Development.

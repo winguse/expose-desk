@@ -150,7 +150,7 @@ pub fn resolve(values: &Values) -> Result<(Settings, String), String> {
         url => public_origin(url),
     };
     let (false, Some(origin)) = (server.is_empty(), origin) else {
-        return Err("Set the server URL first: wss://host/token".into());
+        return Err("Set the server URL first (wss://host/token). Use: make server, or: expose-desk config set server -".into());
     };
     let password = get("password");
     let link = format!("{origin}#{}", percent_encode(password));
