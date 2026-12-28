@@ -109,6 +109,8 @@ pub enum ViewerMsg {
     Scroll {
         dx: i16,
         dy: i16,
+        /// 0 = none, 1 to 3 = a finger starts, moves, ends, 4 to 6 = the glide after it.
+        phase: u8,
     },
     Key {
         keycode: u16,
@@ -371,6 +373,7 @@ fn decode_known(kind: u8, r: &mut Reader) -> Option<ViewerMsg> {
         0x22 => Scroll {
             dx: r.i16()?,
             dy: r.i16()?,
+            phase: r.u8().filter(|&phase| phase <= 6)?,
         },
         0x23 => Key {
             keycode: r.u16()?,

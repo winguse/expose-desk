@@ -123,6 +123,7 @@ export class Input {
   #move = null;
   #moveTo; // sends #move
   #scroll = [0, 0];
+  #phase = 0; // of #scroll
   #raf = 0;
   #pasteTimer = 0;
   #caps; // undefined until the first event
@@ -197,10 +198,14 @@ export class Input {
     this.#schedule();
   }
 
-  scroll(dx, dy) {
+  /** `phase` as in the Scroll message. A start or an end goes to the Mac at once, also without a distance. */
+  scroll(dx, dy, phase = 0) {
+    if (phase !== this.#phase) this.#flush();
+    this.#phase = phase;
     this.#scroll[0] += dx;
     this.#scroll[1] += dy;
-    this.#schedule();
+    if (phase % 3 === 2 || !phase) this.#schedule();
+    else this.#flush(true);
   }
 
   button(button, down, clicks, point, send = this.#send) {
@@ -222,13 +227,13 @@ export class Input {
     });
   }
 
-  #flush() {
+  #flush(always = false) {
     if (this.#move && this.pen) this.#moveTo('Pen', this.pen);
     if (this.#move) this.#moveTo('PointerMove', this.#move);
     this.#move = null;
     const [dx, dy] = this.#scroll.map((v) => clamp(Math.trunc(v), -32768, 32767));
-    if (!dx && !dy) return;
-    this.#send('Scroll', { dx, dy });
+    if (!dx && !dy && !always) return;
+    this.#send('Scroll', { dx, dy, phase: this.#phase });
     this.#scroll[0] -= dx;
     this.#scroll[1] -= dy;
   }

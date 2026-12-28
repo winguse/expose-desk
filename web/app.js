@@ -959,6 +959,7 @@ function showDisplays() {
     ...displays.map((d) => new Option(`${d.name || 'Display'} (${d.w} × ${d.h})${d.virtual ? ', virtual' : ''}`, d.id)),
   );
   $('display').value = shown;
+  touch.width = displays.find((d) => d.id === shown)?.w ?? view.video[0];
   $('fit').setAttribute('aria-pressed', showsFit());
   $('next-display').hidden = displays.length < 2;
   $('virtual-remove').disabled = !displays.some((d) => d.id === shown && d.virtual);

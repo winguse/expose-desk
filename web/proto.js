@@ -13,7 +13,7 @@ const SPEC = {
   Extra: [0x13, 'stream u8 message bytes'],
   PointerMove: [0x20, 'x u16 y u16'],
   PointerButton: [0x21, 'button u8 down bool clicks u8 x u16 y u16'],
-  Scroll: [0x22, 'dx i16 dy i16'],
+  Scroll: [0x22, 'dx i16 dy i16 phase u8'],
   Key: [0x23, 'keycode u16 down bool'],
   Text: [0x24, 'text text'],
   ReleaseAll: [0x25, ''],

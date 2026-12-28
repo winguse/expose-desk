@@ -51,7 +51,7 @@ Plaintext = `type u8` + body.
 | `0x13` | Extra | `stream u8`, then one StreamRequest, FrameAck, KeyframeRequest, PointerMove or PointerButton for an extra display |
 | `0x20` | PointerMove | `x u16`, `y u16` |
 | `0x21` | PointerButton | `button u8` (0 left, 1 middle, 2 right), `down u8`, `clicks u8`, `x u16`, `y u16` |
-| `0x22` | Scroll | `dx i16`, `dy i16`, in pixels, same sign as DOM `deltaX` and `deltaY` |
+| `0x22` | Scroll | `dx i16`, `dy i16`, in pixels, same sign as DOM `deltaX` and `deltaY`, `phase u8`: 0 = none (mouse wheel), 1 = a finger starts, 2 = moves, 3 = ends, 4 = the glide after it starts, 5 = continues, 6 = ends. Without a 3 or 6, ReleaseAll or a lost connection ends it. |
 | `0x23` | Key | `keycode u16` (macOS virtual key code), `down u8`. For Caps Lock (`0x39`), `down` = Caps Lock is on. |
 | `0x24` | Text | text to type |
 | `0x25` | ReleaseAll | empty. Sent when the page loses focus. |

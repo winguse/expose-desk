@@ -132,7 +132,7 @@ test('touch gestures', () => {
   const input = {
     button: (b, down, clicks, [x, y]) => calls.push([down ? 'down' : 'up', b, clicks, x, y]),
     move: ([x, y]) => calls.push(['move', x, y]),
-    scroll: (x, y) => calls.push(['scroll', x, y]),
+    scroll: (x, y, phase) => calls.push(['scroll', x, y, ...(phase ? [phase] : [])]),
   };
   const touch = new Touch(view, input, () => {}, (gesture) => calls.push([gesture]));
   const take = () => calls.splice(0);
@@ -223,45 +223,45 @@ test('touch gestures', () => {
   touch.cancel();
   assert.deepEqual(take(), [['scroll', 0, 120]]);
 
-  // Touch screen. Two fingers scroll what is below them, a long press is longer.
+  // Touch screen: one finger moves the content below it in all directions. The next touch stops the glide, and is not
+  // a click.
   touch.touchscreen = true;
-  touch.start([p(100, 100), p(200, 100)]);
-  touch.move([p(100, 80), p(200, 80)]);
+  touch.width = 2000; // 2 points for each pixel
+  touch.start([p(500, 500)]);
+  touch.move([p(490, 480)]);
+  touch.move([p(490, 470)]);
+  touch.end([]);
+  mock.timers.tick(16);
+  const flick = take();
+  assert.deepEqual(flick.slice(0, 4), [['move', 0.5, 0.5], ['scroll', 20, 40, 1], ['scroll', 0, 20, 2], ['scroll', 0, 0, 3]]);
+  assert.deepEqual(flick.slice(4).map((c) => c[3]), [4, 5]);
+  touch.start([p(500, 500)]);
+  touch.end([]);
+  assert.deepEqual(take(), [['scroll', 0, 0, 6]]);
+  // The glide ends without a touch too.
+  touch.start([p(500, 500)]);
+  touch.move([p(500, 480)]);
+  touch.end([]);
+  for (let i = 0; i < 300; i++) mock.timers.tick(16);
+  assert.deepEqual(take().at(-1), ['scroll', 0, 0, 6]);
+  // A second finger ends the scroll.
+  touch.start([p(500, 500)]);
+  touch.move([p(500, 480)]);
+  touch.start([p(500, 480), p(600, 480)]);
   touch.cancel();
-  assert.deepEqual(take(), [['move', 0.15, 0.1], ['scroll', 0, 120]]);
-  touch.start([p(500, 500)]);
-  mock.timers.tick(700);
-  touch.end([]);
-  assert.deepEqual(take(), [['down', 2, 1, 0.5, 0.5], ['up', 2, 1, 0.5, 0.5]]);
-  // One finger that moves: the pointer goes with it, without the button.
-  touch.start([p(600, 600)]);
-  touch.move([p(700, 600)]);
-  touch.end([]);
-  assert.deepEqual(take(), [['move', 0.7, 0.6]]);
-
-  // If the picture is larger than the stage, one finger pans it, also directly after a tap.
-  view.zoomAt(500, 500, 2);
+  assert.deepEqual(take(), [['move', 0.5, 0.5], ['scroll', 0, 40, 1], ['scroll', 0, 0, 3]]);
+  // Tap, then touch and move: a click and a scroll.
   touch.start([p(500, 500)]);
   touch.end([]);
-  take();
   touch.start([p(500, 500)]);
-  touch.move([p(400, 550)]);
+  touch.move([p(500, 480)]);
+  touch.cancel();
+  assert.deepEqual(take().map((c) => c[0]), ['down', 'up', 'move', 'scroll', 'scroll']);
+  touch.start([p(700, 500)]);
+  mock.timers.tick(500);
+  touch.move([p(800, 500)]);
   touch.end([]);
-  assert.deepEqual([view.rect.x, view.rect.y], [-600, -450]);
-  assert.deepEqual(take(), []);
-  // A drag that stops at an edge pans until the end of the picture.
-  touch.start([p(500, 500)]);
-  mock.timers.tick(700);
-  touch.move([p(1000, 500)]);
-  touch.start([p(1000, 500), p(200, 200)]); // one more finger changes nothing
-  for (let i = 0; i < 60; i++) mock.timers.tick(16);
-  assert.deepEqual([view.rect.x, view.rect.y], [-1000, -450]);
-  touch.end([]);
-  const drag = take();
-  assert.deepEqual([drag[0].slice(0, 2), drag.at(-1)], [['down', 0], ['up', 0, 1, 1, 0.475]]);
-  mock.timers.tick(100);
-  assert.deepEqual(take(), []);
-  view.zoomAt(0, 0, 0.1);
+  assert.deepEqual(take(), [['down', 0, 1, 0.7, 0.5], ['move', 0.8, 0.5], ['up', 0, 1, 0.8, 0.5]]);
   touch.touchscreen = false;
 
   // Direct: the button is down while the finger touches, also if the finger does not move.
@@ -493,6 +493,18 @@ test('buttons', () => {
   input.button(0, false, 0, [1, 1]);
   input.button(0, false, 1, [1, 1]);
   assert.deepEqual(take().map((m) => m[0]), ['Scroll', 'PointerButton', 'PointerButton']);
+});
+
+test('scroll phases', () => {
+  const { input, take } = inputSetup();
+  input.move([0, 0]);
+  input.scroll(0, 1.5, 1); // at once, after the pointer
+  input.scroll(0, 2, 2); // with the next frame
+  input.scroll(0, 2.5, 2);
+  assert.deepEqual(take(), [['PointerMove', 0, 0], ['Scroll', 0, 1, 1]]);
+  input.scroll(0, 0, 3);
+  input.button(0, true, 1, [0, 0]); // does not repeat the end
+  assert.deepEqual(take(), [['Scroll', 0, 5, 2], ['Scroll', 0, 0, 3], ['PointerButton', 0, true, 1, 0, 0]]);
 });
 
 test('Command up releases the keys that have no keyup', () => {

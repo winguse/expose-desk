@@ -29,6 +29,8 @@ pub struct Input {
     pos: CGPoint,
     /// Pressure 0 to 1, then tilt -1 to 1 to the right and to the top. Only while a pen draws.
     pen: Option<[f64; 3]>,
+    /// Of the last scroll.
+    scroll_phase: u8,
 }
 
 impl Input {
@@ -41,6 +43,7 @@ impl Input {
             clicks: 1,
             pos: CGPoint::ZERO,
             pen: None,
+            scroll_phase: 0,
         }
     }
 
@@ -60,7 +63,7 @@ impl Input {
                 x,
                 y,
             } => self.pointer_button(button, down, clicks, x, y),
-            ViewerMsg::Scroll { dx, dy } => self.scroll(dx, dy),
+            ViewerMsg::Scroll { dx, dy, phase } => self.scroll(dx, dy, phase),
             ViewerMsg::Key { keycode, down } => self.key(keycode, down),
             ViewerMsg::Text(ref text) => type_text(text),
             ViewerMsg::ReleaseAll => self.release_all(),
@@ -188,11 +191,22 @@ impl Input {
     }
 
     /// CGEvent uses the opposite sign to the DOM.
-    fn scroll(&self, dx: i16, dy: i16) {
+    fn scroll(&mut self, dx: i16, dy: i16, phase: u8) {
+        self.scroll_phase = phase;
         let (up, left) = (-i32::from(dy), -i32::from(dx));
         if let Some(event) =
             CGEvent::new_scroll_wheel_event2(None, CGScrollEventUnit::Pixel, 2, up, left, 0)
         {
+            let set = |field, value| CGEvent::set_integer_value_field(Some(&event), field, value);
+            // `CGScrollPhase` and `CGMomentumScrollPhase`
+            let (finger, glide) = match phase {
+                1 | 2 => (phase.into(), 0),
+                3 => (4, 0),
+                4..=6 => (0, i64::from(phase) - 3),
+                _ => (0, 0),
+            };
+            set(CGEventField::ScrollWheelEventScrollPhase, finger);
+            set(CGEventField::ScrollWheelEventMomentumPhase, glide);
             self.post(event);
         }
     }
@@ -229,6 +243,11 @@ impl Input {
             self.post_button(button, false);
         }
         self.pen = None;
+        match self.scroll_phase {
+            1 | 2 => self.scroll(0, 0, 3),
+            4 | 5 => self.scroll(0, 0, 6),
+            _ => {}
+        }
         while let Some(&key) = self.keys.last() {
             self.key(key, false);
         }
@@ -591,7 +610,11 @@ mod tests {
         press_key(&mut i, 0x08, true);
         i.handle(&ViewerMsg::Text("a\n".into()));
         i.handle(&ViewerMsg::PointerMove { x: 1, y: 1 });
-        i.handle(&ViewerMsg::Scroll { dx: 0, dy: 1 });
+        i.handle(&ViewerMsg::Scroll {
+            dx: 0,
+            dy: 1,
+            phase: 0,
+        });
         i.handle(&ViewerMsg::ReleaseAll);
         let e = posted();
         assert_eq!(e.len(), 10);
@@ -604,11 +627,42 @@ mod tests {
         input().handle(&ViewerMsg::Scroll {
             dx: 7,
             dy: i16::MIN,
+            phase: 0,
         });
         let e = posted();
         let y = field(&e[0], CGEventField::ScrollWheelEventPointDeltaAxis1);
         let x = field(&e[0], CGEventField::ScrollWheelEventPointDeltaAxis2);
         assert_eq!((x, y), (-7, 32768));
+    }
+
+    #[test]
+    fn scroll_has_phases_and_ends_on_release() {
+        let mut i = input();
+        for phase in 0..=6 {
+            i.handle(&ViewerMsg::Scroll {
+                dx: 0,
+                dy: 1,
+                phase,
+            });
+        }
+        i.handle(&ViewerMsg::Scroll {
+            dx: 0,
+            dy: 1,
+            phase: 2,
+        });
+        i.handle(&ViewerMsg::ReleaseAll);
+        i.handle(&ViewerMsg::ReleaseAll);
+        let phases: Vec<_> = posted()
+            .iter()
+            .map(|e| {
+                (
+                    field(e, CGEventField::ScrollWheelEventScrollPhase),
+                    field(e, CGEventField::ScrollWheelEventMomentumPhase),
+                )
+            })
+            .collect();
+        let gesture = [(0, 0), (1, 0), (2, 0), (4, 0), (0, 1), (0, 2), (0, 3)];
+        assert_eq!(phases, [&gesture[..], &[(2, 0), (4, 0)]].concat());
     }
 
     #[test]
