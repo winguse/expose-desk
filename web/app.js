@@ -1090,6 +1090,9 @@ function showSticky() {
 // Keep the focus in the text field, so that the soft keyboard stays open.
 for (const type of ['pointerdown', 'mousedown']) {
   $('keys').addEventListener(type, (e) => e.target !== macPassword && e.preventDefault());
+  for (const id of ['top', 'bottom', 'shade']) {
+    $(id).addEventListener(type, (e) => input.soft && !e.target.closest('select, input, label') && e.preventDefault());
+  }
 }
 $('keys').addEventListener('click', ({ target: { dataset } }) => {
   if (dataset.mod) input.toggleSticky(dataset.mod);
