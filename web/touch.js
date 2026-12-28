@@ -2,6 +2,8 @@
 // long press and move = drag, tap then touch and move = drag, two fingers = scroll (x or y) or pinch zoom,
 // three fingers = tap or swipe, app.js selects the action. index.html has the list for the user.
 // As a touch screen, one finger scrolls and does not move the pointer.
+// Direct: the mouse button is down while one finger touches, so a finger or a stylus can draw.
+// An Apple Pencil also sends its pressure and tilt, and the hand on the screen does nothing.
 
 const SLOP = 8; // pixels before a touch becomes a movement
 const PINCH = 24;
@@ -9,6 +11,7 @@ const SWIPE = 40;
 const LANDING = 150; // ms for three fingers to arrive, also if the first ones move already
 const LONG_PRESS = 450;
 const DOUBLE_TAP = 350;
+const CONTACT = 80; // direct: ms for a second finger to arrive before the button goes down
 const MAX_SPEED = 3; // trackpad: slow movements are exact, fast ones go further
 const FRAME = 16;
 
@@ -16,9 +19,20 @@ const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const measure = ([a, b]) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: distance(a, b) });
 const middle = ([a, b, c]) => ({ x: (a.x + b.x + c.x) / 3, y: (a.y + b.y + c.y) / 3 });
 
+/** Pressure and tilt of an Apple Pencil for the Pen message. Only Safari has these values. */
+export function penOf({ force, altitudeAngle, azimuthAngle }) {
+  const tilt = (side) => Math.round((Math.atan(side / Math.tan(altitudeAngle)) / (Math.PI / 2)) * 32767);
+  return {
+    pressure: Math.round(Math.min(1, force) * 65535),
+    tilt_x: tilt(Math.cos(azimuthAngle)),
+    tilt_y: tilt(Math.sin(azimuthAngle)),
+  };
+}
+
 export class Touch {
   trackpad = false; // false: the pointer goes to the finger
   touchscreen = false; // one finger scrolls, and the content stays below it
+  direct = false; // one finger is the mouse button
   width = 0; // of the display, in Mac points
   scrollSpeed = 1;
   cursor = [0.5, 0.5];
@@ -28,6 +42,7 @@ export class Touch {
   #three;
   #state = 'idle'; // press, armed, move, drag, two, scroll, pinch, three, done
   #began; // time of the first finger
+  #clicks; // of the drag
   #again; // this touch comes directly after a tap at the same place
   #start;
   #last;
@@ -55,7 +70,9 @@ export class Touch {
         (e) => {
           e.preventDefault();
           const r = stage.getBoundingClientRect();
-          run([...e.touches].map((t) => ({ x: t.clientX - r.left, y: t.clientY - r.top })));
+          const at = (t) => ({ x: t.clientX - r.left, y: t.clientY - r.top });
+          const pens = this.direct ? [...e.touches].filter((t) => t.touchType === 'stylus') : [];
+          run(pens.length ? pens.map((t) => ({ ...at(t), pen: penOf(t) })) : [...e.touches].map(at));
         },
         { passive: false },
       );
@@ -67,7 +84,10 @@ export class Touch {
 
   start(points) {
     clearTimeout(this.#timer);
-    if (this.#state === 'drag') return;
+    if (this.#state === 'drag') {
+      if (!points[0].pen || this.#start.pen) return;
+      this.#release(); // the hand came before the pen
+    }
     const now = performance.now();
     if (this.#state === 'idle') {
       this.#began = now;
@@ -78,10 +98,13 @@ export class Touch {
       this.#state = 'press';
       this.#start = this.#last = points[0];
       this.#again = now - this.#tap.time < DOUBLE_TAP && distance(this.#start, this.#tap) < 30;
-      this.#timer = setTimeout(() => {
-        this.#state = 'armed';
-        globalThis.navigator?.vibrate?.(10);
-      }, LONG_PRESS);
+      if (points[0].pen) this.#press();
+      else if (this.direct) this.#timer = setTimeout(() => this.#press(), CONTACT);
+      else
+        this.#timer = setTimeout(() => {
+          this.#state = 'armed';
+          globalThis.navigator?.vibrate?.(10);
+        }, LONG_PRESS);
     } else if (points.length === 2 && this.#state !== 'done') {
       this.#state = 'two';
       this.#start = this.#last = measure(points);
@@ -99,9 +122,9 @@ export class Touch {
     if (this.#state === 'press' || this.#state === 'armed') {
       if (distance(p, this.#start) < SLOP) return;
       clearTimeout(this.#timer);
-      const drag = this.#state === 'armed' || this.#again;
-      this.#state = drag ? 'drag' : 'move';
-      if (drag) this.#input.button(0, true, 1, this.#target(this.#start));
+      const drag = this.direct || this.#state === 'armed' || this.#again;
+      this.#state = 'move';
+      if (drag) this.#press();
       else if (this.touchscreen) {
         this.#input.move(this.#target(this.#start)); // the Mac scrolls what is below the pointer
         this.#startScroll(p, this.width / this.#view.rect.w);
@@ -120,6 +143,7 @@ export class Touch {
         this.#redraw();
       }
       this.#last = p;
+      this.#input.pen = p.pen;
       this.#input.move(this.#target(p));
       return;
     }
@@ -153,6 +177,7 @@ export class Touch {
   }
 
   end(points) {
+    if (this.#state === 'drag' && this.#start.pen && points[0]?.pen) return; // the hand went up, not the pen
     clearTimeout(this.#timer);
     if (this.#state === 'press') {
       if (!this.touchscreen || !this.#caught) this.#click(0);
@@ -160,15 +185,31 @@ export class Touch {
     else if (this.#state === 'armed') this.#click(2);
     else if (this.#state === 'two') this.#click(2);
     else if (this.#state === 'three') this.#three('tap');
-    else if (this.#state === 'drag') this.#input.button(0, false, 1, this.#target(this.#last));
+    else if (this.#state === 'drag') this.#release();
     else if (this.#state === 'scroll' && performance.now() - this.#time < 50) this.#glide();
     this.#state = points.length ? 'done' : 'idle';
   }
 
   cancel() {
     clearTimeout(this.#timer);
-    if (this.#state === 'drag') this.#input.button(0, false, 1, this.#target(this.#last));
+    if (this.#state === 'drag') this.#release();
     this.#state = 'idle';
+  }
+
+  #press() {
+    this.#state = 'drag';
+    this.#clicks = this.direct && this.#again ? this.#tap.clicks + 1 : 1;
+    this.#input.pen = this.#start.pen;
+    this.#input.button(0, true, this.#clicks, this.#target(this.#start));
+  }
+
+  #release() {
+    this.#input.button(0, false, this.#clicks, this.#target(this.#last));
+    this.#input.pen = null;
+    // A slow tap can be the first half of a double click.
+    if (this.direct && distance(this.#last, this.#start) < SLOP) {
+      this.#tap = { time: performance.now(), x: this.#start.x, y: this.#start.y, clicks: this.#clicks };
+    }
   }
 
   #startScroll(p, factor) {

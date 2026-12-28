@@ -1097,6 +1097,7 @@ for (const el of document.querySelectorAll('[data-save]')) {
     const mode = $('touch-mode');
     touch.trackpad = mode.value === 'trackpad';
     touch.touchscreen = mode.value === 'touchscreen';
+    touch.direct = mode.value === 'direct';
     showCursor();
     $('mode').querySelector('use').setAttribute('href', `#i-${mode.value}`);
     $('mode').title = $('mode').ariaLabel = mode.selectedOptions[0].text;

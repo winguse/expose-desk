@@ -2,7 +2,7 @@ import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { Input, KEYS, View, codeForChar, fitSize, toRemote, wheelPixels } from '../web/input.js';
-import { Touch } from '../web/touch.js';
+import { Touch, penOf } from '../web/touch.js';
 import { Files } from '../web/files.js';
 import { CHOICES, DEFAULTS, symbols } from '../web/shortcuts.js';
 import { Keyboard } from '../web/keyboard.js';
@@ -198,6 +198,48 @@ test('touch gestures', () => {
   assert.deepEqual(take(), [['down', 0, 1, 0.7, 0.5], ['move', 0.8, 0.5], ['up', 0, 1, 0.8, 0.5]]);
   touch.touchscreen = false;
 
+  // Direct: the button is down while the finger touches, also if the finger does not move.
+  touch.direct = true;
+  touch.start([p(100, 500)]);
+  touch.move([p(120, 500)]);
+  touch.move([p(121, 500)]);
+  touch.end([]);
+  assert.deepEqual(take(), [['down', 0, 1, 0.1, 0.5], ['move', 0.12, 0.5], ['move', 0.121, 0.5], ['up', 0, 1, 0.121, 0.5]]);
+  touch.start([p(600, 700)]);
+  mock.timers.tick(100);
+  assert.deepEqual(take(), [['down', 0, 1, 0.6, 0.7]]);
+  touch.end([]);
+  touch.start([p(600, 700)]);
+  mock.timers.tick(100);
+  touch.end([]);
+  assert.deepEqual(take(), [['up', 0, 1, 0.6, 0.7], ['down', 0, 2, 0.6, 0.7], ['up', 0, 2, 0.6, 0.7]]);
+  // Two fingers that arrive one after the other do not draw.
+  touch.start([p(100, 100)]);
+  mock.timers.tick(40);
+  touch.start([p(100, 100), p(200, 100)]);
+  touch.move([p(100, 80), p(200, 80)]);
+  touch.cancel();
+  assert.deepEqual(take(), [['scroll', 0, 120]]);
+  // A pen draws at once. The hand can come before it, and can come and go while it draws.
+  const pen = (x, y, pressure) => ({ x, y, pen: { pressure } });
+  touch.start([p(800, 800)]);
+  mock.timers.tick(100);
+  touch.start([pen(200, 300, 1)]);
+  assert.equal(input.pen.pressure, 1);
+  touch.start([pen(200, 300, 1)]);
+  touch.end([pen(200, 300, 1)]);
+  touch.move([pen(210, 300, 2)]);
+  assert.equal(input.pen.pressure, 2);
+  touch.end([p(800, 800)]);
+  touch.move([p(700, 800)]);
+  touch.end([]);
+  assert.equal(input.pen, null);
+  assert.deepEqual(take(), [
+    ['down', 0, 1, 0.8, 0.8], ['up', 0, 1, 0.8, 0.8],
+    ['down', 0, 1, 0.2, 0.3], ['move', 0.21, 0.3], ['up', 0, 1, 0.21, 0.3],
+  ]);
+  touch.direct = false;
+
   touch.trackpad = true;
   touch.cursor = [0.5, 0.5];
   touch.start([p(10, 10)]);
@@ -221,6 +263,25 @@ test('touch gestures', () => {
     ['down', 0, '0.800'], ['move', '0.776'], ['up', 0, '0.776'],
   ]);
   mock.timers.reset();
+});
+
+test('pen', () => {
+  const up = penOf({ force: 0.5, altitudeAngle: Math.PI / 2, azimuthAngle: 1 });
+  assert.deepEqual(up, { pressure: 32768, tilt_x: 0, tilt_y: 0 });
+  const right = penOf({ force: 2, altitudeAngle: Math.PI / 4, azimuthAngle: 0 });
+  assert.deepEqual(right, { pressure: 65535, tilt_x: 16384, tilt_y: 0 });
+  assert.equal(penOf({ force: 0, altitudeAngle: Math.PI / 4, azimuthAngle: Math.PI / 2 }).tilt_y, 16384); // to the user
+
+  const { input, take } = inputSetup();
+  input.pen = right;
+  input.button(0, true, 1, [0, 0]);
+  input.move([1, 1]);
+  input.scroll(0, 1);
+  input.button(0, false, 1, [1, 1]);
+  assert.deepEqual(take().map((m) => m[0]), ['Pen', 'PointerButton', 'Scroll', 'PointerButton']);
+  input.move([0, 0]);
+  input.tap('KeyA'); // sends the movement
+  assert.deepEqual(take().slice(0, 2).map((m) => m[0]), ['Pen', 'PointerMove']);
 });
 
 /** An Input that records its messages. */

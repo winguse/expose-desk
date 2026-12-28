@@ -61,6 +61,8 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 55 | With the privacy screen on, the viewer draws the pointer for touch only in trackpad mode | Owner request. In the other modes it does not move with the finger. |
 | 56 | The key bar has a password field, and the viewer types its text on the Mac. It does not press Return. | Owner request: password managers fill only a real, visible password field. The page has only this field or the normal text field, never both, because iCloud Keychain also filled the user name in the text field. |
 | 57 | The viewer shows the letters of an input method (for example Pinyin) while the user types them | Owner request. The real text field is not visible, so typing errors were not visible. |
+| 58 | Touch has a fourth mode: direct touch. The mouse button is down while one finger touches, so a finger or a stylus can draw. Two and three fingers do the same as in the other modes. A hold is not a right click. | Owner request. *(technical)* The button goes down after 80 ms or 8 pixels, so that two fingers do not draw. The line starts where the finger landed. |
+| 59 | In direct touch, an Apple Pencil sends pressure and tilt. Other touches do nothing while it draws. | Owner request. *(technical)* The Mac gets the public tablet events of macOS, as from a pen tablet. Real touch events need macOS 27 and a permission from Apple. Only Safari gives the values of the pen, in its touch events. |
 
 ## Known risks
 

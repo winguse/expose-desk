@@ -97,6 +97,12 @@ pub enum ViewerMsg {
     },
     Text(String),
     ReleaseAll,
+    /// For the next pointer messages, until the left button goes up.
+    Pen {
+        pressure: u16,
+        tilt_x: i16,
+        tilt_y: i16,
+    },
     FileRequest,
     VirtualDisplayAdd {
         w: u16,
@@ -249,7 +255,7 @@ impl<'a> Reader<'a> {
 pub fn decode_viewer(msg: &[u8]) -> Result<Option<ViewerMsg>, ()> {
     let mut r = Reader(msg);
     let kind = r.u8().ok_or(())?;
-    if !matches!(kind, 0x10..=0x13 | 0x20..=0x25 | 0x30 | 0x40..=0x44 | 0x46 | 0x50..=0x59 | 0x60 | 0x61)
+    if !matches!(kind, 0x10..=0x13 | 0x20..=0x26 | 0x30 | 0x40..=0x44 | 0x46 | 0x50..=0x59 | 0x60 | 0x61)
     {
         return Ok(None);
     }
@@ -305,6 +311,11 @@ fn decode_known(kind: u8, r: &mut Reader) -> Option<ViewerMsg> {
         },
         0x24 => Text(r.text()?),
         0x25 => ReleaseAll,
+        0x26 => Pen {
+            pressure: r.u16()?,
+            tilt_x: r.i16()?,
+            tilt_y: r.i16()?,
+        },
         0x46 => FileRequest,
         0x50 => VirtualDisplayAdd {
             w: r.u16()?,
@@ -488,6 +499,18 @@ mod tests {
                 clicks: 2,
                 x: 0x0102,
                 y: 0xffff
+            }))
+        );
+    }
+
+    #[test]
+    fn decodes_pen() {
+        assert_eq!(
+            decode_viewer(&[0x26, 0x80, 0, 0xff, 0xff, 0, 2]),
+            Ok(Some(ViewerMsg::Pen {
+                pressure: 0x8000,
+                tilt_x: -1,
+                tilt_y: 2
             }))
         );
     }

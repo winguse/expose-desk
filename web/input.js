@@ -120,6 +120,7 @@ export class Input {
   swap = false; // Ctrl acts as Cmd
   soft = false; // the soft keyboard is open
   local = false; // the user types in the password field of the page, not on the Mac
+  pen = null; // values of the Pen message while a stylus touches
   sticky = new Set(); // modifiers held by the key bar
   #send;
   #handlers;
@@ -214,6 +215,7 @@ export class Input {
     else this.#buttons.delete(button);
     this.#move = null; // the button message has the position
     this.#flush();
+    if (down && this.pen) send('Pen', this.pen);
     send('PointerButton', { button, down, clicks: clamp(clicks, 1, 255), ...toRemote(point) });
   }
 
@@ -227,6 +229,7 @@ export class Input {
   }
 
   #flush() {
+    if (this.#move && this.pen) this.#moveTo('Pen', this.pen);
     if (this.#move) this.#moveTo('PointerMove', this.#move);
     this.#move = null;
     const [dx, dy] = this.#scroll.map((v) => clamp(Math.trunc(v), -32768, 32767));
@@ -390,6 +393,7 @@ export class Input {
     this.#pasteTimer = 0;
     this.#pressed.clear();
     this.#buttons.clear();
+    this.pen = null;
     this.#move = null;
     this.#scroll = [0, 0];
     this.sticky.clear();

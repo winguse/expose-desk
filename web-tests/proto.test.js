@@ -41,6 +41,7 @@ test('byte layout of other messages', () => {
   assert.deepEqual(encode('StreamRequest', request), bytes(0x10, 0, 0, 0, 1, 0, 2, 0, 3, 60, 3, 0, 0, 0x4e, 0x20, 1));
   assert.deepEqual(encode('Scroll', { dx: -1, dy: 2 }), bytes(0x22, 0xff, 0xff, 0, 2));
   assert.deepEqual(encode('ReleaseAll'), bytes(0x25));
+  assert.deepEqual(encode('Pen', { pressure: 0x8000, tilt_x: -1, tilt_y: 2 }), bytes(0x26, 0x80, 0, 0xff, 0xff, 0, 2));
   assert.deepEqual(encode('FileAck', { id: 1, received: 2 ** 32 }), bytes(0x44, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0));
   assert.deepEqual(decode(bytes(0x82, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 9, 1, 5, 6)), {
     type: 'VideoFrame', frame: 7, time: 9, key: true, data: bytes(5, 6),
