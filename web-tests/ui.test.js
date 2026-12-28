@@ -2,7 +2,7 @@ import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { Input, KEYS, View, codeForChar, fitSize, toRemote, wheelPixels } from '../web/input.js';
-import { Touch, penOf } from '../web/touch.js';
+import { Touch, dragArrows, penOf } from '../web/touch.js';
 import { Files } from '../web/files.js';
 import { joiner, split, stunServer } from '../web/direct.js';
 import { CHOICES, DEFAULTS, symbols } from '../web/shortcuts.js';
@@ -145,12 +145,12 @@ test('touch gestures', () => {
   assert.deepEqual(take().map((c) => c.slice(0, 3)), [['down', 0, 1], ['up', 0, 1], ['down', 0, 2], ['up', 0, 2]]);
 
   touch.start([p(500, 500)]);
-  mock.timers.tick(500);
+  mock.timers.tick(700);
   touch.end([]);
   assert.deepEqual(take(), [['down', 2, 1, 0.5, 0.5], ['up', 2, 1, 0.5, 0.5]]);
 
   touch.start([p(500, 500)]);
-  mock.timers.tick(500);
+  mock.timers.tick(700);
   touch.move([p(600, 500)]);
   touch.end([]);
   assert.deepEqual(take(), [['down', 0, 1, 0.5, 0.5], ['move', 0.6, 0.5], ['up', 0, 1, 0.6, 0.5]]);
@@ -161,6 +161,7 @@ test('touch gestures', () => {
   touch.move([p(300, 80)]);
   touch.end([]);
   const scrolls = take();
+  assert.deepEqual(scrolls.shift(), ['move', 0.15, 0.1]); // the Mac scrolls what is below the fingers
   assert.deepEqual(scrolls[0], ['scroll', 0, 20]);
   assert.ok(scrolls.length > 1 && scrolls.every(([type, dx, dy]) => type === 'scroll' && dx === 0 && dy > 0), 'glides');
   touch.start([p(1, 1)]); // stops the glide
@@ -180,13 +181,38 @@ test('touch gestures', () => {
   assert.deepEqual(take(), []);
   view.zoomAt(0, 0, 0.1);
 
-  // One finger that moves: drag from the place where it landed.
+  // One finger that moves: the pointer goes with it, without the button.
   touch.start([p(600, 600)]);
   touch.move([p(700, 600)]);
   touch.end([]);
-  assert.deepEqual(take(), [['down', 0, 1, 0.6, 0.6], ['move', 0.7, 0.6], ['up', 0, 1, 0.7, 0.6]]);
+  assert.deepEqual(take(), [['move', 0.7, 0.6]]);
 
-  // Tap, then touch and move: drag. The first tap is a normal click.
+  // If the picture is larger than the stage, one finger pans it, also directly after a tap.
+  view.zoomAt(500, 500, 2);
+  touch.start([p(500, 500)]);
+  touch.end([]);
+  take();
+  touch.start([p(500, 500)]);
+  touch.move([p(400, 550)]);
+  touch.end([]);
+  assert.deepEqual([view.rect.x, view.rect.y], [-600, -450]);
+  assert.deepEqual(take(), []);
+  // A drag that stops at an edge pans until the end of the picture.
+  touch.start([p(500, 500)]);
+  mock.timers.tick(700);
+  touch.move([p(1000, 500)]);
+  touch.start([p(1000, 500), p(200, 200)]); // one more finger changes nothing
+  mock.timers.tick(1000);
+  assert.deepEqual([view.rect.x, view.rect.y], [-1000, -450]);
+  touch.end([]);
+  const drag = take();
+  assert.deepEqual([drag[0].slice(0, 2), drag.at(-1)], [['down', 0], ['up', 0, 1, 1, 0.475]]);
+  mock.timers.tick(100);
+  assert.deepEqual(take(), []);
+  view.zoomAt(0, 0, 0.1);
+
+  // In the other modes, tap, then touch and move: drag. The first tap is a normal click.
+  touch.touchscreen = true;
   touch.start([p(300, 300)]);
   touch.end([]);
   touch.start([p(300, 300)]);
@@ -196,6 +222,7 @@ test('touch gestures', () => {
     ['down', 0, 1, 0.3, 0.3], ['up', 0, 1, 0.3, 0.3],
     ['down', 0, 1, 0.3, 0.3], ['move', 0.4, 0.3], ['up', 0, 1, 0.4, 0.3],
   ]);
+  touch.touchscreen = false;
 
   // The fingers arrive and leave one after the other.
   const three = (dx, dy, early = 0) => {
@@ -215,13 +242,13 @@ test('touch gestures', () => {
   assert.deepEqual(three(5, 60), [['down']]);
   assert.deepEqual(three(-60, 5), [['left']]);
   assert.deepEqual(three(60, 5), [['right']]);
-  assert.deepEqual(three(0, -60, -10), [['scroll', 0, 10], ['up']]); // two fingers moved before the third came
+  assert.deepEqual(three(0, -60, -10), [['move', 0.35, 0.5], ['scroll', 0, 10], ['up']]); // two fingers moved before the third came
 
   touch.scrollSpeed = 6;
   touch.start([p(100, 100), p(200, 100)]);
   touch.move([p(100, 80), p(200, 80)]);
   touch.cancel();
-  assert.deepEqual(take(), [['scroll', 0, 120]]);
+  assert.deepEqual(take(), [['move', 0.15, 0.1], ['scroll', 0, 120]]);
 
   // Touch screen: one finger scrolls the content below it. A touch that stops the glide is not a click.
   touch.touchscreen = true;
@@ -307,6 +334,33 @@ test('touch gestures', () => {
     ['down', 0, '0.800'], ['up', 0, '0.800'], ['down', 2, '0.800'], ['up', 2, '0.800'],
     ['down', 0, '0.800'], ['move', '0.776'], ['up', 0, '0.776'],
   ]);
+  mock.timers.reset();
+});
+
+test('one button for the arrow keys', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const button = Object.assign(new EventTarget(), { setPointerCapture() {} });
+  const keys = [];
+  dragArrows(button, (code) => keys.push(code.slice(5)), () => keys.push('done'));
+  const fire = (type, clientX, clientY) => button.dispatchEvent(Object.assign(new Event(type), { button: 0, clientX, clientY }));
+  const take = () => keys.splice(0).join(' ');
+  fire('pointermove', 90, 0); // not pressed
+  fire('pointerdown', 100, 100);
+  fire('pointermove', 110, 100);
+  assert.equal(take(), '');
+  fire('pointermove', 140, 105);
+  assert.equal(take(), 'Right Right');
+  fire('pointermove', 118, 105); // back: relative to the last step
+  assert.equal(take(), 'Left');
+  fire('pointermove', 118, 80);
+  assert.equal(take(), 'Up');
+  mock.timers.tick(399);
+  assert.equal(take(), '');
+  for (const ms of [1, 70, 70]) mock.timers.tick(ms);
+  assert.equal(take(), 'Up Up Up');
+  fire('lostpointercapture');
+  mock.timers.tick(1000);
+  assert.equal(take(), 'done');
   mock.timers.reset();
 });
 
@@ -425,6 +479,11 @@ test('sticky modifier, text and large text', () => {
   input.toggleSticky('Fn');
   input.tap('Backspace'); // forward delete
   assert.deepEqual(take(), [[0x3f, true], [0x75, true], [0x75, false], [0x3f, false]]);
+  input.toggleSticky('ShiftLeft');
+  input.tapHeld('ArrowLeft');
+  input.tapHeld('ArrowLeft');
+  input.releaseSticky();
+  assert.deepEqual(take(), [[0x38, true], [0x7b, true], [0x7b, false], [0x7b, true], [0x7b, false], [0x38, false]]);
   input.text('hi\n');
   assert.deepEqual(take(), [['Text', 'hi'], [0x24, true], [0x24, false]]);
   input.text('x'.repeat(501));

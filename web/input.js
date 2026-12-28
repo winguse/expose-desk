@@ -286,7 +286,7 @@ export class Input {
     if (code === 'Tab') this.#switchApps();
     if (e.repeat && MODIFIER.test(code)) return;
     this.#key(e.code || code, KEYS[code], true);
-    if (!MODIFIER.test(code)) this.#releaseSticky();
+    if (!MODIFIER.test(code)) this.releaseSticky();
   }
 
   /** The browser cannot always get Cmd+Tab, so Option+Tab does the same: Cmd replaces the held Option. */
@@ -330,10 +330,15 @@ export class Input {
   }
 
   tap(code) {
+    this.tapHeld(code);
+    this.releaseSticky();
+  }
+
+  /** The modifiers of the key bar stay down. */
+  tapHeld(code) {
     if (this.sticky.has('Fn')) code = FN[code] ?? code;
     this.#key('tap', KEYS[code], true);
     this.#key('tap', KEYS[code], false);
-    this.#releaseSticky();
   }
 
   /** Modifiers, then one key. */
@@ -353,7 +358,7 @@ export class Input {
     this.#handlers.sticky();
   }
 
-  #releaseSticky() {
+  releaseSticky() {
     for (const code of [...this.sticky]) this.toggleSticky(code);
   }
 

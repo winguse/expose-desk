@@ -4,7 +4,7 @@ use crate::{
     cursor::{self, Cursor},
     display,
     privacy::{self, private_function},
-    proto::{HostMsg, Window},
+    proto::{Half, HostMsg, Window},
 };
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::*;
@@ -353,6 +353,10 @@ fn fill(active: &Window, display: u32, bounds: CGRect) {
     else {
         return;
     };
+    // `place` can move it while this function waits for the lock.
+    if !has_middle(&bounds, &now) {
+        return;
+    }
     let Some((_, window)) = element(active.id) else {
         return; // An app that starts does not answer immediately.
     };
@@ -391,16 +395,20 @@ fn near(a: &CGRect, b: &CGRect) -> bool {
     .all(|d| d.abs() < NEAR)
 }
 
+/// True in macOS full screen.
+fn is_full(window: &AXUIElement) -> bool {
+    let full = attribute(window, "AXFullScreen");
+    full.is_some_and(|f| f.downcast_ref::<CFBoolean>().is_some_and(|f| f.as_bool()))
+}
+
 /// Not for dialogs, windows with a fixed size and windows in macOS full screen.
 fn can_fill(window: &AXUIElement) -> bool {
     let kind = attribute(window, "AXSubrole");
     let kind = kind.and_then(|k| k.downcast_ref::<CFString>().map(|k| k.to_string()));
-    let full = attribute(window, "AXFullScreen");
-    let full = full.is_some_and(|f| f.downcast_ref::<CFBoolean>().is_some_and(|f| f.as_bool()));
     let mut settable = 0;
     // SAFETY: `settable` is valid during the call.
     unsafe { window.is_attribute_settable(&text("AXSize"), NonNull::from(&mut settable)) };
-    kind.as_deref() == Some("AXStandardWindow") && !full && settable != 0
+    kind.as_deref() == Some("AXStandardWindow") && !is_full(window) && settable != 0
 }
 
 fn set_frame(window: &AXUIElement, rect: CGRect) {
@@ -417,6 +425,70 @@ fn set_frame(window: &AXUIElement, rect: CGRect) {
         window.set_attribute_value(&text("AXPosition"), &origin);
         window.set_attribute_value(&text("AXSize"), &size);
     }
+}
+
+/// Moves a window to `display` (0 = keep its display), or to one half of it, and brings it to the
+/// front. Returns the display. Can wait for the app and for the main thread.
+pub fn place(id: u32, display: u32, half: Option<Half>) -> Result<Option<u32>, String> {
+    let (from, app) = all()
+        .iter()
+        .find(|(_, w)| w.id == id)
+        .map(|(d, w)| (*d, w.app))
+        .ok_or("This window is not visible now")?;
+    // As in `fill`.
+    if app == std::process::id() as i32 {
+        return Err("The window of expose-desk cannot move".into());
+    }
+    let to = if display == 0 { from } else { display };
+    let area = |id| {
+        display::window_area(id, CGDisplayBounds(id)).ok_or("This display is not available now")
+    };
+    // Before the lock, as in `fill`.
+    let (source, target) = (area(from)?, area(to)?);
+    {
+        let mut filled = FILLED.lock().unwrap();
+        let (_, window) = element(id).ok_or("The app of this window does not answer")?;
+        if is_full(&window) {
+            return Err("This window is in full screen on the Mac".into());
+        }
+        if half.is_some() && !can_fill(&window) {
+            return Err("This window cannot change its size".into());
+        }
+        // `restore` must not move it back.
+        let position = filled.iter().position(|f| f.id == id);
+        let old = position.and_then(|i| filled.remove(i).old);
+        let rect = match half {
+            Some(half) => half_of(target, half),
+            None => {
+                let now = info(CGWindowListOption::OptionIncludingWindow, id);
+                let now = now.first().and_then(|w| frame(w));
+                let mut rect = old.or(now).ok_or("This window is not visible now")?;
+                rect.origin.x += target.origin.x - source.origin.x;
+                rect.origin.y += target.origin.y - source.origin.y;
+                inside(rect, target)
+            }
+        };
+        set_frame(&window, rect);
+    }
+    raise(id).ok_or("This window cannot come to the front")?;
+    Ok(Some(to))
+}
+
+fn half_of(area: CGRect, half: Half) -> CGRect {
+    let CGRect {
+        mut origin,
+        mut size,
+    } = area;
+    match half {
+        Half::Left | Half::Right => size.width /= 2.0,
+        Half::Top | Half::Bottom => size.height /= 2.0,
+    }
+    match half {
+        Half::Right => origin.x += size.width,
+        Half::Bottom => origin.y += size.height,
+        Half::Left | Half::Top => {}
+    }
+    CGRect::new(origin, size)
 }
 
 /// Gives the windows their old frames after `want_fill(false)`. Can take some seconds.
@@ -527,6 +599,19 @@ mod tests {
         let old = rect(900.0, 200.0, 1400.0, 800.0);
         assert_eq!(inside(old, area), rect(100.0, 200.0, 640.0, 800.0));
         assert!(near(&rect(100.0, 30.0, 633.0, 1190.0), &area) && !near(&old, &area));
+    }
+
+    #[test]
+    fn halves_of_a_display() {
+        let rect = |x, y, w, h| CGRect::new(CGPoint::new(x, y), CGSize::new(w, h));
+        let area = rect(100.0, 30.0, 640.0, 1200.0);
+        assert_eq!(half_of(area, Half::Left), rect(100.0, 30.0, 320.0, 1200.0));
+        assert_eq!(half_of(area, Half::Right), rect(420.0, 30.0, 320.0, 1200.0));
+        assert_eq!(half_of(area, Half::Top), rect(100.0, 30.0, 640.0, 600.0));
+        assert_eq!(
+            half_of(area, Half::Bottom),
+            rect(100.0, 630.0, 640.0, 600.0)
+        );
     }
 
     /// Brings a window to the front, on a different display if there is one, then the first again.

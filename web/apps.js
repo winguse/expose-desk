@@ -1,6 +1,8 @@
 // The windows of the Mac, one icon for each. They are in the bar, in place of the buttons.
 
 export const DOUBLE_TAP = 250; // ms
+const LONG_PRESS = 450;
+const SLOP = 8; // pixels
 
 export class Apps {
   #strip;
@@ -8,9 +10,12 @@ export class Apps {
   #list = [];
   #icons = new Map(); // app: { name, url }
   #tap = 0; // the timer of a tap that can become a double tap
+  #press = 0; // the timer of a long press
+  #held = false; // this press opened the menu, so its click does nothing
 
   /**
    * `on.activate(window)`: the user selected an icon. `on.double()`: a double tap.
+   * `on.menu(window, button)`: a long press or a right click.
    * `on.apps(list)`: the apps of the windows, `{ name, url }`, the active one first.
    */
   constructor(strip, on) {
@@ -18,6 +23,21 @@ export class Apps {
     this.#on = on;
     strip.addEventListener('mousedown', (e) => e.preventDefault()); // the keys continue to go to the Mac
     strip.addEventListener('click', (e) => this.#click(e));
+    let start;
+    strip.addEventListener('pointerdown', (e) => {
+      start = e;
+      this.#held = false;
+      clearTimeout(this.#press);
+      if (!e.button) this.#press = setTimeout(() => this.#menu(e), LONG_PRESS);
+    });
+    strip.addEventListener('pointermove', (e) => {
+      if (this.#press && Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) > SLOP) this.#endPress();
+    });
+    for (const type of ['pointerup', 'pointercancel', 'pointerleave']) strip.addEventListener(type, () => this.#endPress());
+    strip.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      if (!this.#held) this.#menu(e); // Android also sends this event for a long press
+    });
   }
 
   icon({ app, name, png }) {
@@ -48,13 +68,32 @@ export class Apps {
     this.set([]);
   }
 
+  #endPress() {
+    clearTimeout(this.#press);
+    this.#press = 0;
+  }
+
+  #window(button) {
+    return this.#list[[...this.#strip.children].indexOf(button)]?.id;
+  }
+
+  #menu({ target }) {
+    this.#endPress();
+    const button = target.closest('button');
+    const id = this.#window(button);
+    if (id === undefined) return;
+    this.#held = true;
+    this.#on.menu(id, button);
+  }
+
   #click(e) {
+    if (this.#held) return;
     if (this.#tap) {
       clearTimeout(this.#tap);
       this.#tap = 0;
       return this.#on.double();
     }
-    const id = this.#list[[...this.#strip.children].indexOf(e.target.closest('button'))]?.id;
+    const id = this.#window(e.target.closest('button'));
     this.#tap = setTimeout(() => {
       this.#tap = 0;
       if (id !== undefined) this.#on.activate(id);

@@ -136,7 +136,15 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
 #top .panel { top: 100%; right: 6px; }
 #bottom .panel { bottom: 100%; right: 6px; }
 #shade { display: none; position: absolute; inset: 0; z-index: 1; }
-#app:has(details[open]) #shade { display: block; }
+#app:has(details[open], #window-menu:not([hidden])) #shade { display: block; }
+#window-menu { z-index: 3; margin: 0; padding: 6px; gap: 2px; width: 220px; }
+#window-menu :is(button, summary) {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; border: 0; background: none; color: inherit; text-align: left;
+}
+#move-to summary svg + svg { width: 16px; height: 16px; margin-left: auto; }
+#move-to[open] summary svg + svg { transform: rotate(90deg); }
+#move-list button { padding-left: 44px; white-space: normal; }
+@media (hover: hover) { #window-menu :is(button, summary):hover { background: #8883; } }
 #handle { display: none; }
 
 @media (max-height: 500px) and (orientation: landscape) {
@@ -246,6 +254,7 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
 #keys:not(.open) { position: absolute; bottom: 0; left: 0; width: 1px; height: 1px; padding: 0; overflow: hidden; opacity: 0; pointer-events: none; }
 #keys:not(.open) button { display: none; }
 #keys svg { width: 21px; height: 21px; }
+#arrows { touch-action: none; }
 #password-form { display: flex; flex: 1; gap: 6px; }
 #password-form ~ button { display: none; }
 #mac-password { flex: 1; min-width: 0; font-size: 16px; padding-right: 44px; }

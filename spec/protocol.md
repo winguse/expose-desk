@@ -65,6 +65,7 @@ Plaintext = `type u8` + body.
 | `0x56` | AddCode | text, 22 characters: a one-time code that the viewer made (128 random bits, base64url). Another browser can log in with it one time in the next 30 s, as with a QR code. |
 | `0x57` | FillWindows | `on u8`. While it is on, the host makes the active window as large as the streamed display. |
 | `0x59` | ShowApps | empty. Opens the list of all apps on the Mac: Apps (macOS 26), or Launchpad. |
+| `0x5A` | PlaceWindow | `window u32`, `display u32` (0 = keep its display), `half u8` (0 = move only, 1 = left, 2 = right, 3 = top, 4 = bottom). The host answers as for ActivateWindow. |
 | `0x58` | ArrangeDisplays | for each display: `id u32`, `x i32`, `y i32` |
 | `0x62` | RtcOffer | `stun_len u8`, `stun`, then the SDP offer. `stun` is the STUN server for the Mac as `host:port`. If it is empty, the Mac asks no server and uses only LAN and VPN addresses. |
 | `0x52` | FitDisplay | `display u32`, `w u16`, `h u16`, `fps u8`, `all u8`. `w` = 0 removes it. |
@@ -78,6 +79,7 @@ Plaintext = `type u8` + body.
 - Extra: a prototype. The viewer selects the number `stream`. StreamRequest starts one more video stream without audio, and `display` = 0 stops it. At most 5 extra streams. All streams have separate frame numbers and rate control, and share `max_kbps` of the first one equally. Keys, text and scrolling have no display, so they use the normal messages.
 - ArrangeDisplays: moves displays that VirtualDisplayAdd made, and ignores others. `x` and `y` are points from the top left corner of the main display.
 - FillWindows: the window gets the display without the menu bar and the Dock, one time for each window and each size of the display. It does not change dialogs, windows with a fixed size, windows in macOS full screen and the window of expose-desk. With `on` = 0, the host gives the windows their old frames, but keeps them inside a fitted display. When the session ends, it does the same, with the same delay as for FitDisplay. The viewer sends FillWindows after each login, after FitDisplay.
+- PlaceWindow: moves the window to the display and keeps its size, or makes it as large as one half of the display without the menu bar and the Dock. It also brings the window to the front. The host then does not give this window its old frame after FillWindows. The viewer sends FillWindows with `on` = 0 before a PlaceWindow with a half. Not for windows in macOS full screen and the window of expose-desk. A half is also not for dialogs and windows with a fixed size.
 - `codecs` bits: 1 = H.264, 2 = HEVC 8-bit, 4 = HEVC 10-bit HDR. The host uses the highest bit that it supports, and HDR only if the display supports it and macOS is 15 or later. H.264 is always the fallback. The viewer sends bit 4 only if its screen supports HDR.
 - HDR video: Display P3 with the PQ curve and the BT.709 matrix, video range. 100 nits is SDR white. The colour tags in the stream say sRGB, so that the decoder of the browser does not change the values.
 

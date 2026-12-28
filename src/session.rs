@@ -906,21 +906,13 @@ impl Desktop<'_> {
             }
             ViewerMsg::AddCode(code) => self.settings.codes.insert(code),
             ViewerMsg::ActivateWindow { window } => {
-                let out = self.late.clone();
-                spawn_blocking(move || {
-                    // It can be the active window already, and then the watcher sees no change.
-                    let message = match windows::activate(window) {
-                        Ok(display) => display.map(|display| HostMsg::ActiveDisplay { display }),
-                        Err(text) => {
-                            let code = NOTICE_ERROR;
-                            Some(HostMsg::Notice { code, text })
-                        }
-                    };
-                    if let Some(message) = message {
-                        let _ = out.blocking_send(message);
-                    }
-                });
+                self.change_window(move || windows::activate(window));
             }
+            ViewerMsg::PlaceWindow {
+                window,
+                display,
+                half,
+            } => self.change_window(move || windows::place(window, display, half)),
             ViewerMsg::Common(message) => self.handle_common(message),
             input => {
                 if let Some(target) = &mut self.input {
@@ -928,6 +920,24 @@ impl Desktop<'_> {
                 }
             }
         }
+    }
+
+    /// Runs `change`, and tells the viewer the display of the window or the error.
+    fn change_window(&self, change: impl FnOnce() -> Result<Option<u32>, String> + Send + 'static) {
+        let out = self.late.clone();
+        spawn_blocking(move || {
+            // It can be the active window already, and then the watcher sees no change.
+            let message = match change() {
+                Ok(display) => display.map(|display| HostMsg::ActiveDisplay { display }),
+                Err(text) => {
+                    let code = NOTICE_ERROR;
+                    Some(HostMsg::Notice { code, text })
+                }
+            };
+            if let Some(message) = message {
+                let _ = out.blocking_send(message);
+            }
+        });
     }
 
     fn handle_common(&mut self, message: Common) {

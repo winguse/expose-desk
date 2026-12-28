@@ -34,6 +34,7 @@ const SPEC = {
   AddCode: [0x56, 'text text'],
   FillWindows: [0x57, 'on bool'],
   ShowApps: [0x59, ''],
+  PlaceWindow: [0x5a, 'window u32 display u32 half u8'],
   ArrangeDisplays: [0x58, 'list bytes'],
   Ping: [0x60, 'value big'],
   Pong: [0x61, 'value big'],

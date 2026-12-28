@@ -70,6 +70,15 @@ pub enum Common {
     Pong(u64),
 }
 
+/// One half of a display.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Half {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ViewerMsg {
     StreamRequest(StreamRequest),
@@ -132,6 +141,12 @@ pub enum ViewerMsg {
     },
     ActivateWindow {
         window: u32,
+    },
+    /// Moves a window to a display (0 = keep its display), or to one half of it.
+    PlaceWindow {
+        window: u32,
+        display: u32,
+        half: Option<Half>,
     },
     /// Opens the list of all apps.
     ShowApps,
@@ -294,7 +309,7 @@ impl<'a> Reader<'a> {
 pub fn decode_viewer(msg: &[u8]) -> Result<Option<ViewerMsg>, ()> {
     let mut r = Reader(msg);
     let kind = r.u8().ok_or(())?;
-    if !matches!(kind, 0x10..=0x13 | 0x20..=0x26 | 0x30 | 0x40..=0x44 | 0x46 | 0x50..=0x59 | 0x60..=0x63)
+    if !matches!(kind, 0x10..=0x13 | 0x20..=0x26 | 0x30 | 0x40..=0x44 | 0x46 | 0x50..=0x5a | 0x60..=0x63)
     {
         return Ok(None);
     }
@@ -383,6 +398,18 @@ fn decode_known(kind: u8, r: &mut Reader) -> Option<ViewerMsg> {
         }
         0x57 => FillWindows { on: r.bool()? },
         0x59 => ShowApps,
+        0x5a => PlaceWindow {
+            window: r.u32()?,
+            display: r.u32()?,
+            half: match r.u8()? {
+                0 => None,
+                1 => Some(Half::Left),
+                2 => Some(Half::Right),
+                3 => Some(Half::Top),
+                4 => Some(Half::Bottom),
+                _ => return None,
+            },
+        },
         0x56 if r.0.len() == 22 => AddCode(r.text()?),
         0x30 if r.0.len() <= MAX_CLIPBOARD => Common(self::Common::Clipboard(r.text()?)),
         0x40 => Common(self::Common::FileBegin {
@@ -673,6 +700,16 @@ mod tests {
             Ok(Some(ViewerMsg::FillWindows { on: true }))
         );
         assert_eq!(decode_viewer(&[0x59]), Ok(Some(ViewerMsg::ShowApps)));
+        let place = |half| ViewerMsg::PlaceWindow {
+            window: 9,
+            display: 3,
+            half,
+        };
+        let message = |half| [0x5a, 0, 0, 0, 9, 0, 0, 0, 3, half];
+        assert_eq!(decode_viewer(&message(0)), Ok(Some(place(None))));
+        let bottom = Some(place(Some(Half::Bottom)));
+        assert_eq!(decode_viewer(&message(4)), Ok(bottom));
+        assert_eq!(decode_viewer(&message(5)), Err(()));
         let code = "abcdefghijklmnopqrstuv";
         assert_eq!(
             decode_viewer(format!("\x56{code}").as_bytes()),

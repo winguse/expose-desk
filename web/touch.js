@@ -1,6 +1,8 @@
-// Touch gestures: tap = click, long press or two-finger tap = right click, one finger = drag,
-// long press and move = drag, tap then touch and move = drag, two fingers = scroll (x or y) or pinch zoom,
+// Touch gestures: tap = click, long press or two-finger tap = right click, long press and move = drag,
+// tap then touch and move = drag, two fingers = scroll (x or y) or pinch zoom,
 // three fingers = tap or swipe, app.js selects the action. index.html has the list for the user.
+// As a finger (the default), one finger pans a picture that is larger than the stage. If all of it is visible, the
+// pointer goes to the finger without the button. A drag near an edge pans too. A tap before a movement changes nothing.
 // As a trackpad, one finger moves the pointer without the button.
 // As a touch screen, one finger scrolls and does not move the pointer.
 // Direct: the mouse button is down while one finger touches, so a finger or a stylus can draw.
@@ -11,6 +13,9 @@ const PINCH = 24;
 const SWIPE = 40;
 const LANDING = 150; // ms for three fingers to arrive, also if the first ones move already
 const LONG_PRESS = 450;
+const FINGER_PRESS = 650; // finger: longer, because a finger can rest before it pans
+const EDGE = 44; // finger: pixels from an edge where a drag pans
+const EDGE_SPEED = 14; // pixels for each frame, at the edge
 const DOUBLE_TAP = 350;
 const CONTACT = 80; // direct: ms for a second finger to arrive before the button goes down
 const MAX_SPEED = 3; // trackpad: slow movements are exact, fast ones go further
@@ -30,8 +35,50 @@ export function penOf({ force, altitudeAngle, azimuthAngle }) {
   };
 }
 
+const STEP = 18; // pixels for one arrow key
+const REPEAT_AFTER = 400; // ms, then as a key that stays down
+const REPEAT = 70;
+
+/**
+ * One button for the four arrow keys. Each step of a drag is one key, also after a change of the direction. If the
+ * finger stops, the last key repeats. `key(code)`: press it. `done()`: the drag ended.
+ */
+export function dragArrows(button, key, done) {
+  let from = null; // where the next step starts
+  let timer = 0;
+  const repeat = (code) => {
+    key(code);
+    timer = setTimeout(repeat, REPEAT, code);
+  };
+  button.addEventListener('pointerdown', (e) => {
+    if (e.button || from) return;
+    button.setPointerCapture(e.pointerId);
+    from = [e.clientX, e.clientY];
+  });
+  button.addEventListener('pointermove', (e) => {
+    if (!from) return;
+    const [dx, dy] = [e.clientX - from[0], e.clientY - from[1]];
+    const across = Math.abs(dx) > Math.abs(dy);
+    const way = across ? dx : dy;
+    const steps = Math.trunc(Math.abs(way) / STEP);
+    if (!steps) return;
+    const code = across ? (way > 0 ? 'ArrowRight' : 'ArrowLeft') : way > 0 ? 'ArrowDown' : 'ArrowUp';
+    for (let i = 0; i < steps; i++) key(code);
+    const used = Math.sign(way) * steps * STEP;
+    from = across ? [from[0] + used, e.clientY] : [e.clientX, from[1] + used]; // a drag is never exactly straight
+    clearTimeout(timer);
+    timer = setTimeout(repeat, REPEAT_AFTER, code);
+  });
+  button.addEventListener('lostpointercapture', () => {
+    clearTimeout(timer);
+    from = null;
+    done();
+  });
+}
+
 export class Touch {
-  trackpad = false; // false: the pointer goes to the finger
+  // All three false: finger.
+  trackpad = false; // one finger moves the pointer from where it is
   touchscreen = false; // one finger scrolls, and the content stays below it
   direct = false; // one finger is the mouse button
   width = 0; // of the display, in Mac points
@@ -41,7 +88,7 @@ export class Touch {
   #input;
   #redraw;
   #three;
-  #state = 'idle'; // press, armed, move, drag, two, scroll, pinch, three, done
+  #state = 'idle'; // press, armed, move, pan, drag, two, scroll, pinch, three, done
   #began; // time of the first finger
   #clicks; // of the drag
   #again; // this touch comes directly after a tap at the same place
@@ -64,6 +111,10 @@ export class Touch {
     this.#three = three;
   }
 
+  get #finger() {
+    return !(this.trackpad || this.touchscreen || this.direct);
+  }
+
   attach(stage) {
     const listen = (type, run) =>
       stage.addEventListener(
@@ -84,11 +135,11 @@ export class Touch {
   }
 
   start(points) {
-    clearTimeout(this.#timer);
     if (this.#state === 'drag') {
       if (!points[0].pen || this.#start.pen) return;
       this.#release(); // the hand came before the pen
     }
+    clearTimeout(this.#timer);
     const now = performance.now();
     if (this.#state === 'idle') {
       this.#began = now;
@@ -105,7 +156,7 @@ export class Touch {
         this.#timer = setTimeout(() => {
           this.#state = 'armed';
           globalThis.navigator?.vibrate?.(10);
-        }, LONG_PRESS);
+        }, this.#finger ? FINGER_PRESS : LONG_PRESS);
     } else if (points.length === 2 && this.#state !== 'done') {
       this.#state = 'two';
       this.#start = this.#last = measure(points);
@@ -123,13 +174,19 @@ export class Touch {
     if (this.#state === 'press' || this.#state === 'armed') {
       if (distance(p, this.#start) < SLOP) return;
       clearTimeout(this.#timer);
-      const drag = !(this.trackpad || this.touchscreen) || this.#state === 'armed' || this.#again;
+      const drag = this.direct || this.#state === 'armed' || (this.#again && !this.#finger);
       this.#state = 'move';
       if (drag) this.#press();
       else if (this.touchscreen) {
         this.#input.move(this.#target(this.#start)); // the Mac scrolls what is below the pointer
         this.#startScroll(p, this.width / this.#view.rect.w);
-      }
+      } else if (this.#finger && this.#view.part()) this.#state = 'pan';
+    }
+    if (this.#state === 'pan') {
+      this.#view.pan(p.x - this.#last.x, p.y - this.#last.y);
+      this.#last = p;
+      this.#redraw();
+      return;
     }
     if (this.#state === 'move' || this.#state === 'drag') {
       if (this.trackpad) {
@@ -160,8 +217,10 @@ export class Touch {
     const m = points.length < 2 ? p : measure(points);
     if (this.#state === 'two') {
       if (Math.abs(m.d - this.#start.d) > PINCH) this.#state = 'pinch';
-      else if (distance(m, this.#start) > SLOP) this.#startScroll(m, this.scrollSpeed);
-      else return;
+      else if (distance(m, this.#start) > SLOP) {
+        if (this.#finger) this.#input.move(this.#target(this.#start)); // scroll what is below the fingers
+        this.#startScroll(m, this.scrollSpeed);
+      } else return;
     }
     if (this.#state === 'pinch') {
       this.#view.zoomAt(this.#last.x, this.#last.y, m.d / this.#last.d);
@@ -202,6 +261,21 @@ export class Touch {
     this.#clicks = this.direct && this.#again ? this.#tap.clicks + 1 : 1;
     this.#input.pen = this.#start.pen;
     this.#input.button(0, true, this.#clicks, this.#target(this.#start));
+    if (this.#finger) this.#timer = setTimeout(() => this.#edgePan(), FRAME);
+  }
+
+  /** Pans while a drag is near an edge, also if the finger does not move. */
+  #edgePan() {
+    this.#timer = setTimeout(() => this.#edgePan(), FRAME);
+    const near = (space) => Math.min(1, Math.max(0, 1 - space / EDGE));
+    const { x, y } = this.#last;
+    const [w, h] = this.#view.stage;
+    const before = this.#view.rect;
+    this.#view.pan((near(x) - near(w - x)) * EDGE_SPEED, (near(y) - near(h - y)) * EDGE_SPEED);
+    const { rect } = this.#view;
+    if (rect.x === before.x && rect.y === before.y) return;
+    this.#input.move(this.#target(this.#last));
+    this.#redraw();
   }
 
   #release() {

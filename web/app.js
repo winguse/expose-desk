@@ -6,7 +6,7 @@ import { Direct, directSupported, stunServer } from './direct.js';
 import { HDR, Video, supportedCodecs } from './video.js';
 import { Audio, audioSupported } from './audio.js';
 import { Input, View, fitSize } from './input.js';
-import { Touch } from './touch.js';
+import { Touch, dragArrows } from './touch.js';
 import { Keyboard } from './keyboard.js';
 import { Files } from './files.js';
 import { Details, pairOf } from './stats.js';
@@ -718,12 +718,56 @@ const apps = new Apps($('strip'), {
     $('stack').replaceChildren($('stack').firstElementChild, ...icons);
     $('for-browser').hidden = !BROWSER.test(list[0]?.name);
   },
-  double() {
-    allWindows = !allWindows;
-    toast(allWindows ? 'Windows of all displays' : 'Windows of this display', 2000);
-    watchWindows();
-  },
+  double: toggleAllWindows,
+  menu: openWindowMenu,
 });
+function toggleAllWindows() {
+  allWindows = !allWindows;
+  toast(allWindows ? 'Windows of all displays' : 'Windows of this display', 2000);
+  watchWindows();
+}
+
+// The menu of one window
+const windowMenu = $('window-menu');
+let menuWindow = 0;
+let menuAt = null; // the place of the icon on the page
+function openWindowMenu(window, button) {
+  menuWindow = window;
+  menuAt = button.getBoundingClientRect();
+  $('move-to').hidden = displays.length < 2;
+  $('move-to').open = false;
+  $('move-list').replaceChildren(
+    ...displays.map((d) => {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.textContent = d.name || 'Display';
+      item.addEventListener('click', () => placeWindow(d.id, 0));
+      return item;
+    }),
+  );
+  $('toast').hidden = true; // it can be on the menu
+  windowMenu.hidden = false;
+  putWindowMenu();
+}
+/** Beside the icon, and inside of the page. */
+function putWindowMenu() {
+  const page = $('app').getBoundingClientRect();
+  const { offsetWidth: w, offsetHeight: h } = windowMenu;
+  const side = getComputedStyle($('strip')).flexDirection === 'column';
+  const x = side ? menuAt.left - w - 6 : menuAt.left;
+  const y = side ? menuAt.top - page.top : menuAt.top > page.height / 2 ? menuAt.top - page.top - h - 6 : menuAt.bottom - page.top + 6;
+  windowMenu.style.left = `${Math.max(6, Math.min(x, page.width - w - 6))}px`;
+  windowMenu.style.top = `${Math.max(6, Math.min(y, page.height - h - 6))}px`;
+}
+$('move-to').addEventListener('toggle', () => windowMenu.hidden || putWindowMenu());
+function placeWindow(display, half) {
+  if (half && fill) setFill(false); // it would make the window large again
+  send('PlaceWindow', { window: menuWindow, display, half });
+  closePanels();
+}
+for (const b of windowMenu.querySelectorAll('[data-half]')) {
+  b.addEventListener('click', () => placeWindow(0, Number(b.dataset.half)));
+}
 
 // ---- Clipboard ----
 
@@ -795,18 +839,30 @@ function toggleStrip(open) {
 }
 function closePanels(except) {
   for (const panel of document.querySelectorAll('details[open]')) if (panel !== except) panel.open = false;
+  windowMenu.hidden = true;
   if (except !== $('stack')) toggleStrip(false);
 }
+// The first tap on the stack opens the row there, so the second one of a double tap is on the row.
+let stackTap = -DOUBLE_TAP;
+$('bottom').addEventListener('click', (e) => {
+  if (performance.now() - stackTap > DOUBLE_TAP) return;
+  stackTap = -DOUBLE_TAP;
+  e.stopImmediatePropagation();
+  toggleAllWindows();
+}, true);
 for (const id of ['top', 'bottom']) {
   $(id).addEventListener('click', ({ target }) => {
-    if (!target.closest('.panel, #apps')) closePanels(target.closest('details, button'));
+    if (!target.closest('.panel, #strip')) closePanels(target.closest('details, button'));
   }, true);
 }
 $('shade').addEventListener('click', () => {
   closePanels();
   if (!coarse) focusMac();
 });
-$('stack').addEventListener('click', () => toggleStrip(true));
+$('stack').addEventListener('click', () => {
+  stackTap = performance.now();
+  toggleStrip(true);
+});
 $('stage').addEventListener('pointerdown', () => toggleStrip(false));
 $('launcher').addEventListener('click', () => send('ShowApps')); // closePanels shows the buttons again
 $('mode').addEventListener('click', () => {
@@ -822,7 +878,7 @@ for (const id of ['top', 'bottom']) {
   $(id).addEventListener('click', (e) => e.detail && !coarse && ready() && e.target.closest('button') && focusMac());
 }
 $('mode').hidden = !navigator.maxTouchPoints;
-for (const b of document.querySelectorAll('nav button:not([title])')) b.title = b.ariaLabel ?? '';
+for (const b of document.querySelectorAll('nav button:not([title]), #keys button:not([title])')) b.title = b.ariaLabel ?? '';
 
 /** Makes the buttons of a row that scrolls a little larger, so that its end always cuts one: the user sees that there are more. */
 function cutLast(row) {
@@ -1057,12 +1113,15 @@ document.addEventListener('fullscreenchange', refit);
 const FILL = 'expose-desk fill';
 let fill = (localStorage.getItem(FILL) ?? String(coarse)) === 'true';
 $('fill').setAttribute('aria-pressed', fill);
-$('fill').addEventListener('click', () => {
-  fill = !fill;
+function setFill(on) {
+  fill = on;
   localStorage.setItem(FILL, fill);
   $('fill').setAttribute('aria-pressed', fill);
-  toast(fill ? 'The active window fills the display' : 'Windows have their old size', 2000);
   send('FillWindows', { on: fill });
+}
+$('fill').addEventListener('click', () => {
+  setFill(!fill);
+  toast(fill ? 'The active window fills the display' : 'Windows have their old size', 2000);
 });
 
 function setAudio(on) {
@@ -1189,14 +1248,28 @@ function showSticky() {
 // Keep the focus in the text field, so that the soft keyboard stays open.
 for (const type of ['pointerdown', 'mousedown']) {
   $('keys').addEventListener(type, (e) => e.target !== macPassword && e.preventDefault());
-  for (const id of ['top', 'bottom', 'shade']) {
+  for (const id of ['top', 'bottom', 'shade', 'window-menu']) {
     $(id).addEventListener(type, (e) => input.soft && !e.target.closest('select, input, label') && e.preventDefault());
   }
 }
-$('keys').addEventListener('click', ({ target: { dataset } }) => {
-  if (dataset.mod) input.toggleSticky(dataset.mod);
-  else if (dataset.key) input.tap(dataset.key);
+$('keys').addEventListener('click', ({ target }) => {
+  const { mod, key } = target.closest('button')?.dataset ?? {};
+  if (mod) input.toggleSticky(mod);
+  else if (key) input.tap(key);
 });
+// Shift, Option and Cmd are for all keys of one drag, for example to select text.
+let arrowUsed = false;
+dragArrows(
+  $('arrows'),
+  (code) => {
+    arrowUsed = true;
+    input.tapHeld(code);
+  },
+  () => {
+    if (arrowUsed) input.releaseSticky();
+    arrowUsed = false;
+  },
+);
 
 for (const b of document.querySelectorAll('[data-combo]')) {
   b.addEventListener('click', () => input.shortcut(...b.dataset.combo.split(' ')));
