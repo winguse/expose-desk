@@ -26,6 +26,7 @@ The expose server and any proxy cannot read or change a session without detectio
 - Picture in picture in a home screen app on iOS opens `x-safari-https://<host>/?pip=<display>#<code>`, because Safari does not share the storage of the app. The code is a one-time code as in the QR code, valid for 30 seconds. The viewer makes it and sends it to the Mac through the encrypted session (AddCode). The server sees only `?pip=<display>`.
 - No fragment and no saved secret: show the password page. Its **Scan QR code** button opens the camera. The page reads the QR code itself, and sends no picture. It accepts only a link with its own origin, then continues as with a link.
 - A QR code never contains the password, only a one-time code.
+- The viewer has a field for other passwords that the user types on the Mac. It sends the text as normal typed text through the encrypted session, clears the field, and saves nothing. The browser or password manager can offer to save it.
 
 ## Privacy screen
 

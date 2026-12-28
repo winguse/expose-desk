@@ -208,7 +208,7 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
 #transfers span { display: block; overflow-wrap: anywhere; }
 #transfers progress { width: 60%; margin-right: 8px; accent-color: var(--accent); }
 
-#keys { display: flex; gap: 6px; overflow-x: auto; padding: 6px; background: var(--bg); flex: none; }
+#keys { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 6px; background: var(--bg); flex: none; }
 /*
  * The soft keyboard needs a text field with the focus, but nobody must see it. iOS zooms in below 16px.
  * It is at the top, so that iOS does not move the page to show it above the keyboard.
@@ -216,6 +216,19 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
 #sink { position: absolute; left: 0; top: 0; width: 1px; height: 1px; padding: 0; border: 0; resize: none; font-size: 16px; opacity: 0; pointer-events: none; }
 #keys:not(.open) { position: absolute; bottom: 0; left: 0; width: 1px; height: 1px; padding: 0; overflow: hidden; opacity: 0; pointer-events: none; }
 #keys:not(.open) button { display: none; }
+#keys svg { width: 21px; height: 21px; }
+#password-form { display: flex; flex: 1; gap: 6px; }
+#password-form ~ button { display: none; }
+#mac-password { flex: 1; min-width: 0; font-size: 16px; padding-right: 44px; }
+#password-show { margin-left: -48px; padding: 5px 10px; border-color: #0000; background: none; }
+#password-show[aria-pressed=true] { color: var(--accent); }
+
+/* If the text is too long, its end shows. */
+#composing {
+  position: absolute; z-index: 1; left: 50%; bottom: 8px; transform: translateX(-50%); max-width: calc(100% - 16px); padding: 4px 12px;
+  display: flex; justify-content: flex-end; overflow: hidden; white-space: pre; pointer-events: none;
+  border-radius: 8px; font-size: 20px; background: var(--bg); box-shadow: var(--shadow);
+}
 
 #toast { position: absolute; z-index: 4; left: 50%; bottom: 64px; transform: translateX(-50%); margin: 0; padding: 10px 14px; max-width: calc(100% - 32px); }
 #stage.drop { outline: 3px dashed var(--accent); outline-offset: -6px; }

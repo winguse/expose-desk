@@ -15,6 +15,8 @@ export const KEYS = Object.create(null);
 CODES.trim().split(/\s+/).forEach((code, i) => code !== '-' && (KEYS[code] = i));
 
 const SWAP = { ControlLeft: 'MetaLeft', ControlRight: 'MetaRight', MetaLeft: 'ControlLeft', MetaRight: 'ControlRight' };
+// A real keyboard changes these keys itself while Fn is down.
+const FN = { Backspace: 'Delete', ArrowLeft: 'Home', ArrowRight: 'End', ArrowUp: 'PageUp', ArrowDown: 'PageDown' };
 const MODIFIER = /^(Meta|Control|Alt|Shift|Fn)/;
 const PUNCTUATION = {
   ' ': 'Space', '-': 'Minus', '=': 'Equal', '[': 'BracketLeft', ']': 'BracketRight', '\\': 'Backslash',
@@ -117,6 +119,7 @@ export class Input {
   on = false;
   swap = false; // Ctrl acts as Cmd
   soft = false; // the soft keyboard is open
+  local = false; // the user types in the password field of the page, not on the Mac
   sticky = new Set(); // modifiers held by the key bar
   #send;
   #handlers;
@@ -132,7 +135,8 @@ export class Input {
   #win = globalThis; // the window of the stage
 
   /**
-   * `handlers`: `busy()`, `paste(text)` (false if it cannot send), `sticky()`, and `over(e, win)`: if a drag is
+   * `handlers`: `busy()`, `paste(text)` (false if it cannot send), `sticky()`,
+   * `composing(text)` for the text that an input method did not complete yet, and `over(e, win)`: if a drag is
    * over a different window, the `[point, send]` of that window.
    */
   constructor(send, handlers) {
@@ -175,8 +179,10 @@ export class Input {
     this.#clearSink();
     sink.addEventListener('input', (e) => e.isComposing || this.#readSink());
     sink.addEventListener('compositionstart', () => (this.composing = true));
+    sink.addEventListener('compositionupdate', (e) => this.#handlers.composing(e.data));
     sink.addEventListener('compositionend', () => {
       this.composing = false;
+      this.#handlers.composing('');
       setTimeout(() => this.composing || this.#readSink());
     });
     document.addEventListener('paste', (e) => {
@@ -239,7 +245,7 @@ export class Input {
 
   /** False for events of the toolbar and the login form. */
   #mine(e) {
-    return this.on && (e.target === this.#win.document.body || e.target === this.sink);
+    return this.on && !this.local && (e.target === this.#win.document.body || e.target === this.sink);
   }
 
   /** Sends the state if the Mac does not have it. */
@@ -272,6 +278,7 @@ export class Input {
     if (this.soft && e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) return; // arrives as text
     if (code === 'CapsLock') return; // see capsLock()
     if (this.swap) code = SWAP[code] ?? code;
+    if (this.sticky.has('Fn')) code = FN[code] ?? code;
     const held = [...this.#pressed.values()];
     if (code === 'KeyV' && (held.includes(KEYS.MetaLeft) || held.includes(KEYS.MetaRight))) {
       // Let the browser give its clipboard to the paste event, then send V.
@@ -326,6 +333,7 @@ export class Input {
   }
 
   tap(code) {
+    if (this.sticky.has('Fn')) code = FN[code] ?? code;
     this.#key('tap', KEYS[code], true);
     this.#key('tap', KEYS[code], false);
     this.#releaseSticky();
@@ -366,7 +374,7 @@ export class Input {
   #readSink() {
     const { value } = this.sink;
     this.#clearSink();
-    if (!this.on) return;
+    if (!this.on || this.local) return;
     if (!value.startsWith(BLANK)) this.tap('Backspace');
     const text = value.replaceAll(BLANK, '');
     if (text) this.text(text);

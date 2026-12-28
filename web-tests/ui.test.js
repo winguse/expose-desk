@@ -316,6 +316,9 @@ test('sticky modifier, text and large text', () => {
   input.toggleSticky('MetaLeft');
   input.text('c');
   assert.deepEqual(take(), [[0x37, true], [8, true], [8, false], [0x37, false]]);
+  input.toggleSticky('Fn');
+  input.tap('Backspace'); // forward delete
+  assert.deepEqual(take(), [[0x3f, true], [0x75, true], [0x75, false], [0x3f, false]]);
   input.text('hi\n');
   assert.deepEqual(take(), [['Text', 'hi'], [0x24, true], [0x24, false]]);
   input.text('x'.repeat(501));

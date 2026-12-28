@@ -59,6 +59,8 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 53 | The microphone and the camera of the viewer are not inputs of the Mac | Owner decision after a study: [MIC-CAMERA.md](MIC-CAMERA.md). |
 | 54 | Touch has a third mode: touch screen. One finger scrolls, and the content stays below it. A tap clicks, a hold is a right click, a hold and move drags. | Owner request. *(technical)* macOS has no touch screen input, so the viewer sends scroll and mouse events. |
 | 55 | With the privacy screen on, the viewer draws the pointer for touch only in trackpad mode | Owner request. In the other modes it does not move with the finger. |
+| 56 | The key bar has a password field, and the viewer types its text on the Mac. It does not press Return. | Owner request: password managers fill only a real, visible password field. The page has only this field or the normal text field, never both, because iCloud Keychain also filled the user name in the text field. |
+| 57 | The viewer shows the letters of an input method (for example Pinyin) while the user types them | Owner request. The real text field is not visible, so typing errors were not visible. |
 
 ## Known risks
 

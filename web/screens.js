@@ -103,6 +103,7 @@ class Extra {
       busy: this.#on.busy,
       paste: this.#on.paste,
       sticky() {},
+      composing() {},
     });
     this.input.swap = this.#on.swap();
     this.input.attach(stage, sink, view, win);

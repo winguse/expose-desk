@@ -69,6 +69,7 @@ function card(message, button) {
   $('password-row').hidden = !button || !!secret;
   $('remember-row').hidden = $('password-row').hidden;
   $('password').disabled = !button || !!secret; // a hidden required field blocks submit
+  $('password').type = $('password').disabled ? 'hidden' : 'password'; // password managers must not find it later
   $('scan').hidden = $('password-row').hidden || !navigator.mediaDevices;
   $('connect').hidden = !button;
   $('connect').textContent = button ?? '';
@@ -488,7 +489,7 @@ const audio = new Audio(() => {
   setAudio(false);
 });
 
-const input = new Input(send, { over: (e, win) => screens.over(e, win), busy: () => buffered() > 64 << 10, paste: toMac, sticky: showSticky });
+const input = new Input(send, { over: (e, win) => screens.over(e, win), busy: () => buffered() > 64 << 10, paste: toMac, sticky: showSticky, composing: showComposing });
 input.attach($('stage'), $('sink'), view);
 // The same directions as on a Mac trackpad: the picture moves with the fingers.
 const SWIPES = {
@@ -615,7 +616,7 @@ $('send-clipboard').addEventListener('click', async () => {
 
 // ---- Bars ----
 
-const focusMac = () => $('sink').focus({ preventScroll: true });
+const focusMac = () => input.sink.focus({ preventScroll: true });
 
 // One open panel at a time. A tap beside it closes it.
 function toggleStrip(open) {
@@ -963,20 +964,69 @@ $('small').addEventListener('leavepictureinpicture', () => {
 });
 
 function toggleKeys(open) {
+  closePassword(false);
   input.soft = open;
   $('keys').classList.toggle('open', open);
   $('keyboard').setAttribute('aria-pressed', open);
   if (open) focusMac();
-  else if (coarse) $('sink').blur();
+  else if (coarse) document.activeElement.blur(); // the text field or the password field
 }
 $('keyboard').addEventListener('click', () => toggleKeys(!input.soft));
+
+/** The text field is not visible, so this shows the letters for an input method, for example Pinyin. */
+function showComposing(text) {
+  $('composing').hidden = !text;
+  $('composing').firstChild.textContent = text;
+}
+
+// A password field in place of the keys. The page has only this field or the text field, never both: a password
+// manager also fills the text field, and that would go to the Mac.
+const sink = $('sink');
+const passwordForm = $('password-form');
+const macPassword = $('mac-password');
+const passwordShow = $('password-show');
+$('password-open').addEventListener('click', () => {
+  input.local = true;
+  $('keys').prepend(passwordForm);
+  macPassword.focus({ preventScroll: true }); // before the text field goes away, so that the soft keyboard stays open
+  sink.remove();
+});
+function showPassword(on) {
+  macPassword.type = on ? 'text' : 'password';
+  passwordShow.setAttribute('aria-pressed', on);
+}
+function closePassword(focus = true) {
+  if (!input.local) return;
+  $('keys').prepend(sink);
+  if (focus) focusMac();
+  macPassword.value = '';
+  showPassword(false);
+  passwordForm.remove();
+  input.local = false;
+}
+function sendPassword() {
+  input.text(macPassword.value);
+  closePassword();
+}
+$('password-send').addEventListener('click', sendPassword);
+$('password-cancel').addEventListener('click', () => closePassword());
+passwordShow.addEventListener('click', () => showPassword(macPassword.type === 'password'));
+macPassword.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== 'Escape') return;
+  e.preventDefault();
+  e.stopPropagation(); // the focus moves to the Mac, but this key is not for it
+  if (e.key === 'Enter') sendPassword();
+  else closePassword();
+});
+passwordForm.remove();
 
 function showSticky() {
   for (const b of document.querySelectorAll('[data-mod]')) b.setAttribute('aria-pressed', input.sticky.has(b.dataset.mod));
 }
 // Keep the focus in the text field, so that the soft keyboard stays open.
-$('keys').addEventListener('pointerdown', (e) => e.preventDefault());
-$('keys').addEventListener('mousedown', (e) => e.preventDefault());
+for (const type of ['pointerdown', 'mousedown']) {
+  $('keys').addEventListener(type, (e) => e.target !== macPassword && e.preventDefault());
+}
 $('keys').addEventListener('click', ({ target: { dataset } }) => {
   if (dataset.mod) input.toggleSticky(dataset.mod);
   else if (dataset.key) input.tap(dataset.key);
