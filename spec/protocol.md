@@ -153,7 +153,7 @@ WebRTC data channels over UDP, without the server. It is optional: until it work
   and the viewer answers it there, so that no proxy closes it.
 - If the direct connection fails after a side sent Direct, messages are lost. The side that sees it closes the WebSocket with
   code 4004. The viewer connects again at once, and tries a direct connection again after 60 s.
-- If there is no direct connection after 20 s, both sides stop trying, and the viewer shows a hint.
+- If there is no direct connection after 20 s, both sides stop this try. The viewer shows a hint one time, and tries again after 60 s.
 - Only the viewer uses a TURN server as a relay. For the Mac, the relay is one more address of the viewer.
 
 ## Dead viewer

@@ -27,6 +27,7 @@ let codecs = 0;
 let popDisplay = new URLSearchParams(location.search).get('pip');
 if (popDisplay !== null) history.replaceState(null, '', location.pathname + location.hash);
 let current = null; // the connection: { ws, session, timer, unanswered, direct }
+const DIRECT_RETRY = 60000; // ms
 let directAfter = 0; // time of the next try after a direct connection failed
 let retry = 0;
 let retryTimer = 0;
@@ -106,7 +107,7 @@ function incoming(c, bytes) {
   if (msg) receive(msg);
 }
 
-/** Tries to connect without the server. The tunnel continues until that works. */
+/** Tries to connect without the server, again and again. The tunnel continues until that works. */
 function goDirect(c) {
   const mode = $('route').value;
   if (current !== c || mode === 'off' || !directSupported()) return;
@@ -131,6 +132,7 @@ function goDirect(c) {
       if (direct.on) return directLost(c);
       c.direct = null;
       hintDirect(mode, servers.turn);
+      setTimeout(goDirect, DIRECT_RETRY, c);
     },
   };
   try {
@@ -158,7 +160,7 @@ function hintDirect(mode, turn) {
 
 /** Messages are lost, so connect again through the tunnel. */
 function directLost(c) {
-  directAfter = performance.now() + 60000;
+  directAfter = performance.now() + DIRECT_RETRY;
   lost(c, 0);
 }
 
@@ -393,7 +395,7 @@ function sampleStats() {
   const mbps = (stats.bytes * 8) / seconds / 1e6;
   const [fps, drawn] = [stats.frames, stats.drawn].map((n) => Math.round(n / seconds));
   stats.text = `${mbps.toFixed(1)} Mbps · ${fps} fps`;
-  stats.rates = `${fps} received, ${drawn} drawn, ${stats.mac?.skipped ?? 0} skipped by the Mac`;
+  stats.rates = `${fps} received, ${drawn} drawn, ${stats.mac?.skipped ?? 0} skipped`;
   details.add({ time: now, fps, mbps, delay: stats.delay, target: stats.mac && stats.mac.kbps / 1000 });
   stats.total += stats.bytes;
   Object.assign(stats, { bytes: 0, frames: 0, drawn: 0, since: now });
@@ -428,7 +430,7 @@ function statRows() {
     ['Codec', info && info.codec + (info.hdr ? ', HDR' : '')],
     ['Bit rate', mac && `target ${(mac.kbps / 1000).toFixed(1)}, limit ${(mac.max_kbps / 1000).toFixed(1)} Mbps`],
     ['Frames/s', stats.rates],
-    ['Waiting', mac && `${Math.round(mac.in_flight / 1024)} KB in the network, ${info?.queue ?? 0} frames in the decoder`],
+    ['Waiting', mac && `${Math.round(mac.in_flight / 1024)} KB in network, ${info?.queue ?? 0} in decoder`],
     ['Received', `${((stats.total + stats.bytes) / 1e6).toFixed(1)} MB`],
   ];
 }
