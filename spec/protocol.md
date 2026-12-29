@@ -56,6 +56,7 @@ Plaintext = `type u8` + body.
 | `0x24` | Text | text to type |
 | `0x25` | ReleaseAll | empty. Sent when the page loses focus. |
 | `0x26` | Pen | `pressure u16`, `tilt_x i16`, `tilt_y i16` |
+| `0x27` | Pinch | `amount i16`: change of the scale since the last message, 10000 = 100 %. `phase u8`: 1 = starts, 2 = moves, 3 = ends. Without a 3, ReleaseAll or a lost connection ends it. |
 | `0x46` | FileRequest | empty. Asks for the files that are on the Mac clipboard. |
 | `0x50` | VirtualDisplayAdd | `w u16`, `h u16`, `fps u8`, `hidpi u8` |
 | `0x51` | VirtualDisplayRemove | `display u32` |
@@ -68,7 +69,7 @@ Plaintext = `type u8` + body.
 | `0x5A` | PlaceWindow | `window u32`, `display u32` (0 = keep its display), `half u8` (0 = move only, 1 = left, 2 = right, 3 = top, 4 = bottom). The host answers as for ActivateWindow. |
 | `0x5B` | EndWindow | `window u32`, `end u8` (1 = close, 2 = hide the app, 3 = quit the app). For 1 and 3, the host answers as for ActivateWindow. |
 | `0x58` | ArrangeDisplays | for each display: `id u32`, `x i32`, `y i32` |
-| `0x62` | RtcOffer | `stun_len u8`, `stun`, then the SDP offer. `stun` is the STUN server for the Mac as `host:port`. If it is empty, the Mac asks no server and uses only LAN and VPN addresses. |
+| `0x62` | RtcOffer | `stun_len u8`, `stun`, then the SDP offer. `stun` has the STUN servers for the Mac as `host:port`, with a space between them. The Mac uses the first one that answers. A TURN server can be in the list, because it also answers STUN. If it is empty, the Mac asks no server. |
 | `0x52` | FitDisplay | `display u32`, `w u16`, `h u16`, `fps u8`, `all u8`. `w` = 0 removes it. |
 
 - `x` and `y`: 0 to 65535 across the streamed display.
@@ -152,7 +153,8 @@ WebRTC data channels over UDP, without the server. It is optional: until it work
   and the viewer answers it there, so that no proxy closes it.
 - If the direct connection fails after a side sent Direct, messages are lost. The side that sees it closes the WebSocket with
   code 4004. The viewer connects again at once, and tries a direct connection again after 60 s.
-- If there is no direct connection after 20 s, both sides stop trying.
+- If there is no direct connection after 20 s, both sides stop trying, and the viewer shows a hint.
+- Only the viewer uses a TURN server as a relay. For the Mac, the relay is one more address of the viewer.
 
 ## Dead viewer
 

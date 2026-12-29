@@ -33,9 +33,9 @@ export function penOf({ force, altitudeAngle, azimuthAngle }) {
   };
 }
 
-const STEP = 18; // pixels for one arrow key
+const STEP = 36; // pixels for one arrow key
 const REPEAT_AFTER = 400; // ms, then as a key that stays down
-const REPEAT = 70;
+const REPEAT = 200;
 
 /**
  * One button for the four arrow keys. Each step of a drag is one key, also after a change of the direction. If the

@@ -18,6 +18,7 @@ const SPEC = {
   Text: [0x24, 'text text'],
   ReleaseAll: [0x25, ''],
   Pen: [0x26, 'pressure u16 tilt_x i16 tilt_y i16'],
+  Pinch: [0x27, 'amount i16 phase u8'],
   Clipboard: [0x30, 'text text'],
   FileBegin: [0x40, 'id u32 size u64 name text'],
   FileChunk: [0x41, 'id u32 data bytes'],

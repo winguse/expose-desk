@@ -111,17 +111,21 @@
           </select>
         </label>
         <label>Direct connection
-          <select id="direct" data-save>
-            <option value="on">On</option>
-            <option value="lan">Only LAN or VPN</option>
+          <select id="route" data-save>
+            <option value="default">Default</option>
+            <option value="servers">Use STUN / TURN</option>
             <option value="off">Off</option>
           </select>
         </label>
-        <div id="stun-row">
-          <label>STUN server <input id="stun" data-save maxlength="200" placeholder="stun.cloudflare.com:3478" autocapitalize="off" autocomplete="off" spellcheck="false"></label>
-          <small>It sees the IP addresses of this device and the Mac, but no content.</small>
+        <small id="route-hint"></small>
+        <div id="servers-row">
+          <label>STUN and TURN servers, one on each line
+            <textarea id="servers" data-save rows="4" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
+          </label>
+          <small>For TURN: turn:host:3478 user password. These servers see the IP addresses of this device and the Mac. A TURN server also carries the encrypted data if there is no direct way.</small>
         </div>
         <label><input id="swap" type="checkbox" data-save> Ctrl key acts as Cmd</label>
+        <small>Pinch on a trackpad: zoom in the Mac app. Option (Alt) and pinch: zoom the video.</small>
         <label><input type="checkbox" data-remember> Remember the password on this device</label>
         <small>Anyone who can use this device can then control the Mac.</small>
         <fieldset id="touch">
@@ -136,15 +140,16 @@
           </label>
           <label>Mode
             <select id="touch-mode" data-save>
-              <option value="trackpad">Trackpad</option>
-              <option value="finger">Pointer goes to the finger: 1 finger drags</option>
-              <option value="touchscreen">Touch screen: 1 finger moves the content</option>
-              <option value="direct">Direct touch: 1 finger draws and drags</option>
+              <option value="trackpad" data-hint="1 finger moves the pointer">Trackpad</option>
+              <option value="finger" data-hint="The pointer goes to the finger, 1 finger drags">Follow finger</option>
+              <option value="touchscreen" data-hint="1 finger moves the content">Touch screen</option>
+              <option value="direct" data-hint="1 finger draws and drags">Pencil</option>
             </select>
           </label>
+          <small id="touch-hint"></small>
           <dl>
             <dt>Tap</dt><dd>Click</dd>
-            <dt>Tap with 2 fingers, or hold (not in direct touch)</dt><dd>Right click</dd>
+            <dt>Tap with 2 fingers, or hold (not in pencil mode)</dt><dd>Right click</dd>
             <dt>Tap, then touch and move (not in touch screen)</dt><dd>Drag</dd>
             <dt>Hold, then move</dt><dd>Drag</dd>
             <dt>Move 2 fingers</dt><dd>Scroll</dd>

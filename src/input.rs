@@ -18,6 +18,12 @@ const WACOM_STYLUS: i64 = 0x0802;
 /// `NX_TABLET_CAPABILITY_*`: device id, tilt x, tilt y and pressure.
 const PEN_CAPABILITIES: i64 = 0x0001 | 0x0080 | 0x0100 | 0x0400;
 
+const GESTURE: CGEventType = CGEventType(29); // NSEventTypeGesture
+const GESTURE_KIND: CGEventField = CGEventField(110);
+const GESTURE_ZOOM: i64 = 8; // kIOHIDEventTypeZoom
+const GESTURE_AMOUNT: CGEventField = CGEventField(113);
+const GESTURE_PHASE: CGEventField = CGEventField(132);
+
 /// Releases all pressed keys and buttons on drop.
 pub struct Input {
     display: u32,
@@ -31,6 +37,7 @@ pub struct Input {
     pen: Option<[f64; 3]>,
     /// Of the last scroll.
     scroll_phase: u8,
+    pinching: bool,
 }
 
 impl Input {
@@ -44,6 +51,7 @@ impl Input {
             pos: CGPoint::ZERO,
             pen: None,
             scroll_phase: 0,
+            pinching: false,
         }
     }
 
@@ -52,7 +60,7 @@ impl Input {
         std::mem::replace(&mut self.display, display)
     }
 
-    /// Handles the `0x20` to `0x26` messages. Ignores others.
+    /// Handles the `0x20` to `0x27` messages. Ignores others.
     pub fn handle(&mut self, msg: &ViewerMsg) {
         match *msg {
             ViewerMsg::PointerMove { x, y } => self.pointer_move(x, y),
@@ -64,6 +72,7 @@ impl Input {
                 y,
             } => self.pointer_button(button, down, clicks, x, y),
             ViewerMsg::Scroll { dx, dy, phase } => self.scroll(dx, dy, phase),
+            ViewerMsg::Pinch { amount, phase } => self.pinch(f64::from(amount) / 10000.0, phase),
             ViewerMsg::Key { keycode, down } => self.key(keycode, down),
             ViewerMsg::Text(ref text) => type_text(text),
             ViewerMsg::ReleaseAll => self.release_all(),
@@ -211,6 +220,20 @@ impl Input {
         }
     }
 
+    /// macOS has no public way to make this event. These are the numbers that its own trackpad events have.
+    fn pinch(&mut self, amount: f64, phase: u8) {
+        self.pinching = phase != 3;
+        let Some(event) = CGEvent::new(None) else {
+            return;
+        };
+        CGEvent::set_type(Some(&event), GESTURE);
+        CGEvent::set_integer_value_field(Some(&event), GESTURE_KIND, GESTURE_ZOOM);
+        let phase = if phase == 3 { 4 } else { phase.into() }; // `CGGesturePhase`
+        CGEvent::set_integer_value_field(Some(&event), GESTURE_PHASE, phase);
+        CGEvent::set_double_value_field(Some(&event), GESTURE_AMOUNT, amount);
+        self.post(event);
+    }
+
     fn key(&mut self, key: u16, down: bool) {
         let held = self.keys.contains(&key);
         if held == down && (!down || modifier(key).is_some()) {
@@ -247,6 +270,9 @@ impl Input {
             1 | 2 => self.scroll(0, 0, 3),
             4 | 5 => self.scroll(0, 0, 6),
             _ => {}
+        }
+        if self.pinching {
+            self.pinch(0.0, 3);
         }
         while let Some(&key) = self.keys.last() {
             self.key(key, false);
@@ -393,6 +419,7 @@ fn send(event: CFRetained<CGEvent>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use objc2_app_kit::{NSEvent, NSEventPhase, NSEventType};
     use objc2_core_foundation::CGSize;
     use objc2_core_graphics::CGMainDisplayID;
     use std::cell::RefCell;
@@ -663,6 +690,31 @@ mod tests {
             .collect();
         let gesture = [(0, 0), (1, 0), (2, 0), (4, 0), (0, 1), (0, 2), (0, 3)];
         assert_eq!(phases, [&gesture[..], &[(2, 0), (4, 0)]].concat());
+    }
+
+    /// AppKit must read the events as a real pinch.
+    #[test]
+    fn pinch_is_a_magnify_event_and_ends_on_release() {
+        let mut i = input();
+        for (amount, phase) in [(0, 1), (-2500, 2)] {
+            i.handle(&ViewerMsg::Pinch { amount, phase });
+        }
+        i.handle(&ViewerMsg::ReleaseAll);
+        i.handle(&ViewerMsg::ReleaseAll);
+        let seen: Vec<_> = posted()
+            .iter()
+            .map(|e| {
+                let e = NSEvent::eventWithCGEvent(e).unwrap();
+                assert_eq!(e.r#type(), NSEventType::Magnify);
+                (e.magnification(), e.phase())
+            })
+            .collect();
+        let want = [
+            (0.0, NSEventPhase::Began),
+            (-0.25, NSEventPhase::Changed),
+            (0.0, NSEventPhase::Ended),
+        ];
+        assert_eq!(seen, want);
     }
 
     #[test]

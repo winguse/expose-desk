@@ -6,10 +6,25 @@ const OPEN_TIME = 20000;
 
 export const directSupported = () => typeof RTCPeerConnection !== 'undefined';
 
-/** `host:port` from the text of the user. */
-export function stunServer(text) {
-  const server = text.trim().replace(/^stun:/i, '');
-  return /:\d+$/.test(server) ? server : server + ':3478';
+/** Public and free. There is no good public TURN server without an account. */
+export const STUN = 'stun:stun.cloudflare.com:3478\nstun:stun.l.google.com:19302';
+
+/**
+ * The servers from the text of the user, one on each line: `stun:host:port`, or `turn:host:port user password`.
+ * `ice` is for this browser. `mac`: `host:port` of at most 3 servers that tell the Mac its public address, with a
+ * space between them. A TURN server can do that too.
+ */
+export function iceServers(text) {
+  const mac = { stun: [], turn: [] };
+  const ice = text.split('\n').map((line) => line.trim()).filter(Boolean).map((line) => {
+    const parts = /^(?:(stun|turn)(s?):)?(\S{1,80})(?:\s+(\S+)\s+(\S+))?$/i.exec(line);
+    if (!parts) throw new Error('Not a server');
+    const [, kind = 'stun', secure = '', address, username, credential] = parts;
+    const host = address.replace(/\?.*/, '');
+    mac[kind.toLowerCase()].push(/:\d+$/.test(host) ? host : host + ':3478');
+    return { urls: `${kind}${secure}:${address}`.toLowerCase(), ...(username && { username, credential }) };
+  });
+  return { ice, mac: [...mac.stun, ...mac.turn].slice(0, 3).join(' '), turn: mac.turn.length > 0 };
 }
 
 /** Puts the chunks of one channel together. */
@@ -53,10 +68,10 @@ export class Direct {
   #macOn = false;
   on = false; // this side sends here
 
-  /** `stun`: `host:port`, or empty for only LAN and VPN. `on.offer(sdp)`, `on.open()`, `on.message(bytes)`, and `on.end()` one time if it fails. */
-  constructor(stun, on) {
+  /** `ice`: the STUN and TURN servers, or empty. `on.offer(sdp)`, `on.open()`, `on.message(bytes)`, and `on.end()` one time if it fails. */
+  constructor(ice, on) {
     this.#on = on;
-    this.#pc = new RTCPeerConnection({ iceServers: stun ? [{ urls: 'stun:' + stun }] : [] });
+    this.#pc = new RTCPeerConnection({ iceServers: ice });
     const channels = ['main', 'video'].map((label) => this.#pc.createDataChannel(label));
     this.#main = channels[0];
     for (const channel of channels) {

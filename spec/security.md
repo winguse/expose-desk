@@ -7,8 +7,8 @@ The expose server and any proxy cannot read or change a session without detectio
 ## Not protected
 
 - **Changed web page.** A hacked server can send different JS and steal the secret.
-- **Metadata.** The server sees timing, sizes and visitor addresses. For a direct connection, the STUN server sees the
-  addresses of the Mac and the viewer, and the time.
+- **Metadata.** The server sees timing, sizes and visitor addresses. For a direct connection, the STUN and TURN servers
+  see the addresses of the Mac and the viewer, and the time. A TURN server also sees the sizes.
 - **A person with the link.** The link gives full control of the Mac.
 - **Denial of service** by the server.
 
@@ -34,9 +34,11 @@ The expose server and any proxy cannot read or change a session without detectio
 - The Mac opens UDP sockets only after a viewer logged in and sent RtcOffer, and closes them with the session.
 - The certificate fingerprints go through the encrypted session. Without them, nobody can connect to these sockets or be in the middle.
 - Packets from other senders reach the ICE and DTLS code (`str0m`, Rust) before any check of the password. This is new attack surface.
-- By default, both sides ask `stun.cloudflare.com` for their public address. The user can set a different STUN server.
-  With the setting "Direct connection: Only LAN or VPN", they ask no server, and with "Off" there is no
-  direct connection. For LAN or VPN, the Mac also uses only private addresses (RFC 1918, 100.64.0.0/10, fc00::/7).
+- By default, both sides ask no server, and the Mac offers the addresses of all its networks. With "Use STUN / TURN", they
+  ask the servers in the list of the user for their public address: at first `stun.cloudflare.com` and
+  `stun.l.google.com`. With "Off" there is no direct connection.
+- A TURN server carries only DTLS data that it cannot read. The viewer keeps its user and password in `localStorage`,
+  without encryption, and does not send them to the Mac.
 - The viewer learns the local addresses of the Mac. It has full control of the Mac anyway.
 
 ## Privacy screen

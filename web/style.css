@@ -61,8 +61,9 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
   width: min(480px, calc(100vw - 12px - env(safe-area-inset-left) - env(safe-area-inset-right)));
   grid-template-columns: minmax(0, 1fr); overflow-x: hidden;
 }
-#settings label:has(select, #stun) { display: flex; align-items: center; gap: 8px; }
-#settings :is(select, #stun) { flex: 1; min-width: 0; text-overflow: ellipsis; }
+#settings label:has(select) { display: flex; align-items: center; gap: 8px; }
+#settings select { flex: 1; min-width: 0; text-overflow: ellipsis; }
+#servers { display: block; width: 100%; margin: 4px 0 8px; font-size: 16px; resize: vertical; }
 #settings fieldset { min-width: 0; }
 #settings dl { margin: 0; display: grid; grid-template-columns: auto auto; justify-content: start; gap: 4px 16px; font-size: 13px; }
 #settings dd { margin: 0; opacity: .7; }

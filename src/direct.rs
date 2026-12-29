@@ -66,11 +66,9 @@ pub struct Direct {
 }
 
 impl Direct {
-    /// `stun`: `host:port` of the server that finds the public address. If empty, use only addresses of a LAN or VPN.
+    /// `stun`: `host:port` of the servers that find the public address, with a space between them. If empty, ask none.
     pub fn start(offer: String, stun: String) -> Direct {
-        let mut addresses = local_addresses();
-        addresses.retain(|&ip| !stun.is_empty() || is_lan(ip));
-        Direct::start_on(addresses, offer, stun)
+        Direct::start_on(local_addresses(), offer, stun)
     }
 
     fn start_on(addresses: Vec<IpAddr>, offer: String, stun: String) -> Direct {
@@ -139,10 +137,13 @@ async fn run(
         rtc.add_local_candidate(Candidate::host(*local, "udp").ok()?);
     }
     let public = async {
-        match stun.as_str() {
-            "" => Vec::new(),
-            server => public_addresses(&sockets, server).await,
+        for server in stun.split_whitespace() {
+            let found = public_addresses(&sockets, server).await;
+            if !found.is_empty() {
+                return found;
+            }
         }
+        Vec::new()
     };
     let (public, offer) = tokio::join!(public, resolve_names(&offer));
     for (public, local) in public {
@@ -320,14 +321,6 @@ fn local_addresses() -> Vec<IpAddr> {
     found
 }
 
-fn is_lan(ip: IpAddr) -> bool {
-    match ip {
-        // 100.64.0.0/10 is for VPNs such as Tailscale.
-        IpAddr::V4(v4) => v4.is_private() || (v4.octets()[0] == 100 && v4.octets()[1] & 0xC0 == 64),
-        IpAddr::V6(v6) => v6.is_unique_local(),
-    }
-}
-
 /// Browsers hide local addresses behind mDNS names. Replaces the names with the addresses, or removes the line.
 async fn resolve_names(offer: &str) -> String {
     let lines = offer.split_inclusive('\n').map(|line| async move {
@@ -425,19 +418,7 @@ mod tests {
     }
 
     #[test]
-    fn knows_lan_and_vpn_addresses() {
-        for ip in [
-            "192.168.1.2",
-            "10.0.0.1",
-            "100.64.0.1",
-            "100.127.1.1",
-            "fd7a::1",
-        ] {
-            assert!(is_lan(ip.parse().unwrap()), "{ip}");
-        }
-        for ip in ["8.8.8.8", "100.63.0.1", "100.128.0.1", "2001:db8::1"] {
-            assert!(!is_lan(ip.parse().unwrap()), "{ip}");
-        }
+    fn local_addresses_have_no_loopback() {
         assert!(local_addresses().iter().all(|ip| !ip.is_loopback()));
     }
 

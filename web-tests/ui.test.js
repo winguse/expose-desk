@@ -5,7 +5,7 @@ import { Input, KEYS, View, codeForChar, fitSize, toRemote, wheelPixels } from '
 import { Touch, dragArrows, penOf } from '../web/touch.js';
 import { Apps } from '../web/apps.js';
 import { Files } from '../web/files.js';
-import { joiner, split, stunServer } from '../web/direct.js';
+import { iceServers, joiner, split, STUN } from '../web/direct.js';
 import { CHOICES, DEFAULTS, symbols } from '../web/shortcuts.js';
 import { Details, lines, pairOf } from '../web/stats.js';
 import { Keyboard } from '../web/keyboard.js';
@@ -99,9 +99,19 @@ test('addresses of the direct connection', () => {
   assert.equal(pairOf(new Map()), null);
 });
 
-test('STUN server from the text of the user', () => {
-  assert.equal(stunServer(' stun:a.example '), 'a.example:3478');
-  assert.equal(stunServer('a.example:19302'), 'a.example:19302');
+test('STUN and TURN servers from the text of the user', () => {
+  assert.deepEqual(iceServers(''), { ice: [], mac: '', turn: false });
+  assert.deepEqual(iceServers('turns:T.example:443?transport=tcp me Pass:1\n\n stun:a.example \nb.example:19302'), {
+    ice: [
+      { urls: 'turns:t.example:443?transport=tcp', username: 'me', credential: 'Pass:1' },
+      { urls: 'stun:a.example' },
+      { urls: 'stun:b.example:19302' },
+    ],
+    mac: 'a.example:3478 b.example:19302 T.example:443',
+    turn: true,
+  });
+  assert.equal(iceServers(STUN).mac, 'stun.cloudflare.com:3478 stun.l.google.com:19302');
+  assert.throws(() => iceServers('turn:a.example only-user'));
 });
 
 test('fit size and soft keyboard', () => {
@@ -341,17 +351,17 @@ test('one button for the arrow keys', () => {
   const take = () => keys.splice(0).join(' ');
   fire('pointermove', 90, 0); // not pressed
   fire('pointerdown', 100, 100);
-  fire('pointermove', 110, 100);
+  fire('pointermove', 135, 100);
   assert.equal(take(), '');
-  fire('pointermove', 140, 105);
+  fire('pointermove', 180, 105);
   assert.equal(take(), 'Right Right');
-  fire('pointermove', 118, 105); // back: relative to the last step
+  fire('pointermove', 136, 105); // back: relative to the last step
   assert.equal(take(), 'Left');
-  fire('pointermove', 118, 80);
+  fire('pointermove', 136, 65);
   assert.equal(take(), 'Up');
   mock.timers.tick(399);
   assert.equal(take(), '');
-  for (const ms of [1, 70, 70]) mock.timers.tick(ms);
+  for (const ms of [1, 200, 200]) mock.timers.tick(ms);
   assert.equal(take(), 'Up Up Up');
   fire('lostpointercapture');
   mock.timers.tick(1000);
@@ -494,6 +504,42 @@ test('buttons', () => {
   input.button(0, false, 0, [1, 1]);
   input.button(0, false, 1, [1, 1]);
   assert.deepEqual(take().map((m) => m[0]), ['Scroll', 'PointerButton', 'PointerButton']);
+});
+
+test('pinch on a trackpad', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const { input, take } = inputSetup();
+  input.move([0, 0]);
+  input.pinch(Math.log(1.1));
+  input.pinch(Math.log(1.1));
+  assert.deepEqual(take(), [['PointerMove', 0, 0], ['Pinch', 0, 1]]);
+  mock.timers.tick(200);
+  assert.deepEqual(take(), [['Pinch', 2100, 2], ['Pinch', 0, 3]]);
+  input.pinch(-0.1);
+  input.release(); // ReleaseAll ends it on the Mac
+  take();
+  mock.timers.tick(200);
+  assert.deepEqual(take(), []);
+
+  // From the browser: as a wheel event with Ctrl
+  const zooms = [];
+  const target = () => Object.assign(new EventTarget(), { value: '', setSelectionRange() {}, getBoundingClientRect: () => ({ left: 10, top: 0 }) });
+  const [stage, sink, win] = [target(), target(), Object.assign(target(), { document: target() })];
+  const other = new Input((...m) => zooms.push(m[0]), { zoom: (...z) => zooms.push(z), busy: () => false, sticky() {} });
+  other.attach(stage, sink, new View(), win);
+  const wheel = (more) => stage.dispatchEvent(Object.assign(new Event('wheel'), { deltaMode: 0, deltaX: 0, deltaY: 0, clientX: 30, clientY: 5, ...more }));
+  wheel({ ctrlKey: true, altKey: true });
+  wheel({ ctrlKey: true });
+  assert.deepEqual(zooms.splice(0), [[20, 5, 1], 'Pinch']);
+  // Without Option in the wheel event
+  const key = (type, altKey) => win.dispatchEvent(Object.assign(new Event(type), { altKey, code: 'AltLeft', key: 'Alt', getModifierState: () => false }));
+  key('keydown', true);
+  wheel({ ctrlKey: true });
+  key('keyup', false);
+  other.pinch(0);
+  wheel({ ctrlKey: true });
+  assert.deepEqual(zooms, [[20, 5, 1]]); // the pinch from before continues on the Mac
+  mock.timers.reset();
 });
 
 test('scroll phases', () => {

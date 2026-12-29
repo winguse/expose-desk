@@ -124,6 +124,9 @@ export class Input {
   #moveTo; // sends #move
   #scroll = [0, 0];
   #phase = 0; // of #scroll
+  #pinch = 0; // ln of the scale that the Mac does not have yet
+  #pinchTimer = 0; // not 0 during a pinch
+  #alt = false; // Option is down. The event of a pinch does not always tell it.
   #raf = 0;
   #pasteTimer = 0;
   #caps; // undefined until the first event
@@ -133,7 +136,7 @@ export class Input {
   /**
    * `handlers`: `busy()`, `paste(text)` (false if it cannot send), `sticky()`,
    * `composing(text)` for the text that an input method did not complete yet, and `over(e, win)`: if a drag is
-   * over a different window, the `[point, send]` of that window.
+   * over a different window, the `[point, send]` of that window. `zoom(x, y, factor)`: zoom the video, if that is possible.
    */
   constructor(send, handlers) {
     this.#send = send;
@@ -149,6 +152,12 @@ export class Input {
       const r = stage.getBoundingClientRect();
       return this.#handlers.over?.(e, win) ?? [view.fraction(e.clientX - r.left, e.clientY - r.top)];
     };
+    /** With Option, it zooms the video. Without, it goes to the Mac. */
+    const pinch = (e, amount) => {
+      if (!(e.altKey || this.#alt) || !this.#handlers.zoom) return this.pinch(amount);
+      const r = stage.getBoundingClientRect();
+      this.#handlers.zoom(e.clientX - r.left, e.clientY - r.top, Math.exp(amount));
+    };
     stage.addEventListener('pointerdown', (e) => e.pointerType !== 'touch' && stage.setPointerCapture(e.pointerId));
     stage.addEventListener('pointermove', (e) => e.pointerType !== 'touch' && this.move(...at(e)));
     stage.addEventListener('mousedown', (e) => {
@@ -162,10 +171,25 @@ export class Input {
       'wheel',
       (e) => {
         e.preventDefault();
-        this.scroll(...wheelPixels(e, stage.clientHeight));
+        const [dx, dy] = wheelPixels(e, stage.clientHeight);
+        // Browsers send a pinch on a trackpad as a wheel event with Ctrl, also if the user does not press Ctrl.
+        const ctrl = [...this.#pressed.keys()].some((id) => id.startsWith('Control'));
+        if (e.ctrlKey && !ctrl) pinch(e, -dy / 100);
+        else this.scroll(dx, dy);
       },
       { passive: false },
     );
+    // Only Safari has these events. On a touch screen, touch.js handles the pinch.
+    if (!navigator.maxTouchPoints) {
+      let last = 1;
+      for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
+        stage.addEventListener(type, (e) => {
+          e.preventDefault();
+          if (type === 'gesturechange') pinch(e, Math.log(e.scale / last));
+          last = type === 'gesturechange' ? e.scale : 1;
+        });
+      }
+    }
 
     win.addEventListener('keydown', (e) => this.keydown(e));
     win.addEventListener('keyup', (e) => this.keyup(e));
@@ -186,9 +210,13 @@ export class Input {
       e.preventDefault();
       this.#pasteText(e.clipboardData.getData('text/plain'));
     });
-    // The browser gives the Caps Lock state only in events. Autofill events do not have it.
+    // The browser gives the state of Caps Lock and Option only in events. Autofill events do not have it.
     for (const type of ['keydown', 'keyup', 'pointermove', 'pointerdown']) {
-      win.addEventListener(type, (e) => e.getModifierState && this.capsLock(e.getModifierState('CapsLock')), true);
+      win.addEventListener(type, (e) => {
+        if (!e.getModifierState) return;
+        this.#alt = e.altKey;
+        this.capsLock(e.getModifierState('CapsLock'));
+      }, true);
     }
   }
 
@@ -206,6 +234,22 @@ export class Input {
     this.#scroll[1] += dy;
     if (phase % 3 === 2 || !phase) this.#schedule();
     else this.#flush(true);
+  }
+
+  /** A pinch on a trackpad. `amount`: ln of the scale. Not all browsers tell the end, so a pause ends it. */
+  pinch(amount) {
+    if (!this.#pinchTimer) {
+      this.#flush();
+      this.#send('Pinch', { amount: 0, phase: 1 });
+    }
+    clearTimeout(this.#pinchTimer);
+    this.#pinchTimer = setTimeout(() => {
+      this.#flush();
+      this.#pinchTimer = 0;
+      this.#send('Pinch', { amount: 0, phase: 3 });
+    }, 200);
+    this.#pinch += amount;
+    this.#schedule();
   }
 
   button(button, down, clicks, point, send = this.#send) {
@@ -231,6 +275,10 @@ export class Input {
     if (this.#move && this.pen) this.#moveTo('Pen', this.pen);
     if (this.#move) this.#moveTo('PointerMove', this.#move);
     this.#move = null;
+    if (this.#pinch) {
+      this.#send('Pinch', { amount: clamp(Math.round(Math.expm1(this.#pinch) * 10000), -32768, 32767), phase: 2 });
+      this.#pinch = 0;
+    }
     const [dx, dy] = this.#scroll.map((v) => clamp(Math.trunc(v), -32768, 32767));
     if (!dx && !dy && !always) return;
     this.#send('Scroll', { dx, dy, phase: this.#phase });
@@ -400,6 +448,8 @@ export class Input {
     this.pen = null;
     this.#move = null;
     this.#scroll = [0, 0];
+    clearTimeout(this.#pinchTimer);
+    this.#pinchTimer = this.#pinch = 0;
     this.sticky.clear();
     this.#send('ReleaseAll');
     this.#handlers.sticky();

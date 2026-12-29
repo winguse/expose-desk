@@ -2,7 +2,7 @@
 
 import { MAX_CLIPBOARD, decode, encode } from './proto.js';
 import { Session } from './crypto.js';
-import { Direct, directSupported, stunServer } from './direct.js';
+import { Direct, directSupported, iceServers, STUN } from './direct.js';
 import { HDR, Video, supportedCodecs } from './video.js';
 import { Audio, audioSupported } from './audio.js';
 import { Input, View, fitSize } from './input.js';
@@ -108,14 +108,14 @@ function incoming(c, bytes) {
 
 /** Tries to connect without the server. The tunnel continues until that works. */
 function goDirect(c) {
-  const mode = $('direct').value;
+  const mode = $('route').value;
   if (current !== c || mode === 'off' || !directSupported()) return;
   const wait = directAfter - performance.now();
   if (wait > 0) return setTimeout(goDirect, wait, c);
-  const stun = mode === 'on' ? stunServer($('stun').value || $('stun').placeholder) : '';
   let direct;
+  let servers;
   const handlers = {
-    offer: (sdp) => c.session.send(encode('RtcOffer', { stun, sdp })),
+    offer: (sdp) => c.session.send(encode('RtcOffer', { stun: servers.mac, sdp })),
     open() {
       c.session.send(encode('Direct'));
       showStats();
@@ -127,13 +127,33 @@ function goDirect(c) {
         c.session.fail(e);
       }
     },
-    end: () => (direct.on ? directLost(c) : (c.direct = null)),
+    end() {
+      if (direct.on) return directLost(c);
+      c.direct = null;
+      hintDirect(mode, servers.turn);
+    },
   };
   try {
-    direct = c.direct = new Direct(stun, handlers);
+    servers = iceServers(mode === 'servers' ? $('servers').value : '');
+    direct = c.direct = new Direct(servers.ice, handlers);
   } catch {
-    toast('The STUN server in the settings is not valid.');
+    toast('A STUN or TURN server in the settings is not valid.');
   }
+}
+
+let hinted = false; // one time, until the user changes the settings
+function hintDirect(mode, turn) {
+  if (hinted) return;
+  hinted = true;
+  toast(
+    'No direct connection, so all data goes through the server. ' +
+      (mode === 'default'
+        ? 'You can select “Direct connection: Use STUN / TURN” in the settings.'
+        : turn
+          ? 'Check the TURN server in the settings.'
+          : 'Your network possibly needs a TURN server. You can add one in the settings.'),
+    12000,
+  );
 }
 
 /** Messages are lost, so connect again through the tunnel. */
@@ -646,7 +666,17 @@ const audio = new Audio(() => {
   setAudio(false);
 });
 
-const input = new Input(send, { over: (e, win) => screens.over(e, win), busy: () => buffered() > 64 << 10, paste: toMac, sticky: showSticky, composing: showComposing });
+const input = new Input(send, {
+  over: (e, win) => screens.over(e, win),
+  busy: () => buffered() > 64 << 10,
+  paste: toMac,
+  sticky: showSticky,
+  composing: showComposing,
+  zoom(x, y, factor) {
+    view.zoomAt(x, y, factor);
+    draw();
+  },
+});
 input.attach($('stage'), $('sink'), view);
 // The same directions as on a Mac trackpad: the picture moves with the fingers.
 const SWIPES = {
@@ -882,7 +912,7 @@ $('mode').addEventListener('click', () => {
   const select = $('touch-mode');
   select.selectedIndex = (select.selectedIndex + 1) % select.length;
   select.dispatchEvent(new Event('change'));
-  toast(select.selectedOptions[0].text, 2000);
+  toast($('mode').title, 2000);
 });
 $('settings-panel').addEventListener('toggle', () => stats.delay !== null && ready() && showStats());
 
@@ -1002,8 +1032,9 @@ for (const id of ['quality', 'fps']) {
     screens.restart();
   });
 }
-for (const id of ['direct', 'stun']) {
+for (const id of ['route', 'servers']) {
   $(id).addEventListener('change', () => {
+    hinted = false;
     directAfter = 0;
     if (ready()) lost(current, 0);
   });
@@ -1374,9 +1405,18 @@ for (const el of document.querySelectorAll('[data-save]')) {
     touch.direct = mode.value === 'direct';
     showCursor();
     $('mode').querySelector('use').setAttribute('href', `#i-${mode.value}`);
-    $('mode').title = $('mode').ariaLabel = mode.selectedOptions[0].text;
+    const { text, dataset } = mode.selectedOptions[0];
+    $('touch-hint').textContent = dataset.hint;
+    $('mode').title = $('mode').ariaLabel = `${text}: ${dataset.hint}`;
     touch.scrollSpeed = Number($('scroll-speed').value);
-    $('stun-row').hidden = $('direct').value !== 'on';
+    const route = $('route').value;
+    if (route === 'servers' && !/\w/.test($('servers').value)) $('servers').value = STUN;
+    $('servers-row').hidden = route !== 'servers';
+    $('route-hint').textContent = {
+      default: 'Tries a direct way to the Mac, without a STUN or TURN server.',
+      servers: 'Also finds a way through most routers.',
+      off: 'All data goes through the expose server.',
+    }[route];
   };
   apply();
   el.addEventListener('change', () => {

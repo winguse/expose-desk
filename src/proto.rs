@@ -124,6 +124,12 @@ pub enum ViewerMsg {
         tilt_x: i16,
         tilt_y: i16,
     },
+    Pinch {
+        /// Change of the scale, 10000 = 100 %.
+        amount: i16,
+        /// 1 = starts, 2 = moves, 3 = ends.
+        phase: u8,
+    },
     FileRequest,
     VirtualDisplayAdd {
         w: u16,
@@ -178,7 +184,7 @@ pub enum ViewerMsg {
     ArrangeDisplays(Vec<(u32, i32, i32)>),
     /// The viewer made a one-time code.
     AddCode(String),
-    /// For a direct connection. `stun`: `host:port` of the STUN server, or empty for only LAN and VPN.
+    /// For a direct connection. `stun`: `host:port` of the STUN servers with a space between them, or empty.
     RtcOffer {
         stun: String,
         sdp: String,
@@ -324,7 +330,7 @@ impl<'a> Reader<'a> {
 pub fn decode_viewer(msg: &[u8]) -> Result<Option<ViewerMsg>, ()> {
     let mut r = Reader(msg);
     let kind = r.u8().ok_or(())?;
-    if !matches!(kind, 0x10..=0x13 | 0x20..=0x26 | 0x30 | 0x40..=0x44 | 0x46 | 0x50..=0x5b | 0x60..=0x63)
+    if !matches!(kind, 0x10..=0x13 | 0x20..=0x27 | 0x30 | 0x40..=0x44 | 0x46 | 0x50..=0x5b | 0x60..=0x63)
     {
         return Ok(None);
     }
@@ -385,6 +391,10 @@ fn decode_known(kind: u8, r: &mut Reader) -> Option<ViewerMsg> {
             pressure: r.u16()?,
             tilt_x: r.i16()?,
             tilt_y: r.i16()?,
+        },
+        0x27 => Pinch {
+            amount: r.i16()?,
+            phase: r.u8().filter(|phase| (1..=3).contains(phase))?,
         },
         0x46 => FileRequest,
         0x50 => VirtualDisplayAdd {
@@ -757,6 +767,17 @@ mod tests {
             HostMsg::Cursor { w, h, x, y, png }.encode(),
             [0x8A, 0, 32, 0, 33, 0, 4, 0, 5, 7]
         );
+    }
+
+    #[test]
+    fn decodes_pinch() {
+        let want = ViewerMsg::Pinch {
+            amount: -2,
+            phase: 2,
+        };
+        assert_eq!(decode_viewer(&[0x27, 0xff, 0xfe, 2]), Ok(Some(want)));
+        assert_eq!(decode_viewer(&[0x27, 0, 0, 0]), Err(()));
+        assert_eq!(decode_viewer(&[0x27, 0, 0, 4]), Err(()));
     }
 
     #[test]

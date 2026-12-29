@@ -31,8 +31,10 @@ The dot in the status indicator flashes while the connection is direct. For it:
 
 - macOS 15 and later asks one time if expose-desk can find devices on the local network. Allow it.
 - If the macOS firewall is on, let expose-desk accept connections.
-- Across the internet, the Mac and the browser ask a public STUN server (Cloudflare) for their public addresses.
-  In the viewer, Settings can change the server, permit only LAN or VPN, or turn the direct connection off.
+- By default, it uses no other server. It works in a LAN or VPN, or if the Mac has a public address.
+- If that is not sufficient, select **Direct connection: Use STUN / TURN** in the settings of the viewer. The Mac and the
+  browser then ask a public STUN server (Cloudflare or Google) for their public addresses. You can change the list.
+- Some networks permit no direct way. Then add your own TURN server to the list: `turn:host:3478 user password`.
 
 ## Build and run
 

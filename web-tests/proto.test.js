@@ -46,6 +46,7 @@ test('byte layout of other messages', () => {
   const request = { display: 1, max_w: 2, max_h: 3, fps: 60, codecs: 3, max_kbps: 20000, audio: true };
   assert.deepEqual(encode('StreamRequest', request), bytes(0x10, 0, 0, 0, 1, 0, 2, 0, 3, 60, 3, 0, 0, 0x4e, 0x20, 1));
   assert.deepEqual(encode('Scroll', { dx: -1, dy: 2, phase: 3 }), bytes(0x22, 0xff, 0xff, 0, 2, 3));
+  assert.deepEqual(encode('Pinch', { amount: -2, phase: 2 }), bytes(0x27, 0xff, 0xfe, 2));
   assert.deepEqual(encode('ReleaseAll'), bytes(0x25));
   assert.deepEqual(encode('Pen', { pressure: 0x8000, tilt_x: -1, tilt_y: 2 }), bytes(0x26, 0x80, 0, 0xff, 0xff, 0, 2));
   assert.deepEqual(encode('FileAck', { id: 1, received: 2 ** 32 }), bytes(0x44, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0));
