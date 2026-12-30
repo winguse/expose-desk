@@ -34,7 +34,8 @@ let retryTimer = 0;
 let display = Number(popDisplay); // requested, 0 = main
 let shown = 0; // streamed now
 let displays = [];
-let audioOn = false;
+const AUDIO = 'expose-desk audio';
+let audioOn = audioSupported() && localStorage.getItem(AUDIO) !== 'false';
 let fitted = false; // the user wants a Mac display with the shape of this screen
 let fitSource = 0; // the display that it replaces
 let fitAll = false; // it replaces all displays
@@ -672,6 +673,7 @@ const input = new Input(send, {
   over: (e, win) => screens.over(e, win),
   busy: () => buffered() > 64 << 10,
   paste: toMac,
+  sync: () => sync,
   sticky: showSticky,
   composing: showComposing,
   zoom(x, y, factor) {
@@ -808,8 +810,21 @@ for (const b of windowMenu.querySelectorAll('[data-end]')) {
 
 let shared = null; // the last text that both sides had
 let waiting = null; // text from the Mac that needs a user action to copy
+// It is on by default. This device remembers the choice.
+const SYNC = 'expose-desk clipboard sync';
+let sync = localStorage.getItem(SYNC) !== 'false';
+$('clipboard-sync').setAttribute('aria-pressed', sync);
+$('clipboard-sync').addEventListener('click', () => {
+  sync = !sync;
+  localStorage.setItem(SYNC, sync);
+  $('clipboard-sync').setAttribute('aria-pressed', sync);
+  waiting = null;
+  toast(sync ? 'Clipboard sync on' : 'Clipboard sync off', 2000);
+});
 
 async function fromMac(text) {
+  // Forget the shared text: the Mac clipboard changed.
+  if (!sync) return void (shared = null);
   shared = waiting = text;
   await copyWaiting();
   if (waiting === text) toast('The Mac copied text. Click or press a key to copy it here.');
@@ -978,10 +993,23 @@ function showBars(on) {
   $('app').classList.toggle('peek', on);
   if (!on) closePanels();
 }
+// The pin keeps the bar above the picture, as without full screen. This device remembers the choice.
+const PIN = 'expose-desk pin';
+let pinned = localStorage.getItem(PIN) === 'true';
+$('pin').setAttribute('aria-pressed', pinned);
 function placeBars() {
   showBars(false);
-  $('app').classList.toggle('full', mouse && oneBar.matches && (wholeScreen.matches || !!document.fullscreenElement));
+  const full = mouse && oneBar.matches && (wholeScreen.matches || !!document.fullscreenElement);
+  $('pin').hidden = !full;
+  $('app').classList.toggle('full', full && !pinned);
 }
+$('pin').addEventListener('click', () => {
+  pinned = !pinned;
+  localStorage.setItem(PIN, pinned);
+  $('pin').setAttribute('aria-pressed', pinned);
+  placeBars();
+  refit(); // the picture has a new size
+});
 for (const query of [wholeScreen, oneBar]) query.addEventListener('change', placeBars);
 document.addEventListener('fullscreenchange', placeBars);
 placeBars();
@@ -1115,6 +1143,7 @@ const screens = new Screens(send, { stage: $('stage'), view }, {
   swap: () => input.swap,
   busy: () => buffered() > 64 << 10,
   paste: toMac,
+  sync: () => sync,
   closed: () => toast('One display is closed'),
 });
 /** Full screen on all screens. The Mac gets one display for each. */
@@ -1188,8 +1217,15 @@ function setAudio(on) {
   else audio.stop();
   requestStream();
 }
-$('audio').addEventListener('click', () => setAudio(!audioOn));
+$('audio').addEventListener('click', () => {
+  setAudio(!audioOn);
+  localStorage.setItem(AUDIO, audioOn);
+});
 $('audio').hidden = !audioSupported();
+$('audio').setAttribute('aria-pressed', audioOn);
+// The decoder needs the audio context now, but the browser plays no sound before a user action.
+if (audioOn) audio.start();
+for (const type of ['keydown', 'pointerup']) addEventListener(type, () => audioOn && audio.start(), true);
 
 // A home screen app on a phone already has the full screen.
 $('fullscreen').hidden = !document.fullscreenEnabled || (coarse && matchMedia('(display-mode: standalone)').matches);
@@ -1344,7 +1380,7 @@ for (const b of document.querySelectorAll('[data-combo]')) {
 }
 async function paste() {
   try {
-    if (!toMac(await navigator.clipboard.readText())) return;
+    if (sync && !toMac(await navigator.clipboard.readText())) return;
   } catch {
     // Not permitted. Paste what the Mac has.
   }

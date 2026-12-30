@@ -82,6 +82,9 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 76 | One button goes through all apps in the row of windows, in its order. It replaces the button for Cmd+Tab. | Owner request. Cmd+Tab only changes between the last two apps. *(technical)* It activates the window of the app that was active last. |
 | 77 | On a large screen, the windows are always beside the buttons if there is space for all of them. If not, they are in the stack (decision 46). | Owner request. |
 | 78 | A pinch on the trackpad of a computer goes to the Mac. With Option, it zooms the video. | Owner request: both are necessary. *(technical)* A key is clear, and a guess from the content is not. macOS has no public way to make a pinch event, so the host sets the fields that the events of a real trackpad have. |
+| 79 | Audio is on by default in the viewer. This device remembers the choice. The sound starts after the first click or key. | Owner request. *(technical)* Browsers play no sound before a user action. |
+| 80 | A button turns clipboard sync off. It is on by default. When off, a paste uses the clipboard of the Mac, and **Send clipboard text** still sends. | Owner request. |
+| 81 | In full screen with a mouse, a pin button keeps the bar above the picture (see decision 50). | Owner request. |
 
 ## Known risks
 

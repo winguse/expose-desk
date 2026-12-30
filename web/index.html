@@ -21,6 +21,8 @@
   <symbol id="i-fill" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M3 8.5h18M7 13v3.500h3.500M17 15v-3.500h-3.500"/></symbol>
   <symbol id="i-privacy" viewBox="0 0 24 24"><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6zM4 20 20 4"/></symbol>
   <symbol id="i-audio" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6l-5 4zM16 9a4 4 0 0 1 0 6m2.5-8.5a8 8 0 0 1 0 11"/></symbol>
+  <symbol id="i-clipboard" viewBox="0 0 24 24"><path d="M9 5H6v16h12V5h-3M9 3h6v4H9z"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M8 3h8l-1 6 3 4H6l3-4zM12 13v8"/></symbol>
   <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></symbol>
   <symbol id="i-display" viewBox="0 0 24 24"><path d="M16 4.5H3.5v9H7"/><rect x="7" y="8.5" width="13.5" height="9" rx="1"/><path d="M10.5 20.5h6.5"/></symbol>
   <symbol id="i-fullscreen" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
@@ -69,6 +71,7 @@
     <button id="fill" type="button" aria-label="Fill the display with the active window" title="Fill the display with the active window" aria-pressed="false"><svg><use href="#i-fill"/></svg></button>
     <button id="privacy" type="button" aria-label="Privacy screen" title="Privacy screen" aria-pressed="false"><svg><use href="#i-privacy"/></svg></button>
     <button id="audio" type="button" aria-label="Audio" title="Audio" aria-pressed="false"><svg><use href="#i-audio"/></svg></button>
+    <button id="clipboard-sync" type="button" aria-label="Clipboard sync" title="Clipboard sync" aria-pressed="true"><svg><use href="#i-clipboard"/></svg></button>
     <details name="panel" id="files-panel">
       <summary aria-label="Files" title="Files"><svg><use href="#i-files"/></svg></summary>
       <div class="panel">
@@ -175,6 +178,7 @@
         </fieldset>
       </div>
     </details>
+    <button id="pin" type="button" aria-label="Always show the buttons" title="Always show the buttons" aria-pressed="false" hidden><svg><use href="#i-pin"/></svg></button>
     <button id="map-button" type="button" aria-label="Map" title="Map. Hold and move: see a different part. Double-click: keep it open" aria-pressed="false" hidden><span class="map"><canvas></canvas><span></span></span></button>
   </nav>
   <div id="stage"><video id="small" aria-hidden="true" playsinline muted></video><canvas id="screen" aria-label="Mac screen"></canvas><div id="pointer"></div><output id="stats" data-bottom hidden><span id="stats-line"></span><div id="stats-detail" aria-live="off" hidden></div></output><div id="map" class="map" aria-hidden="true" hidden><canvas></canvas><span></span></div><div id="arrow-hint" aria-hidden="true" hidden><svg><use href="#i-arrows"/></svg></div><div id="composing" aria-hidden="true" hidden><span></span></div></div>

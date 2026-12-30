@@ -102,6 +102,7 @@ class Extra {
       over: this.#on.over,
       busy: this.#on.busy,
       paste: this.#on.paste,
+      sync: this.#on.sync,
       sticky() {},
       composing() {},
     });
@@ -188,7 +189,7 @@ export class Screens {
 
   /**
    * `on.size([w, h])`: the size in points for a screen. `on.stream()`: the values for StreamRequest.
-   * `on.closed()`: the user closed a window. `on.swap()`: Ctrl acts as Cmd. `busy` and `paste`: as for `Input`.
+   * `on.closed()`: the user closed a window. `on.swap()`: Ctrl acts as Cmd. `busy`, `paste` and `sync`: as for `Input`.
    */
   constructor(send, main, on) {
     this.#send = send;

@@ -134,7 +134,7 @@ export class Input {
   #win = globalThis; // the window of the stage
 
   /**
-   * `handlers`: `busy()`, `paste(text)` (false if it cannot send), `sticky()`,
+   * `handlers`: `busy()`, `paste(text)` (false if it cannot send), `sync()`, `sticky()`,
    * `composing(text)` for the text that an input method did not complete yet, and `over(e, win)`: if a drag is
    * over a different window, the `[point, send]` of that window. `zoom(x, y, factor)`: zoom the video, if that is possible.
    */
@@ -208,7 +208,8 @@ export class Input {
     document.addEventListener('paste', (e) => {
       if (!this.#mine(e)) return;
       e.preventDefault();
-      this.#pasteText(e.clipboardData.getData('text/plain'));
+      // Without clipboard sync, a paste uses the clipboard of the Mac.
+      this.#pasteText(this.#handlers.sync() ? e.clipboardData.getData('text/plain') : '');
     });
     // The browser gives the state of Caps Lock and Option only in events. Autofill events do not have it.
     for (const type of ['keydown', 'keyup', 'pointermove', 'pointerdown']) {
