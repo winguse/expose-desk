@@ -14,7 +14,7 @@ to the browser (WebRTC) if that is possible.
 3. The spec for the part that you change:
    - [spec/architecture.md](spec/architecture.md): modules, threads, ownership
    - [spec/protocol.md](spec/protocol.md): encrypted session and message format
-   - [spec/security.md](spec/security.md): threat model and password rules
+   - [spec/security.md](spec/security.md): threat model and access rules
    - [spec/app.md](spec/app.md): app, CLI, configuration
 
 ## Rules
@@ -27,7 +27,7 @@ to the browser (WebRTC) if that is possible.
 - **Small footprint.** Use a macOS framework before a crate. A new dependency needs a reason in `docs/DECISIONS.md`.
 - **Minimum code.** No speculative options or abstractions.
 - `unsafe` is permitted only for macOS FFI. State the invariant in a short `// SAFETY:` comment.
-- Never log secrets: password, link, fragment, server URL path, clipboard text, typed text.
+- Never log secrets: access secrets, link, fragment, server URL path, clipboard text, typed text.
 - Do not change the wire format in only one place. `spec/protocol.md`, `src/proto.rs` and `web/proto.js` change together.
 - If you port code from TailRemote, keep its copyright notice and add it to the credits.
 - Write docs in short, simple English.

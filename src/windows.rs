@@ -121,6 +121,9 @@ impl State {
             }
         }
         if mode == 0 {
+            // The viewer clears its list, so send all again.
+            self.list = None;
+            self.icons.clear();
             return messages;
         }
         let list = windows

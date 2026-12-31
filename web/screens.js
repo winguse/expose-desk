@@ -124,7 +124,7 @@ class Extra {
     this.state = 'add';
     const { width, height } = this.screen;
     const [w, h] = this.#on.size([width, height]);
-    this.#send('VirtualDisplayAdd', { w, h, fps: this.#on.stream().fps, hidpi: true });
+    this.#send('VirtualDisplayAdd', { w, h, fps: this.#on.stream().fps, hidpi: true, keep: false });
   }
 
   /** Shows this Mac display. */

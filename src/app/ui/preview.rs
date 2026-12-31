@@ -1,6 +1,7 @@
 //! Draws the window into PNG files. The window never comes on the screen. For `examples/window_shot.rs`.
 
 use super::*;
+use crate::access::Life;
 use crate::session::Status;
 use objc2_foundation::NSDictionary;
 use std::path::Path;
@@ -21,12 +22,12 @@ pub fn render(dir: &Path) {
     let online = |viewer| {
         Some(Status {
             tunnel: TunnelState::Online,
-            viewer,
+            viewers: usize::from(viewer),
         })
     };
     let connecting = Some(Status {
         tunnel: TunnelState::Connecting,
-        viewer: false,
+        viewers: 0,
     });
     let error = "Set the server URL first: wss://host/token";
     let keychain = "Keychain error -25293: The user name or passphrase you entered is not correct.";
@@ -61,22 +62,58 @@ pub fn render(dir: &Path) {
             false,
         ),
     ] {
+        let viewer = status.is_some_and(|s| s.viewers > 0);
         let (calls, _) = tokio::sync::mpsc::unbounded_channel();
         let delegate = Delegate::new(mtm, calls, None, true);
         delegate.ivars().ui.set(delegate.build()).ok();
         delegate.update(Snapshot {
             status,
+            desks: if viewer {
+                vec![Desk {
+                    serial: 1,
+                    w: 1180,
+                    h: 776,
+                    fps: 60,
+                    hidpi: true,
+                    side: 0,
+                    follows: 0,
+                }]
+            } else {
+                Vec::new()
+            },
+            clients: if viewer {
+                [("session_20261231_1100", false), ("Office iPad", true)]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (name, control))| Client {
+                        id: i as u32,
+                        name: name.into(),
+                        control,
+                        life: Life::For(3600),
+                        expires: Some(1_800_000_000),
+                        shows: Shows::default(),
+                        connected: i == 0,
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
             link: status.map(|_| LINK.into()),
             code: status.map(|_| LINK.into()),
+            paused: false,
             values: Some([("server", server.into())].into()),
             error: error.map(Into::into),
         });
+        if !viewer {
+            delegate.show_clients(&[], &[]);
+            delegate.show_desks(&[], &[]);
+        }
         delegate.show_server(shown);
         delegate.show_code(shown);
         let ui = delegate.ivars().ui.get().expect("set above");
         if name == "error" {
             ui.invalid.setStringValue(ns_string!(
-                "password must have 12 or more characters, and no control characters"
+                "server must be wss://host/token or wss://host/token/domain"
             ));
             ui.screen
                 .show(false, "Missing: the viewer cannot see the screen");
@@ -94,7 +131,8 @@ pub fn render(dir: &Path) {
             ui.window.layoutIfNeeded();
             // The frame of the window also draws the title bar and the background.
             // SAFETY: the content view of a window has a superview.
-            let frame = unsafe { ui.content.superview() }.expect("window frame");
+            let frame = unsafe { ui.window.contentView().and_then(|v| v.superview()) }
+                .expect("window frame");
             let bitmap = frame
                 .bitmapImageRepForCachingDisplayInRect(frame.bounds())
                 .expect("bitmap");

@@ -1,8 +1,9 @@
 //! Login, viewer replacement, message dispatch, send priority, rate control.
 
 use crate::{
-    app, clipboard, config,
-    crypto::{self, Auth, Cipher},
+    access::{Access, Desk, Grant, Life, Shows},
+    app, clipboard,
+    crypto::{self, Cipher},
     direct::{self, Direct},
     display,
     files::Files,
@@ -20,7 +21,10 @@ use std::{
     collections::{BTreeMap, VecDeque},
     future::{pending, poll_fn},
     pin::pin,
-    sync::{atomic::Ordering::Relaxed, Arc},
+    sync::{
+        atomic::{AtomicU64, Ordering::Relaxed},
+        Arc,
+    },
     task::Poll,
     time::Duration,
 };
@@ -46,6 +50,10 @@ const VIEWER_TIMEOUT: Duration = Duration::from_secs(15);
 /// Keep the virtual displays for a viewer that lost its connection.
 const DISPLAY_GRACE: Duration = Duration::from_secs(30);
 const TICK: Duration = Duration::from_millis(500);
+/// How fast a change of the access applies.
+const ACCESS_CHECK: Duration = Duration::from_secs(1);
+/// The viewer that changed the displays last. Only its end restores them.
+static DISPLAY_OWNER: AtomicU64 = AtomicU64::new(0);
 
 /// Standard WebSocket codes.
 const CLOSE_NORMAL: u16 = 1000;
@@ -63,82 +71,34 @@ const FILES_OFF: &str = "File transfer is off on this Mac.";
 /// About one second.
 const MAX_AUDIO_QUEUE: usize = 50;
 
-/// No `Debug`: the password and the server URL are secrets.
+/// No `Debug`: the server URL is a secret.
 #[derive(Clone)]
 pub struct Settings {
     pub server_url: String,
-    pub password: String,
     pub fps: u8,
     pub max_kbps: u32,
     pub audio: bool,
     pub files: bool,
     pub clipboard: bool,
-    pub codes: Codes,
-}
-
-/// How long a one-time code is valid.
-pub const CODE_LIFE: Duration = Duration::from_secs(30);
-/// Each wrong login checks all valid codes, and that is slow.
-const MAX_CODES: usize = 4;
-
-/// One-time codes for the QR code, and for a viewer that continues in a different browser.
-/// A viewer that logs in with one gets the password.
-#[derive(Clone, Default)]
-pub struct Codes(Arc<std::sync::Mutex<Vec<(String, Instant)>>>);
-
-impl Codes {
-    pub fn add(&self) -> String {
-        let code = config::random_password();
-        self.insert(code.clone());
-        code
-    }
-
-    fn insert(&self, code: String) {
-        let mut codes = self.valid();
-        codes.push((code, Instant::now()));
-        if codes.len() > MAX_CODES {
-            codes.remove(0);
-        }
-    }
-
-    /// Removes the old ones.
-    fn valid(&self) -> std::sync::MutexGuard<'_, Vec<(String, Instant)>> {
-        let mut codes = self.0.lock().unwrap();
-        codes.retain(|(_, made)| made.elapsed() < CODE_LIFE);
-        codes
-    }
-
-    /// True if the code is valid. It is not valid after this.
-    fn take(&self, code: &str) -> bool {
-        let mut codes = self.valid();
-        let found = codes.iter().position(|(c, _)| c == code);
-        found.map(|i| codes.remove(i)).is_some()
-    }
-
-    /// Finds the code that the viewer used, and uses it up.
-    async fn check(&self, auth: &Auth, th: [u8; 32], proof: Vec<u8>) -> Option<Auth> {
-        let keys = self.valid().clone();
-        let base = auth.clone();
-        let (code, auth) = spawn_blocking(move || {
-            keys.into_iter()
-                .map(|(code, _)| (base.with_password(&code), code))
-                .find(|(auth, _)| auth.check_viewer(&th, &proof))
-                .map(|(auth, code)| (code, auth))
-        })
-        .await
-        .expect("key derivation does not panic")?;
-        self.take(&code).then_some(auth)
-    }
+    pub access: Access,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Status {
     pub tunnel: TunnelState,
-    pub viewer: bool,
+    pub viewers: usize,
+}
+
+/// What a viewer can do now. Only one viewer controls the Mac at a time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Role {
+    pub may_control: bool,
+    pub controls: bool,
 }
 
 #[derive(Debug)]
 pub enum Command {
+    /// Disconnects all viewers.
     DisconnectViewer,
 }
 
@@ -161,23 +121,64 @@ pub async fn run_with(
     commands: mpsc::Receiver<Command>,
     viewer: impl AsyncFn(&mut Channel, &Settings) -> u16,
 ) {
-    let password = settings.password.clone();
-    let auth = spawn_blocking(move || Auth::new(&password))
-        .await
-        .expect("key derivation does not panic");
     let (streams_tx, streams) = mpsc::channel(16);
     let set_tunnel = |tunnel| {
         status.send_modify(|s| s.tunnel = tunnel);
     };
     tokio::select! {
         _ = tunnel::run(settings.server_url.clone(), streams_tx, set_tunnel) => {}
-        _ = serve(&settings, &auth, streams, &status, commands, viewer) => {}
+        _ = serve(&settings, streams, &status, commands, viewer) => {}
     }
+}
+
+/// A connected viewer, as `serve` sees it.
+struct Connected {
+    key: u64,
+    grant: u32,
+    /// `None` after the session got its close code.
+    end: Option<oneshot::Sender<u16>>,
+    role: watch::Sender<Role>,
+}
+
+/// Gives the control to `key`, or to nobody.
+fn give_control(viewers: &[Connected], key: Option<u64>) {
+    for v in viewers {
+        v.role.send_if_modified(|role| {
+            let controls = role.may_control && Some(v.key) == key;
+            std::mem::replace(&mut role.controls, controls) != controls
+        });
+    }
+}
+
+/// Applies the changes that the user of the Mac made. Returns the viewers to disconnect.
+fn apply_access(viewers: &[Connected], access: &Access) -> Vec<(u64, u16)> {
+    let mut revoked = Vec::new();
+    let mut given = None;
+    for v in viewers {
+        let Some(grant) = access.get(v.grant) else {
+            revoked.push((v.key, CLOSE_REVOKED));
+            continue;
+        };
+        v.role.send_if_modified(|role| {
+            // A new right also gives the control at once.
+            if grant.control && !role.may_control {
+                given = Some(v.key);
+            }
+            let new = Role {
+                may_control: grant.control,
+                controls: role.controls && grant.control,
+            };
+            std::mem::replace(role, new) != new
+        });
+    }
+    if given.is_some() {
+        give_control(viewers, given);
+    }
+    revoked
 }
 
 async fn serve(
     settings: &Settings,
-    auth: &Auth,
     mut streams: mpsc::Receiver<DuplexStream>,
     status: &watch::Sender<Status>,
     mut commands: mpsc::Receiver<Command>,
@@ -188,50 +189,100 @@ async fn serve(
         next_proof: Mutex::new(Instant::now()),
         timeout: LOGIN_TIMEOUT,
     };
+    let access = &settings.access;
     let mut visitors = FuturesUnordered::new();
     let mut closing = FuturesUnordered::new();
-    // The current viewer, and a way to end its session with a close code.
-    let mut active = None;
+    let mut sessions = FuturesUnordered::new();
+    let mut viewers: Vec<Connected> = Vec::new();
+    let mut next_key = 0;
+    let (take_tx, mut take) = mpsc::channel::<(u64, bool)>(8);
+    let mut check = interval(ACCESS_CHECK);
     loop {
-        let mut end_with = None;
+        // The viewers to disconnect now, with the close code.
+        let mut end_with: Vec<(u64, u16)> = Vec::new();
         let mut next = None;
+        let mut ended = None;
         tokio::select! {
-            Some(stream) = streams.recv() => visitors.push(visit(stream, auth, settings, &limits)),
-            Some(login) = visitors.next() => if let Some(channel) = login {
-                end_with = Some(CLOSE_REPLACED);
-                next = Some(channel);
+            Some(stream) = streams.recv() => visitors.push(visit(stream, settings, &limits)),
+            Some(login) = visitors.next() => if let Some((login, grant)) = login {
+                // The same client again always replaces its old session.
+                let old = viewers.iter().filter(|v| !grant.multiple || v.grant == grant.id);
+                end_with.extend(old.map(|v| (v.key, CLOSE_REPLACED)));
+                next = Some((login, grant));
             },
             Some(()) = closing.next() => {}
+            Some(done) = sessions.next() => ended = Some(done),
+            Some((key, on)) = take.recv() => {
+                if on {
+                    give_control(&viewers, Some(key));
+                } else if viewers.iter().any(|v| v.key == key && v.role.borrow().controls) {
+                    give_control(&viewers, None);
+                }
+            }
+            _ = check.tick() => end_with = apply_access(&viewers, access),
             Some(Command::DisconnectViewer) = commands.recv() => {
-                end_with = Some(CLOSE_BY_HOST);
+                for v in &viewers {
+                    // It cannot come back by itself.
+                    if access.get(v.grant).is_some_and(|g| g.life == Life::Session) {
+                        access.revoke(v.grant);
+                    }
+                    end_with.push((v.key, CLOSE_BY_HOST));
+                }
                 display::release(Duration::ZERO);
             }
-            (ws, code) = async {
-                match &mut active {
-                    Some((_, session)) => session.await,
-                    None => pending().await,
+        }
+        for (key, code) in end_with {
+            if let Some(end) = viewers
+                .iter_mut()
+                .find(|v| v.key == key)
+                .and_then(|v| v.end.take())
+            {
+                let _ = end.send(code);
+            }
+        }
+        // The old sessions release the screen and keys before a new one starts.
+        loop {
+            if let Some((key, ws, code)) = ended.take() {
+                if let Some(i) = viewers.iter().position(|v| v.key == key) {
+                    access.left(viewers.remove(i).grant);
                 }
-            } => {
-                closing.push(close(ws, code));
-                active = None;
-            }
-        }
-        if let Some(code) = end_with {
-            if let Some((end, session)) = active.take() {
-                let _ = oneshot::Sender::send(end, code);
-                // Does not wait. The old session releases the screen and keys before a new one starts.
-                let (ws, code) = session.await;
                 closing.push(close(ws, code));
             }
+            if viewers.iter().all(|v| v.end.is_some()) {
+                break;
+            }
+            ended = sessions.next().await;
         }
-        if let Some(channel) = next {
-            let (end, ended) = oneshot::channel();
-            active = Some((end, Box::pin(session(channel, settings, &viewer, ended))));
+        if let Some((login, grant)) = next {
+            next_key += 1;
+            let (end, on_end) = oneshot::channel();
+            let (role_tx, role) = watch::channel(Role {
+                may_control: grant.control,
+                controls: false,
+            });
+            access.joined(grant.id);
+            viewers.push(Connected {
+                key: next_key,
+                grant: grant.id,
+                end: Some(end),
+                role: role_tx,
+            });
+            if grant.control {
+                give_control(&viewers, Some(next_key));
+            }
+            let channel = Channel {
+                ws: login.ws,
+                from_viewer: login.from_viewer,
+                to_viewer: login.to_viewer,
+                key: next_key,
+                grant: grant.id,
+                role,
+                take: take_tx.clone(),
+            };
+            sessions.push(session(channel, settings, &viewer, on_end));
         }
         status.send_if_modified(|s| {
-            let changed = s.viewer != active.is_some();
-            s.viewer = active.is_some();
-            changed
+            std::mem::replace(&mut s.viewers, viewers.len()) != viewers.len()
         });
     }
 }
@@ -241,13 +292,18 @@ async fn session(
     settings: &Settings,
     viewer: &impl AsyncFn(&mut Channel, &Settings) -> u16,
     ended: oneshot::Receiver<u16>,
-) -> (Ws, u16) {
+) -> (u64, Ws, u16) {
     let code = tokio::select! {
         biased;
         Ok(code) = ended => code,
-        code = viewer(&mut channel, settings) => code,
+        code = async {
+            match channel.send_access(&settings.access).await {
+                Ok(()) => viewer(&mut channel, settings).await,
+                Err(code) => code,
+            }
+        } => code,
     };
-    (channel.ws, code)
+    (channel.key, channel.ws, code)
 }
 
 async fn close(mut ws: Ws, code: u16) {
@@ -271,11 +327,33 @@ struct Limits {
     timeout: Duration,
 }
 
-/// An encrypted connection to a viewer that knows the password.
+/// A connection that passed the login.
+struct Login {
+    ws: Ws,
+    from_viewer: Cipher,
+    to_viewer: Cipher,
+}
+
+/// An encrypted connection to a viewer with a grant.
 pub struct Channel {
     ws: Ws,
     from_viewer: Cipher,
     to_viewer: Cipher,
+    key: u64,
+    grant: u32,
+    role: watch::Receiver<Role>,
+    /// Asks for the control, or gives it away.
+    take: mpsc::Sender<(u64, bool)>,
+}
+
+/// `None` if the grant is gone.
+fn access_message(access: &Access, grant: u32, role: Role) -> Option<HostMsg> {
+    access.get(grant).map(|grant| HostMsg::Access {
+        may_control: role.may_control,
+        controls: role.controls,
+        keep: grant.life != Life::Session,
+        secret: grant.secret,
+    })
 }
 
 impl Channel {
@@ -283,6 +361,12 @@ impl Channel {
         let record = self.to_viewer.seal(message);
         let sent = self.ws.send(Message::Binary(record.into())).await;
         sent.map_err(|_| CLOSE_NORMAL)
+    }
+
+    async fn send_access(&mut self, access: &Access) -> Result<(), u16> {
+        let role = *self.role.borrow_and_update();
+        let message = access_message(access, self.grant, role).ok_or(CLOSE_REVOKED)?;
+        self.send(message.encode()).await
     }
 
     /// The error is the code to close with.
@@ -312,24 +396,26 @@ async fn receive(
 
 type WsResult = Result<Message, tokio_tungstenite::tungstenite::Error>;
 
-/// Serves one connection. Returns a channel if it becomes a viewer.
+/// Serves one connection. Returns it with its grant if the login worked.
 async fn visit(
     stream: DuplexStream,
-    auth: &Auth,
     settings: &Settings,
     limits: &Limits,
-) -> Option<Channel> {
+) -> Option<(Login, Grant)> {
     let mut ws = http::serve(stream).await?;
     let result = match limits.logins.try_acquire() {
-        Ok(_slot) => login(&mut ws, auth, settings, limits).await,
+        Ok(_slot) => login(&mut ws, settings, limits).await,
         Err(_) => Err(CLOSE_TRY_LATER),
     };
     match result {
-        Ok((from_viewer, to_viewer)) => Some(Channel {
-            ws,
-            from_viewer,
-            to_viewer,
-        }),
+        Ok((from_viewer, to_viewer, grant)) => Some((
+            Login {
+                ws,
+                from_viewer,
+                to_viewer,
+            },
+            grant,
+        )),
         Err(code) => {
             close(ws, code).await;
             None
@@ -339,12 +425,11 @@ async fn visit(
 
 async fn login(
     ws: &mut Ws,
-    auth: &Auth,
     settings: &Settings,
     limits: &Limits,
-) -> Result<(Cipher, Cipher), u16> {
+) -> Result<(Cipher, Cipher, Grant), u16> {
     let (mut handshake, proof) = timeout(limits.timeout, async {
-        let mut handshake = crypto::accept(&receive(ws).await?, auth).ok_or(CLOSE_PROTOCOL)?;
+        let mut handshake = crypto::accept(&receive(ws).await?).ok_or(CLOSE_PROTOCOL)?;
         let reply = std::mem::take(&mut handshake.reply);
         let sent = ws.send(Message::Binary(reply.into())).await;
         sent.map_err(|_| CLOSE_NORMAL)?;
@@ -360,21 +445,14 @@ async fn login(
         *next_proof = Instant::now() + PROOF_INTERVAL;
     }
     let th = handshake.th;
-    let mut messages = Vec::new();
-    if auth.check_viewer(&th, &proof) {
-        messages.push(auth.host_proof(&th));
-    } else {
-        let code = settings.codes.check(auth, th, proof).await;
-        messages.push(code.ok_or(CLOSE_PASSWORD)?.host_proof(&th));
-        let text = settings.password.clone();
-        messages.push(HostMsg::Password { text }.encode());
-    }
-    for message in messages {
-        let record = handshake.to_viewer.seal(message);
-        let sent = ws.send(Message::Binary(record.into())).await;
-        sent.map_err(|_| CLOSE_NORMAL)?;
-    }
-    Ok((handshake.from_viewer, handshake.to_viewer))
+    let (grant, secret) = settings
+        .access
+        .login(|secret| crypto::check_viewer(secret, &th, &proof))
+        .ok_or(CLOSE_PASSWORD)?;
+    let record = handshake.to_viewer.seal(crypto::host_proof(&secret, &th));
+    let sent = ws.send(Message::Binary(record.into())).await;
+    sent.map_err(|_| CLOSE_NORMAL)?;
+    Ok((handshake.from_viewer, handshake.to_viewer, grant))
 }
 
 // ── Session after login ──────────────────────────────────────────────────────
@@ -384,6 +462,11 @@ async fn desktop(channel: &mut Channel, settings: &Settings) -> u16 {
     let _awake = Awake::start();
     let (files_tx, files_rx) = mpsc::channel(FILE_QUEUE);
     let mut desktop = Desktop::new(settings, files_tx, display::list);
+    desktop.key = channel.key;
+    desktop.grant = channel.grant;
+    let role = *channel.role.borrow();
+    desktop.controls = role.controls;
+    desktop.take = Some(channel.take.clone());
     desktop.permission_notices(app::can_record_screen(), app::can_control());
     exchange(channel, desktop, files_rx, PING_INTERVAL, VIEWER_TIMEOUT).await
 }
@@ -450,6 +533,14 @@ async fn exchange(
             Ok(permit) = async { direct.as_ref().unwrap().reserve().await }, if held.is_some() => {
                 permit.send(held.take().unwrap());
             }
+            Ok(()) = channel.role.changed() => {
+                let role = *channel.role.borrow_and_update();
+                            desktop.set_controls(role.controls);
+                desktop.follow_shows();
+                if let Some(message) = access_message(&settings.access, desktop.grant, role) {
+                    desktop.send(message);
+                }
+            }
             Some(message) = desktop.media.recv() => desktop.media_message(message),
             (stream, message) = next_extra(&mut desktop.extras) => desktop.extra_message(stream, message),
             record = receive(&mut ws_rx), if desktop.out.control.len() < MAX_CONTROL_QUEUE => {
@@ -477,7 +568,9 @@ async fn exchange(
             _ = sleep_until(last_message + viewer_timeout) => return CLOSE_NORMAL,
             // File chunks use the values from 1. Always through the tunnel, or a proxy closes it.
             _ = ping.tick() => drop(desktop.tunnel.get_or_insert(HostMsg::Common(Common::Ping(0)))),
-            Some(text) = clipboard_rx.recv() => desktop.send(HostMsg::Common(Common::Clipboard(text))),
+            Some(text) = clipboard_rx.recv() => if desktop.controls {
+                desktop.send(HostMsg::Common(Common::Clipboard(text)))
+            },
             // Nothing else waits: `out` is empty if nothing is being sent.
             Some(message) = files_rx.recv(), if !sending && held.is_none() && desktop.rate.has_room_for_file() => {
                 desktop.file_message(message)
@@ -511,6 +604,19 @@ async fn next_extra(extras: &mut BTreeMap<u8, Extra>) -> (u8, HostMsg) {
 
 struct Desktop<'a> {
     settings: &'a Settings,
+    /// The number of this session.
+    key: u64,
+    grant: u32,
+    /// This viewer controls the Mac. If not, it only sees it.
+    controls: bool,
+    take: Option<mpsc::Sender<(u64, bool)>>,
+    /// The newest StreamRequest, and the display that it streams.
+    request: Option<StreamRequest>,
+    streaming: u32,
+    /// The serial number of the virtual display that the stream shows.
+    desk: Option<u32>,
+    display_of: fn(u32) -> Option<u32>,
+    desk_of: fn(u32) -> Option<u32>,
     out: Outbox,
     /// Goes through the tunnel also if there is a direct connection.
     tunnel: Option<HostMsg>,
@@ -555,6 +661,15 @@ impl Desktop<'_> {
     ) -> Desktop<'_> {
         Desktop {
             settings,
+            key: 0,
+            grant: 0,
+            controls: true,
+            take: None,
+            request: None,
+            streaming: 0,
+            desk: None,
+            display_of: display::desk_id,
+            desk_of: display::desk_of,
             out: Outbox::default(),
             tunnel: None,
             direct: None,
@@ -584,6 +699,68 @@ impl Desktop<'_> {
 
     fn send(&mut self, message: HostMsg) {
         self.out.control.push_back(message);
+    }
+
+    fn set_controls(&mut self, controls: bool) {
+        if std::mem::replace(&mut self.controls, controls) == controls {
+            return;
+        }
+        if !controls {
+            if let Some(input) = &mut self.input {
+                input.handle(&ViewerMsg::ReleaseAll);
+            }
+            self.mute = None;
+            self.wanted.mode.store(0, Relaxed);
+            self.extras.clear();
+            self.share_kbps();
+        }
+    }
+
+    /// The display that the Mac selected for view mode. `None` if the viewer selects it, or if
+    /// the new display is not there yet. Makes or removes the new display as necessary.
+    fn assigned(&mut self) -> Option<u32> {
+        if self.controls {
+            return None;
+        }
+        let access = &self.settings.access;
+        access.new_desk(self.grant);
+        match access.get(self.grant)?.shows {
+            Shows::New(_) => None,
+            Shows::Desk(serial) => (self.display_of)(serial),
+            Shows::Display(id) => {
+                let main = self.displays.iter().find(|d| d.main);
+                let found = self.displays.iter().find(|d| d.id == id).or(main);
+                found.map(|d| d.id)
+            }
+        }
+    }
+
+    /// Changes the stream after the Mac selected a different display, or made one again.
+    fn follow_shows(&mut self) {
+        let target = if self.controls {
+            self.desk.and_then(self.display_of)
+        } else {
+            self.assigned()
+        };
+        let Some(target) = target else {
+            return;
+        };
+        self.update_displays();
+        if target == self.streaming || !self.displays.iter().any(|d| d.id == target) {
+            return;
+        }
+        if self.controls {
+            // The viewer asks for the stream.
+            self.streaming = target;
+            self.send(HostMsg::ActiveDisplay { display: target });
+        } else if let Some(request) = self.request.clone() {
+            self.start_stream(request);
+        }
+    }
+
+    fn owns_displays(&mut self) {
+        self.changed_displays = true;
+        DISPLAY_OWNER.store(self.key, Relaxed);
     }
 
     /// The error is the code to close with.
@@ -665,6 +842,7 @@ impl Desktop<'_> {
 
     fn tick(&mut self) {
         self.update_displays();
+        self.follow_shows();
         self.update_mute();
         let on = privacy::is_on();
         if std::mem::replace(&mut self.privacy, on) != on {
@@ -817,6 +995,13 @@ impl Desktop<'_> {
     }
 
     fn handle(&mut self, message: ViewerMsg) {
+        if !self.controls && !view_mode_allows(&message) {
+            // A file that the viewer sends must not wait forever.
+            if let ViewerMsg::Common(Common::FileBegin { id, .. }) = message {
+                self.send(HostMsg::Common(Common::FileCancel { id }));
+            }
+            return;
+        }
         match message {
             ViewerMsg::StreamRequest(request) => self.start_stream(request),
             ViewerMsg::Extra { stream, message } => self.handle_extra(stream, *message),
@@ -839,8 +1024,27 @@ impl Desktop<'_> {
                     self.error(FILES_OFF.into());
                 }
             }
-            ViewerMsg::VirtualDisplayAdd { w, h, fps, hidpi } => {
-                self.changed_displays = true;
+            ViewerMsg::VirtualDisplayAdd {
+                w,
+                h,
+                fps,
+                hidpi,
+                keep: true,
+            } => {
+                self.settings.access.add_desk(Desk {
+                    serial: 0,
+                    w,
+                    h,
+                    fps,
+                    hidpi,
+                    side: 0,
+                    follows: 0,
+                });
+            }
+            ViewerMsg::VirtualDisplayAdd {
+                w, h, fps, hidpi, ..
+            } => {
+                self.owns_displays();
                 // This can take 1 s. The next tick finds the new display.
                 let out = self.late.clone();
                 spawn_blocking(move || {
@@ -866,18 +1070,27 @@ impl Desktop<'_> {
                 fps,
                 all,
             } => {
-                self.changed_displays = true;
-                display::want_fit((w > 0).then_some(((display, all), (w, h, fps))));
-                let out = self.late.clone();
-                spawn_blocking(move || {
-                    if let Err(text) = display::apply_fit() {
-                        let code = NOTICE_ERROR;
-                        let _ = out.blocking_send(HostMsg::Notice { code, text });
-                    }
-                });
+                let desk = (self.desk_of)(display).filter(|_| w > 0 && !all);
+                if let Some(serial) = desk {
+                    let access = &self.settings.access;
+                    access.take_desk(serial, self.grant, (w, h, fps));
+                } else {
+                    self.owns_displays();
+                    display::want_fit((w > 0).then_some(((display, all), (w, h, fps))));
+                    let out = self.late.clone();
+                    spawn_blocking(move || {
+                        if let Err(text) = display::apply_fit() {
+                            let code = NOTICE_ERROR;
+                            let _ = out.blocking_send(HostMsg::Notice { code, text });
+                        }
+                    });
+                }
             }
             ViewerMsg::VirtualDisplayRemove { display } => {
-                display::remove_virtual(display);
+                match (self.desk_of)(display) {
+                    Some(serial) => self.settings.access.remove_desk(serial),
+                    None => display::remove_virtual(display),
+                }
                 self.update_displays();
             }
             ViewerMsg::ArrangeDisplays(list) => {
@@ -891,7 +1104,7 @@ impl Desktop<'_> {
             }
             ViewerMsg::WatchWindows { mode } => self.wanted.mode.store(mode, Relaxed),
             ViewerMsg::FillWindows { on } => {
-                self.changed_displays = true;
+                self.owns_displays();
                 windows::want_fill(on);
                 if !on {
                     spawn_blocking(windows::restore);
@@ -904,7 +1117,16 @@ impl Desktop<'_> {
                     self.direct = Some(Direct::start(sdp, stun));
                 }
             }
-            ViewerMsg::AddCode(code) => self.settings.codes.insert(code),
+            ViewerMsg::AddCode(code) => self.settings.access.add_code(self.grant, code),
+            ViewerMsg::SetControl { on } => {
+                if let Some(take) = &self.take {
+                    let _ = take.try_send((self.key, on));
+                }
+            }
+            ViewerMsg::ScreenSize { w, h, fps } => {
+                self.settings.access.set_screen(self.grant, (w, h, fps));
+                self.follow_shows();
+            }
             ViewerMsg::ActivateWindow { window } => {
                 self.change_window(move || windows::activate(window));
             }
@@ -962,6 +1184,10 @@ impl Desktop<'_> {
     }
 
     fn start_stream(&mut self, mut request: StreamRequest) {
+        self.request = Some(request.clone());
+        if let Some(display) = self.assigned() {
+            request.display = display;
+        }
         // Stop the old stream first, and drop what it made.
         self.stream = None;
         self.out.clear_media();
@@ -973,6 +1199,12 @@ impl Desktop<'_> {
             return self.error("This Mac has no display.".into());
         };
         request.display = display.id;
+        self.streaming = display.id;
+        // While the Mac makes a display again, the viewer asks for a different one.
+        let desk = (self.desk_of)(display.id);
+        if desk.is_some() || self.desk.and_then(self.display_of).is_some() {
+            self.desk = desk;
+        }
         self.wanted.display.store(display.id, Relaxed);
         self.windows
             .get_or_insert_with(|| Watcher::start(self.wanted.clone(), self.late.clone()));
@@ -998,7 +1230,7 @@ impl Desktop<'_> {
             }
             Err(text) => self.error(text),
         }
-        if request.audio && self.stream.is_some() {
+        if request.audio && self.controls && self.stream.is_some() {
             self.mute.get_or_insert_default();
         } else {
             self.mute = None;
@@ -1009,14 +1241,30 @@ impl Desktop<'_> {
 
 impl Drop for Desktop<'_> {
     fn drop(&mut self) {
-        if self.changed_displays {
-            display::release(if self.left {
-                Duration::ZERO
-            } else {
-                DISPLAY_GRACE
-            });
+        let delay = if self.left {
+            Duration::ZERO
+        } else {
+            DISPLAY_GRACE
+        };
+        if self.changed_displays && DISPLAY_OWNER.load(Relaxed) == self.key {
+            display::release(delay);
         }
     }
+}
+
+/// A viewer in view mode cannot change anything on the Mac, except for its own display.
+fn view_mode_allows(message: &ViewerMsg) -> bool {
+    matches!(
+        message,
+        ViewerMsg::StreamRequest(_)
+            | ViewerMsg::FrameAck { .. }
+            | ViewerMsg::KeyframeRequest
+            | ViewerMsg::RtcOffer { .. }
+            | ViewerMsg::AddCode(_)
+            | ViewerMsg::SetControl { .. }
+            | ViewerMsg::ScreenSize { .. }
+            | ViewerMsg::Common(Common::Ping(_) | Common::Pong(_))
+    )
 }
 
 /// Messages that wait, by priority. Files stay in their channel.
@@ -1237,6 +1485,7 @@ impl Rate {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::access::{Invite, Shows, CODE_LIFE};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio_tungstenite::tungstenite::protocol::Role;
 
@@ -1246,38 +1495,162 @@ mod tests {
     fn settings() -> Settings {
         Settings {
             server_url: String::new(),
-            password: String::new(),
             fps: 60,
             max_kbps: 4000,
             audio: false,
             files: false,
             clipboard: false,
-            codes: Codes::default(),
+            access: Access::default(),
         }
-    }
-
-    #[test]
-    fn codes_work_once_and_not_after_their_life() {
-        let codes = Codes::default();
-        let code = codes.add();
-        assert!(!codes.take("other"));
-        assert!(codes.take(&code));
-        assert!(!codes.take(&code));
-        let old = Instant::now().checked_sub(CODE_LIFE).unwrap();
-        codes.0.lock().unwrap().push(("old".into(), old));
-        assert!(!codes.take("old"));
-        let first = codes.add();
-        (0..MAX_CODES).for_each(|_| drop(codes.add()));
-        assert!(!codes.take(&first));
     }
 
     #[test]
     fn a_viewer_can_add_a_code() {
         let settings = settings();
+        let access = &settings.access;
+        let code = access.invite(Invite::default(), CODE_LIFE);
+        let grant = access.login(|s| s == code).unwrap().0;
         let mut desktop = Desktop::new(&settings, mpsc::channel(1).0, Vec::new);
-        desktop.handle(ViewerMsg::AddCode("code".into()));
-        assert!(settings.codes.take("code"));
-        assert!(!settings.codes.take("code"));
+        desktop.grant = grant.id;
+        desktop.controls = false;
+        desktop.handle(ViewerMsg::AddCode("own".into()));
+        assert_eq!(access.login(|s| s == "own").unwrap().0.id, grant.id);
+        assert!(access.login(|s| s == "own").is_none());
+    }
+
+    #[test]
+    fn view_mode_changes_nothing_on_the_mac() {
+        let settings = settings();
+        let mut desktop = Desktop::new(&settings, mpsc::channel(1).0, Vec::new);
+        desktop.set_controls(false);
+        for message in [
+            ViewerMsg::Key {
+                keycode: 0,
+                down: true,
+            },
+            ViewerMsg::Privacy { on: true },
+            ViewerMsg::FileRequest,
+            ViewerMsg::FillWindows { on: true },
+            ViewerMsg::ArrangeDisplays(Vec::new()),
+            ViewerMsg::WatchWindows { mode: 2 },
+            ViewerMsg::Common(Common::Clipboard("x".into())),
+            ViewerMsg::Extra {
+                stream: 1,
+                message: Box::new(ViewerMsg::PointerMove { x: 0, y: 0 }),
+            },
+        ] {
+            assert!(!view_mode_allows(&message), "{message:?}");
+            desktop.handle(message);
+        }
+        assert_eq!(desktop.out.pop(), None);
+        assert!(!desktop.changed_displays);
+        assert_eq!(desktop.wanted.mode.load(Relaxed), 0);
+        desktop.handle(ViewerMsg::Common(Common::FileBegin {
+            id: 1,
+            size: 1,
+            name: "a".into(),
+        }));
+        let cancel = HostMsg::Common(Common::FileCancel { id: 1 });
+        assert_eq!(desktop.out.pop(), Some(cancel));
+    }
+
+    #[test]
+    fn the_mac_selects_the_display_in_view_mode() {
+        let settings = settings();
+        let access = &settings.access;
+        let code = access.invite(Invite::default(), CODE_LIFE);
+        let grant = access.login(|s| s == code).unwrap().0;
+        access.set_shows(grant.id, Shows::Display(2));
+        let display = |id| Display {
+            id,
+            w: 1,
+            h: 1,
+            main: id == 1,
+            is_virtual: false,
+            fit: false,
+            name: String::new(),
+        };
+        let mut desktop = Desktop::new(&settings, mpsc::channel(1).0, Vec::new);
+        desktop.grant = grant.id;
+        desktop.displays = vec![display(1), display(2)];
+        assert_eq!(desktop.assigned(), None, "the viewer selects");
+        desktop.controls = false;
+        assert_eq!(desktop.assigned(), Some(2));
+        // A display that is gone.
+        access.set_shows(grant.id, Shows::Display(9));
+        assert_eq!(desktop.assigned(), Some(1));
+    }
+
+    #[test]
+    fn the_controller_gives_a_virtual_display_its_screen() {
+        let settings = settings();
+        let access = &settings.access;
+        let code = access.invite(Invite::default(), CODE_LIFE);
+        let grant = access.login(|s| s == code).unwrap().0.id;
+        access.set_screen(grant, (1180, 776, 60));
+        access.new_desk(grant);
+        let serial = access.desks()[0].serial;
+        let mut desktop = Desktop::new(&settings, mpsc::channel(1).0, Vec::new);
+        desktop.grant = grant + 1;
+        desktop.desk_of = |id| (id == 7).then_some(1);
+        // FitDisplay for display 7, 1000 x 700 points.
+        let mut message = vec![0x52];
+        message.extend(7u32.to_be_bytes());
+        message.extend(1000u16.to_be_bytes());
+        message.extend(700u16.to_be_bytes());
+        message.extend([30, 0]);
+        desktop.receive(&message).unwrap();
+        let desk = access.desks()[0];
+        assert_eq!(desk.serial, serial);
+        assert_eq!((desk.w, desk.h, desk.follows), (1000, 700, grant + 1));
+        assert!(!desktop.changed_displays, "no fit display");
+    }
+
+    #[test]
+    fn a_right_from_the_mac_gives_the_control() {
+        let access = Access::default();
+        let code = access.invite(Invite::default(), CODE_LIFE);
+        let grant = access.login(|s| s == code).unwrap().0.id;
+        let (role, watched) = watch::channel(super::Role {
+            may_control: false,
+            controls: false,
+        });
+        let viewers = [Connected {
+            key: 1,
+            grant,
+            end: None,
+            role,
+        }];
+        let now = || (watched.borrow().may_control, watched.borrow().controls);
+        access.set_control(grant, true);
+        assert!(apply_access(&viewers, &access).is_empty());
+        assert_eq!(now(), (true, true));
+        access.set_control(grant, false);
+        apply_access(&viewers, &access);
+        assert_eq!(now(), (false, false));
+        access.revoke(grant);
+        assert_eq!(apply_access(&viewers, &access), [(1, CLOSE_REVOKED)]);
+    }
+
+    #[test]
+    fn only_one_viewer_controls() {
+        let viewer = |key, may_control| Connected {
+            key,
+            grant: 0,
+            end: None,
+            role: watch::channel(super::Role {
+                may_control,
+                controls: false,
+            })
+            .0,
+        };
+        let viewers = [viewer(1, true), viewer(2, true), viewer(3, false)];
+        let controls = || viewers.iter().map(|v| v.role.borrow().controls);
+        give_control(&viewers, Some(1));
+        give_control(&viewers, Some(2));
+        assert!(controls().eq([false, true, false]));
+        give_control(&viewers, Some(3));
+        assert!(controls().eq([false, false, false]));
     }
 
     #[test]
@@ -1457,7 +1830,6 @@ mod tests {
         let (host, mut viewer) = tokio::io::duplex(4096);
         let request = "GET /ws HTTP/1.1\r\nHost: a\r\nOrigin: https://a\r\nUpgrade: websocket\r\n\
             Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
-        let auth = Auth::new("correct horse battery");
         let silent = async {
             viewer.write_all(request.as_bytes()).await.unwrap();
             let mut head = [0; 129];
@@ -1471,7 +1843,7 @@ mod tests {
                 other => panic!("unexpected {other:?}"),
             }
         };
-        let (channel, ()) = tokio::join!(visit(host, &auth, &settings, &limits), silent);
+        let (channel, ()) = tokio::join!(visit(host, &settings, &limits), silent);
         assert!(channel.is_none());
     }
 
@@ -1501,6 +1873,14 @@ mod tests {
             ws: WebSocketStream::from_raw_socket(host, Role::Server, None).await,
             from_viewer: Cipher::new(&[1; 32]),
             to_viewer: Cipher::new(&[2; 32]),
+            key: 0,
+            grant: 0,
+            role: watch::channel(super::Role {
+                may_control: true,
+                controls: true,
+            })
+            .1,
+            take: mpsc::channel(1).0,
         };
         let settings = settings();
         let (files, files_rx) = mpsc::channel(1);

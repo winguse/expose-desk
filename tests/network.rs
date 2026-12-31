@@ -5,12 +5,13 @@
 //! so nothing here can reach the input, clipboard or file modules.
 
 use expose_desk::{
-    session::{run_with, Channel, Codes, Command, Settings, Status},
+    access::{Access, Invite, CODE_LIFE},
+    session::{run_with, Channel, Command, Settings, Status},
     tunnel::TunnelState,
 };
 use futures_util::{SinkExt, StreamExt};
-use ring::{aead, agreement, digest, hkdf, hmac, pbkdf2, rand::SystemRandom};
-use std::{net::SocketAddr, time::Duration};
+use ring::{aead, agreement, digest, hkdf, hmac, rand::SystemRandom};
+use std::{io::BufRead, net::SocketAddr, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -25,7 +26,6 @@ use tokio_tungstenite::{
 };
 
 const TOKEN: &str = "test-token";
-const PASSWORD: &str = "correct horse battery";
 const CHILD_URL: &str = "EXPOSE_DESK_TEST_CHILD_URL";
 
 // ── Server and host ──────────────────────────────────────────────────────────
@@ -52,18 +52,17 @@ async fn echo(channel: &mut Channel, _: &Settings) -> u16 {
 }
 
 struct Host {
-    codes: Codes,
+    access: Access,
     status: watch::Receiver<Status>,
     commands: mpsc::Sender<Command>,
     task: JoinHandle<()>,
 }
 
 fn host(server_url: String) -> Host {
-    let codes = Codes::default();
+    let access = Access::default();
     let settings = Settings {
-        codes: codes.clone(),
+        access: access.clone(),
         server_url,
-        password: PASSWORD.into(),
         fps: 60,
         max_kbps: 20_000,
         audio: false,
@@ -72,12 +71,12 @@ fn host(server_url: String) -> Host {
     };
     let (status_tx, status) = watch::channel(Status {
         tunnel: TunnelState::Connecting,
-        viewer: false,
+        viewers: 0,
     });
     let (commands, commands_rx) = mpsc::channel(1);
     let task = tokio::spawn(run_with(settings, status_tx, commands_rx, echo));
     Host {
-        codes,
+        access,
         status,
         commands,
         task,
@@ -91,6 +90,11 @@ async fn online_host(addr: SocketAddr) -> Host {
 }
 
 impl Host {
+    /// A new one-time code.
+    fn code(&self, invite: Invite) -> String {
+        self.access.invite(invite, CODE_LIFE)
+    }
+
     async fn wait(&mut self, wanted: impl FnMut(&Status) -> bool) {
         timeout(Duration::from_secs(15), self.status.wait_for(wanted))
             .await
@@ -157,24 +161,27 @@ impl hkdf::KeyType for Len64 {
 }
 
 struct Viewer {
+    /// From the first message.
+    flags: u8,
+    secret: String,
     ws: Ws,
     seal: Key,
     open: Key,
 }
 
 /// The error is the close code.
-async fn login(addr: SocketAddr, password: &str) -> Result<Viewer, u16> {
+async fn login(addr: SocketAddr, secret: &str) -> Result<Viewer, u16> {
     let mut ws = connect(addr, &format!("http://{addr}")).await.unwrap();
     let private =
         agreement::EphemeralPrivateKey::generate(&agreement::ECDH_P256, &SystemRandom::new())
             .unwrap();
-    let mut message1 = vec![1];
+    let mut message1 = vec![2];
     message1.extend_from_slice(private.compute_public_key().unwrap().as_ref());
     ws.send(Message::Binary(message1.clone().into()))
         .await
         .unwrap();
     let message2 = next(&mut ws).await?;
-    assert_eq!((message2.len(), message2[0]), (1 + 65 + 16, 1));
+    assert_eq!((message2.len(), message2[0]), (1 + 65, 2));
 
     let th = digest::digest(&digest::SHA256, &[&message1[..], &message2].concat());
     let host_pub = agreement::UnparsedPublicKey::new(&agreement::ECDH_P256, &message2[1..66]);
@@ -190,26 +197,20 @@ async fn login(addr: SocketAddr, password: &str) -> Result<Viewer, u16> {
     .unwrap();
     let (mut seal, mut open) = (Key::new(&okm[..32]), Key::new(&okm[32..]));
 
-    let salt = message2[66..].to_vec();
-    let password = password.to_owned();
-    let pw_key = tokio::task::spawn_blocking(move || {
-        let mut key = [0; 32];
-        pbkdf2::derive(
-            pbkdf2::PBKDF2_HMAC_SHA256,
-            600_000.try_into().unwrap(),
-            &salt,
-            password.as_bytes(),
-            &mut key,
-        );
-        hmac::Key::new(hmac::HMAC_SHA256, &key)
-    })
-    .await
-    .unwrap();
+    let pw_key = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
     let proof = hmac::sign(&pw_key, &[b"viewer", th.as_ref()].concat());
     ws.send(seal.seal(proof.as_ref())).await.unwrap();
     let host_proof = open.open(next(&mut ws).await?);
     hmac::verify(&pw_key, &[b"host", th.as_ref()].concat(), &host_proof).unwrap();
-    Ok(Viewer { ws, seal, open })
+    let access = open.open(next(&mut ws).await?);
+    assert_eq!(access[0], 0x86);
+    Ok(Viewer {
+        flags: access[1],
+        secret: String::from_utf8(access[2..].to_vec()).unwrap(),
+        ws,
+        seal,
+        open,
+    })
 }
 
 impl Viewer {
@@ -258,14 +259,14 @@ async fn page_loads_with_security_headers() {
 }
 
 #[tokio::test]
-async fn wrong_password_does_not_disturb_the_viewer() {
+async fn wrong_secret_does_not_disturb_the_viewer() {
     let addr = server().await;
     let mut host = online_host(addr).await;
-    let mut viewer = login(addr, PASSWORD).await.unwrap();
+    let mut viewer = login(addr, &host.code(Invite::default())).await.unwrap();
     viewer.echo(b"one").await;
-    assert_eq!(login(addr, "wrong password").await.err(), Some(4001));
+    assert_eq!(login(addr, "wrong secret").await.err(), Some(4001));
     viewer.echo(b"two").await;
-    assert!(host.status.borrow().viewer);
+    assert_eq!(host.status.borrow().viewers, 1);
 
     // A record that does not decrypt ends the session.
     viewer
@@ -274,44 +275,65 @@ async fn wrong_password_does_not_disturb_the_viewer() {
         .await
         .unwrap();
     assert_eq!(next(&mut viewer.ws).await, Err(4000));
-    host.wait(|s| !s.viewer).await;
+    host.wait(|s| s.viewers == 0).await;
 }
 
 #[tokio::test]
-async fn one_time_code_gives_the_password_once() {
+async fn a_code_works_once_and_gives_a_secret() {
     let addr = server().await;
     let host = online_host(addr).await;
-    host.codes.add();
-    let code = host.codes.add();
-    let mut viewer = login(addr, &code).await.unwrap();
-    let message = next(&mut viewer.ws).await.unwrap();
-    let message = viewer.open.open(message);
-    assert_eq!(message, [&[0x86], PASSWORD.as_bytes()].concat());
-    viewer.echo(b"one").await;
+    let code = host.code(Invite::default());
+    let viewer = login(addr, &code).await.unwrap();
+    assert_eq!(viewer.flags, 0, "view only, not kept");
     assert_eq!(login(addr, &code).await.err(), Some(4001));
-    viewer.echo(b"two").await;
-    // With the password, there is no such message.
-    login(addr, PASSWORD).await.unwrap().echo(b"three").await;
+    let again = login(addr, &viewer.secret).await.unwrap();
+    assert_eq!(again.secret, viewer.secret);
 }
 
 #[tokio::test]
-async fn new_login_replaces_the_viewer_and_the_host_can_disconnect() {
+async fn a_new_client_replaces_the_viewer_and_the_host_can_disconnect() {
     let addr = server().await;
     let mut host = online_host(addr).await;
-    let mut first = login(addr, PASSWORD).await.unwrap();
+    let mut first = login(addr, &host.code(Invite::default())).await.unwrap();
     first.echo(b"first").await;
-    let mut second = login(addr, PASSWORD).await.unwrap();
+    let mut second = login(addr, &host.code(Invite::default())).await.unwrap();
     assert_eq!(next(&mut first.ws).await, Err(4002));
     second.echo(b"second").await;
     host.commands.send(Command::DisconnectViewer).await.unwrap();
     assert_eq!(next(&mut second.ws).await, Err(4003));
-    host.wait(|s| !s.viewer).await;
+    host.wait(|s| s.viewers == 0).await;
+    // A client of one session cannot come back.
+    assert_eq!(login(addr, &second.secret).await.err(), Some(4001));
+}
+
+#[tokio::test]
+async fn viewers_can_stay_together_until_one_is_revoked() {
+    let addr = server().await;
+    let mut host = online_host(addr).await;
+    let control = Invite {
+        control: true,
+        multiple: true,
+        ..Invite::default()
+    };
+    let mut first = login(addr, &host.code(control)).await.unwrap();
+    assert_eq!(first.flags, 3, "may control, and controls");
+    let mut second = login(addr, &host.code(control)).await.unwrap();
+    assert_eq!(second.flags, 3);
+    first.echo(b"first").await;
+    second.echo(b"second").await;
+    assert_eq!(host.status.borrow().viewers, 2);
+
+    let id = host.access.clients()[0].id;
+    host.access.revoke(id);
+    assert_eq!(next(&mut first.ws).await, Err(4005));
+    second.echo(b"still").await;
+    host.wait(|s| s.viewers == 1).await;
 }
 
 #[tokio::test]
 async fn only_eight_connections_can_wait_for_login() {
     let addr = server().await;
-    let _host = online_host(addr).await;
+    let host = online_host(addr).await;
     let origin = format!("http://{addr}");
     let mut waiting = Vec::new();
     for _ in 0..8 {
@@ -322,7 +344,11 @@ async fn only_eight_connections_can_wait_for_login() {
     // Closing one makes a place.
     waiting.pop().unwrap().close(None).await.unwrap();
     sleep(Duration::from_millis(200)).await;
-    login(addr, PASSWORD).await.unwrap().echo(b"in").await;
+    login(addr, &host.code(Invite::default()))
+        .await
+        .unwrap()
+        .echo(b"in")
+        .await;
 }
 
 /// More than the 4 MiB credit window in each direction, with a viewer that starts to read late.
@@ -330,12 +356,13 @@ async fn only_eight_connections_can_wait_for_login() {
 async fn bulk_transfer_survives_the_credit_window() {
     const RECORD: usize = 100_000;
     let addr = server().await;
-    let _host = online_host(addr).await;
+    let host = online_host(addr).await;
     let Viewer {
         ws,
         mut seal,
         mut open,
-    } = login(addr, PASSWORD).await.unwrap();
+        ..
+    } = login(addr, &host.code(Invite::default())).await.unwrap();
     let data: Vec<u8> = (0..8_000_000u32).map(|i| (i ^ (i >> 9)) as u8).collect();
     let (mut tx, mut rx) = ws.split();
     let send = async {
@@ -377,13 +404,18 @@ fn reconnects_after_the_server_restarts() {
         .build()
         .unwrap();
     let mut host = runtime.block_on(online_host(addr));
-    let _viewer = runtime.block_on(login(addr, PASSWORD)).ok().unwrap();
+    let code = host.code(Invite::default());
+    let _viewer = runtime.block_on(login(addr, &code)).ok().unwrap();
     server.shutdown_background();
-    runtime.block_on(host.wait(|s| s.tunnel == TunnelState::Connecting && !s.viewer));
+    runtime.block_on(host.wait(|s| s.tunnel == TunnelState::Connecting && s.viewers == 0));
     let (_server, addr) = start(&addr.to_string());
     runtime.block_on(async {
         host.wait(|s| s.tunnel == TunnelState::Online).await;
-        login(addr, PASSWORD).await.unwrap().echo(b"back").await;
+        login(addr, &host.code(Invite::default()))
+            .await
+            .unwrap()
+            .echo(b"back")
+            .await;
     });
 }
 
@@ -392,7 +424,7 @@ fn reconnects_after_the_server_restarts() {
 async fn abort_closes_the_tunnel_and_the_viewer() {
     let addr = server().await;
     let host = online_host(addr).await;
-    let mut viewer = login(addr, PASSWORD).await.unwrap();
+    let mut viewer = login(addr, &host.code(Invite::default())).await.unwrap();
     viewer.echo(b"hello").await;
     let mut waiting = connect(addr, &format!("http://{addr}")).await.unwrap();
 
@@ -413,7 +445,9 @@ async fn abort_closes_the_tunnel_and_the_viewer() {
 #[tokio::test]
 async fn child_host() {
     if let Ok(url) = std::env::var(CHILD_URL) {
-        let _host = host(url);
+        let host = host(url);
+        let code = host.access.invite(Invite::default(), CODE_LIFE);
+        println!("code {code}");
         // The parent kills this process earlier. The limit is for a parent that fails.
         sleep(Duration::from_secs(30)).await;
     }
@@ -426,10 +460,15 @@ async fn host_opens_no_listening_socket() {
     let mut child = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "child_host"])
         .env(CHILD_URL, format!("ws://{addr}/{TOKEN}"))
-        .stdout(std::process::Stdio::null())
+        .arg("--nocapture")
+        .stdout(std::process::Stdio::piped())
         .spawn()
         .unwrap();
     let pid = child.id().to_string();
+    let mut out = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    let code = out
+        .find_map(|line| Some(line.unwrap().split_once("code ")?.1.to_string()))
+        .unwrap();
     let sockets = async {
         // The server closes visitors until the tunnel is up.
         loop {
@@ -440,7 +479,7 @@ async fn host_opens_no_listening_socket() {
             }
             sleep(Duration::from_millis(50)).await;
         }
-        let mut viewer = login(addr, PASSWORD).await.unwrap();
+        let mut viewer = login(addr, &code).await.unwrap();
         viewer.echo(b"hello").await;
         let args = ["-nP", "-a", "-p", &pid, "-i"];
         let lsof = std::process::Command::new("lsof").args(args).output();

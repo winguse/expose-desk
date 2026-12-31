@@ -4,51 +4,22 @@ use crate::proto::VERSION;
 use ring::{
     aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM},
     agreement::{agree_ephemeral, EphemeralPrivateKey, UnparsedPublicKey, ECDH_P256},
-    digest, hkdf, hmac, pbkdf2,
+    digest, hkdf, hmac,
     rand::{SecureRandom, SystemRandom},
 };
-use std::num::NonZeroU32;
 
-const ITERATIONS: NonZeroU32 = NonZeroU32::new(600_000).unwrap();
 const PUBLIC_KEY_LEN: usize = 65;
 
-/// The password, as the salt and the slow key that the spec calls `pw_key`.
-#[derive(Clone)]
-pub struct Auth {
-    salt: [u8; 16],
-    key: hmac::Key,
+/// Constant time. `secret` has 128 random bits, so a slow key derivation is not necessary.
+pub fn check_viewer(secret: &str, th: &[u8; 32], proof: &[u8]) -> bool {
+    let key = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
+    hmac::verify(&key, &[b"viewer", &th[..]].concat(), proof).is_ok()
 }
 
-impl Auth {
-    /// Slow: do not call it on the network thread.
-    pub fn new(password: &str) -> Auth {
-        let mut salt = [0; 16];
-        random(&mut salt);
-        Auth::with_salt(password, salt)
-    }
-
-    /// The same salt with a different password. Slow, as `new`.
-    pub fn with_password(&self, password: &str) -> Auth {
-        Auth::with_salt(password, self.salt)
-    }
-
-    fn with_salt(password: &str, salt: [u8; 16]) -> Auth {
-        let mut key = [0; 32];
-        let algorithm = pbkdf2::PBKDF2_HMAC_SHA256;
-        pbkdf2::derive(algorithm, ITERATIONS, &salt, password.as_bytes(), &mut key);
-        let key = hmac::Key::new(hmac::HMAC_SHA256, &key);
-        Auth { salt, key }
-    }
-
-    /// Constant time.
-    pub fn check_viewer(&self, th: &[u8; 32], proof: &[u8]) -> bool {
-        hmac::verify(&self.key, &[b"viewer", &th[..]].concat(), proof).is_ok()
-    }
-
-    pub fn host_proof(&self, th: &[u8; 32]) -> Vec<u8> {
-        let tag = hmac::sign(&self.key, &[b"host", &th[..]].concat());
-        tag.as_ref().to_vec()
-    }
+pub fn host_proof(secret: &str, th: &[u8; 32]) -> Vec<u8> {
+    let key = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
+    let tag = hmac::sign(&key, &[b"host", &th[..]].concat());
+    tag.as_ref().to_vec()
 }
 
 /// One direction of the record layer.
@@ -102,7 +73,7 @@ pub struct Handshake {
 }
 
 /// Answers handshake message 1. `None` if it is not valid.
-pub fn accept(message1: &[u8], auth: &Auth) -> Option<Handshake> {
+pub fn accept(message1: &[u8]) -> Option<Handshake> {
     let (&VERSION, viewer_pub) = message1.split_first()? else {
         return None;
     };
@@ -111,7 +82,7 @@ pub fn accept(message1: &[u8], auth: &Auth) -> Option<Handshake> {
     }
     let private = EphemeralPrivateKey::generate(&ECDH_P256, &SystemRandom::new()).ok()?;
     let public = private.compute_public_key().ok()?;
-    let reply = [&[VERSION], public.as_ref(), &auth.salt].concat();
+    let reply = [&[VERSION], public.as_ref()].concat();
 
     let mut hash = digest::Context::new(&digest::SHA256);
     hash.update(message1);
@@ -171,23 +142,14 @@ mod tests {
     }
 
     #[test]
-    fn password_vector_and_wrong_password() {
-        let salt = std::array::from_fn(|i| i as u8);
-        let auth = Auth::with_salt("correct horse battery", salt);
+    fn proof_needs_the_secret_and_the_transcript() {
         let th = [0x11; 32];
-        assert_eq!(
-            hex(&auth.host_proof(&th)),
-            "709afec1f9e3af2a53e2581a3a79ee412865ea4b44aa93f67af3879fd9decf52"
-        );
-        let proof = [
-            0x4b, 0xd9, 0x8a, 0x25, 0x5d, 0xa1, 0xed, 0x8c, 0xa6, 0xf8, 0x25, 0x18, 0x43, 0x45,
-            0x37, 0xdc, 0xf7, 0x60, 0xdf, 0xcd, 0x84, 0xb8, 0x68, 0xdf, 0xc5, 0xce, 0x84, 0x03,
-            0x2b, 0x17, 0x2d, 0x25,
-        ];
-        assert!(auth.check_viewer(&th, &proof));
-        assert!(!auth.check_viewer(&[0x12; 32], &proof));
-        assert!(!auth.check_viewer(&th, &auth.host_proof(&th)));
-        assert!(!Auth::with_salt("correct horse batterz", salt).check_viewer(&th, &proof));
+        let key = hmac::Key::new(hmac::HMAC_SHA256, b"secret");
+        let proof = hmac::sign(&key, &[b"viewer", &th[..]].concat());
+        assert!(check_viewer("secret", &th, proof.as_ref()));
+        assert!(!check_viewer("secreT", &th, proof.as_ref()));
+        assert!(!check_viewer("secret", &[0x12; 32], proof.as_ref()));
+        assert!(!check_viewer("secret", &th, &host_proof("secret", &th)));
     }
 
     // NIST GCM test case 14: zero key, zero nonce, 16 zero bytes.
@@ -220,20 +182,16 @@ mod tests {
 
     #[test]
     fn bad_first_message_is_rejected() {
-        let auth = Auth {
-            salt: [0; 16],
-            key: hmac::Key::new(hmac::HMAC_SHA256, &[0; 32]),
-        };
         let private = EphemeralPrivateKey::generate(&ECDH_P256, &SystemRandom::new()).unwrap();
         let public = private.compute_public_key().unwrap();
         let good = [&[VERSION], public.as_ref()].concat();
-        assert!(accept(&good, &auth).is_some());
-        assert!(accept(&[], &auth).is_none());
-        assert!(accept(&good[..65], &auth).is_none());
-        assert!(accept(&[&[2], &good[1..]].concat(), &auth).is_none());
+        assert!(accept(&good).is_some());
+        assert!(accept(&[]).is_none());
+        assert!(accept(&good[..65]).is_none());
+        assert!(accept(&[&[1], &good[1..]].concat()).is_none());
         // Not a point on the curve.
         let mut bad = good;
         bad[40] ^= 1;
-        assert!(accept(&bad, &auth).is_none());
+        assert!(accept(&bad).is_none());
     }
 }

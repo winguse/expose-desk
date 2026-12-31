@@ -1,5 +1,5 @@
-//! Privacy screen: covers the screens of the Mac and blocks its keyboard and mouse. The viewer can
-//! still see and control the Mac. See "Privacy screen" in `spec/security.md`.
+//! Curtain mode: covers the screens of the Mac and blocks its keyboard and mouse. The viewer can
+//! still see and control the Mac. See "Curtain mode" in `spec/security.md`.
 //!
 //! It belongs to the process and not to a session, so it stays on after the viewer disconnects.
 
@@ -38,7 +38,7 @@ pub fn is_on() -> bool {
     ON.load(Relaxed)
 }
 
-/// Changes when a person at the Mac ends the privacy screen with Esc. Then the session must end.
+/// Changes when a person at the Mac ends curtain mode with Esc. Then the session must end.
 pub fn exits() -> u32 {
     EXITS.load(Relaxed)
 }
@@ -58,15 +58,15 @@ pub fn set(on: bool) -> Result<(), String> {
         return Ok(());
     }
     // Without this, a person at the Mac could not get it back.
-    let lock = lock_function().ok_or("This macOS version does not support the privacy screen")?;
+    let lock = lock_function().ok_or("This macOS version does not support curtain mode")?;
     if is_locked() {
-        return Err("The Mac is locked, so the privacy screen is not necessary".into());
+        return Err("The Mac is locked, so curtain mode is not necessary".into());
     }
     let (started, result) = mpsc::channel();
     *running = Some(thread::spawn(move || run(lock, started)));
     result
         .recv()
-        .unwrap_or(Err("The privacy screen did not start".into()))
+        .unwrap_or(Err("Curtain mode did not start".into()))
 }
 
 struct Tap {
@@ -99,7 +99,7 @@ fn run(lock: LockFunction, started: mpsc::Sender<Result<(), String>>) {
         .as_ref()
         .and_then(|p| CFMachPort::new_run_loop_source(None, Some(p), 0));
     let (Some(port), Some(source), Some(run_loop)) = (port, source, CFRunLoop::current()) else {
-        let text = "macOS did not permit the privacy screen. Allow Accessibility for expose-desk";
+        let text = "macOS did not permit curtain mode. Allow Accessibility for expose-desk";
         let _ = started.send(Err(text.into()));
         return;
     };

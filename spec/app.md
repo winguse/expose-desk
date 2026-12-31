@@ -16,17 +16,26 @@ As a result, macOS gives permissions to expose-desk and not to the terminal.
 
 | Command | Action |
 |---|---|
-| `start [options]` | Open the app if necessary, start the tunnel, print the link and a QR code |
-| `status` | Tunnel, viewer, permissions. Does not print the secret. |
-| `link` | Print the link and a new QR code. The QR code works once, for 30 seconds |
-| `disconnect` | Disconnect the viewer |
+| `start [options]` | Open the app if necessary, start the tunnel, print a link and a QR code (view only) |
+| `status` | Tunnel, number of viewers, permissions. Does not print secrets. |
+| `link [--control] [--multiple] [--keep <time>]` | Print a link and a QR code for a new client |
+| `clients` | List the clients with a number, name, rights and time limit |
+| `view <number>`, `control <number>` | Stop or permit the control of a client |
+| `revoke <number>` | Remove the access of a client |
+| `rename <number> <name>` | Change the name of a client |
+| `shows <number> <what>` | What a client shows in view mode: `right`, `left`, `above`, `below` (a new display), `main` or a display number (a copy), `v` and a number (a virtual display) |
+| `pause` | Disconnect all viewers and stop the tunnel. Grants of one session end. |
+| `resume` | Start the tunnel again. `start` does this too. |
+| `disconnect` | Disconnect all viewers |
 | `stop` | Stop the tunnel and quit the app |
 | `config` | Print the settings. Secrets are hidden. |
 | `config set <key> <value>` | Change a setting |
 
 Options for `start` are the settings below as `--key value`. They apply until the app quits and are not saved.
-Secrets can also come from `EXPOSE_DESK_SERVER` and `EXPOSE_DESK_PASSWORD`, because other processes can see command options.
-`config set server -` and `config set password -` read from standard input.
+The server can also come from `EXPOSE_DESK_SERVER`, because other processes can see command options.
+`config set server -` reads from standard input.
+
+`<time>`: `session` (default), `5m`, `15m`, `30m`, `1h`, `2h`, `4h`, `8h`, `12h`, `1d`, `3d`, `1w`, or `long` (until revoked).
 
 Exit codes: 0 success, 1 failure, 2 wrong usage.
 
@@ -35,7 +44,6 @@ Exit codes: 0 success, 1 failure, 2 wrong usage.
 | Key | Default | Note |
 |---|---|---|
 | `server` | none, required | `wss://host/token` or `wss://host/token/domain`. Keychain. |
-| `password` | random | Minimum 12 characters. The app makes a random one if there is none, and saves it. **New** in the window, or an empty value, makes a new one. Keychain. |
 | `public-url` | from `server` | `wss://host/token` → `https://host/`; `wss://host/token/domain` → `https://domain/`. A port in `server` stays. |
 | `fps` | 60 | Maximum, 1 to 120 |
 | `max-kbps` | 20000 | Maximum video bitrate |
@@ -49,13 +57,17 @@ A saved change also replaces the option for that key, and restarts the session.
 
 ## Window
 
-It has a fixed width. All text is available to VoiceOver.
+The title is "expose-desk Settings". The user can change its size: the right column and the client names get the free width, and the content scrolls if it is high. All text is available to VoiceOver.
 
-- Status: a colored symbol, the state, and the last error or a short help text. **Disconnect Viewer** is visible only with a viewer.
-- Link: QR code, **Show** and **Copy**. The QR code contains a one-time code, see [security.md](security.md). It is hidden until the user selects **Show**. It hides again when a viewer connects or the window closes. **Copy** copies the link with the password. The window never shows that link.
+- New client: QR code, **Show** and **Copy**, and the rights for the next client: **Can control**, **Keep other viewers connected**, and the time limit. The QR code is hidden until the user selects **Show**. It hides again when a viewer connects or the window closes. **Copy** copies a new one-time link.
+- Clients: first the state (number of viewers, online, paused, or the problem). Then each client with:
+  - its name, which the user can change. A new one is `session_<date>_<time>`, for example `session_20261230_1100`.
+  - if it is connected, and when its access ends
+  - what it shows in view mode: a new display at one of 4 positions, a virtual display, or a copy of a display
+  - a **Control** check box and **Revoke**
+- Virtual displays: each with its size, position (right, left, above, below), the client whose screen gives the size (or **Fixed size**), and **Remove**. **Add** makes one with 1920 × 1080 points. They stay until removed, also after a restart of the app.
 - Settings: a form for the table above. It shows the values in use, also those from `start`. **Save** saves only the changed values, and starts the tunnel if it is stopped. A value that is not valid shows an error next to **Save**.
 - Server URL: the token is masked, for example `wss://host/••••••/domain`, and the field is read-only. **Show** shows the full URL and permits changes. **Hide** drops a change that is not saved.
-- Password: hidden. **New** makes and saves a random one immediately. This disconnects the viewer, and the old link stops working.
 - Permissions: Screen Recording and Accessibility, each with its state and a button that opens the correct System Settings page.
 
 Without a server, the state is "Server not set", the window tells the user what to enter, and the server field is empty and editable.
@@ -74,7 +86,7 @@ The item is one icon, the shape of the app icon. Its look shows the state. The t
 | Online, no viewer | normal |
 | Viewer connected | the pointer flashes |
 
-The menu has the state, Copy Link, Disconnect Viewer (enabled only with a viewer), Open Window and Quit.
+The menu has the state, **Disconnect All and Pause** (**Resume** while paused), **Settings…** and **Quit**. While paused, the icon is as for Stopped. Closing the window does not stop the app.
 Closing the window does not stop the app.
 
 ## Icon

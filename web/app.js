@@ -17,11 +17,17 @@ import { Scanner, secretIn } from './scan.js';
 
 const $ = (id) => document.getElementById(id);
 const SECRET = 'expose-desk secret';
+const SCAN_HINT = 'Scan the QR code on the Mac, or open a one-time link from it.';
 const coarse = matchMedia('(pointer: coarse)').matches;
 const hdrScreen = matchMedia('(dynamic-range: high)');
 
 let secret = '';
-let remember = localStorage.getItem(SECRET) !== null;
+// What the Mac permits. It sends it after each login and each change.
+let mayControl = false;
+let controls = false;
+let viewOnly = false; // the user went to view mode, and stays there after a new connection
+// The messages that the Mac accepts in view mode.
+const IN_VIEW = new Set(['StreamRequest', 'FrameAck', 'KeyframeRequest', 'AddCode', 'SetControl', 'ScreenSize', 'Ping', 'Pong']);
 let codecs = 0;
 // The home screen app opened this page in Safari for picture in picture. The value is the display.
 let popDisplay = new URLSearchParams(location.search).get('pip');
@@ -42,7 +48,7 @@ let fitAll = false; // it replaces all displays
 
 const ready = () => !!current?.session?.ready;
 const isDirect = () => !!current?.direct?.on;
-const send = (type, values) => ready() && (isDirect() ? current.direct : current.session).send(encode(type, values));
+const send = (type, values) => ready() && (controls || IN_VIEW.has(type)) && (isDirect() ? current.direct : current.session).send(encode(type, values));
 const buffered = () => (isDirect() ? current.direct : current?.session)?.buffered ?? 0;
 
 // ---- Login and connection ----
@@ -57,14 +63,14 @@ function takeSecret() {
   } catch {
     secret = raw;
   }
-  keepSecret();
+  sessionStorage.setItem(SECRET, secret);
   return true;
 }
 
-/** This tab always keeps the secret. The device keeps it only if the user wants that. */
-function keepSecret() {
+/** This tab always keeps the secret. The device keeps it only if the Mac permits that. */
+function keepSecret(keep) {
   sessionStorage.setItem(SECRET, secret);
-  if (remember) localStorage.setItem(SECRET, secret);
+  if (keep) localStorage.setItem(SECRET, secret);
   else localStorage.removeItem(SECRET);
 }
 
@@ -72,15 +78,11 @@ function card(message, button) {
   showCamera(false);
   $('card').hidden = false;
   $('message').textContent = message;
-  $('password-row').hidden = !button || !!secret;
-  $('remember-row').hidden = $('password-row').hidden;
-  $('password').disabled = !button || !!secret; // a hidden required field blocks submit
-  $('password').type = $('password').disabled ? 'hidden' : 'password'; // password managers must not find it later
-  $('scan').hidden = $('password-row').hidden || !navigator.mediaDevices;
-  $('connect').hidden = !button;
+  $('scan').hidden = !button || !!secret || !navigator.mediaDevices;
+  $('connect').hidden = !button || !secret;
   $('connect').textContent = button ?? '';
   $('cancel').hidden = !!button || !codecs;
-  if (button) (secret ? $('connect') : $('password')).focus();
+  if (button && secret) $('connect').focus();
 }
 
 function connect() {
@@ -171,7 +173,6 @@ function opened(c) {
   $('card').hidden = true;
   $('app').classList.add('live');
   input.start();
-  watchWindows();
   if (!coarse) focusMac();
   const now = performance.now();
   Object.assign(stats, { bytes: 0, frames: 0, drawn: 0, total: 0, start: now, since: now, mac: null, pair: null });
@@ -183,14 +184,63 @@ function opened(c) {
   };
   c.timer = setInterval(ping, 1000);
   ping();
+  c.role = null; // the Mac sends Access next
   requestStream();
-  sendFit(); // without `fitted`, this removes the display of a viewer before this one
-  send('FillWindows', { on: fill }); // after FitDisplay, because the Mac restores the windows after the display
-  // Not sent if it is off: the privacy screen stays on until a viewer turns it off.
-  if (wantPrivacy) send('SetPrivacy', { on: true });
   goDirect(c);
   stayAwake();
 }
+
+/** The Mac tells what this viewer can do. */
+function setRole(msg) {
+  const first = current.role === null;
+  const [may, now, keep] = [1, 2, 4].map((flag) => !!(msg.flags & flag));
+  secret = msg.secret;
+  keepSecret(keep);
+  if (first) sendScreen(); // for a display that the Mac makes for this viewer
+  mayControl = may;
+  const old = current.role;
+  current.role = controls = now;
+  $('control').hidden = !may;
+  $('control').setAttribute('aria-pressed', !now);
+  setView(!now);
+  if (first && now && viewOnly) return send('SetControl', { on: false });
+  if (old === now) return;
+  if (now) {
+    input.release(); // sends the Caps Lock state, which the Mac did not accept before
+    watchWindows();
+    if (!first) requestStream(); // the Mac selected the display before
+    sendFit(); // without `fitted`, this removes the display of a viewer before this one
+    send('FillWindows', { on: fill }); // after FitDisplay, because the Mac restores the windows after the display
+    // Not sent if it is off: curtain mode stays on until a viewer turns it off.
+    if (wantPrivacy) send('SetPrivacy', { on: true });
+    return;
+  }
+  if (!first) toast('View mode. A different viewer can control the Mac.');
+  apps.reset();
+  screens.close();
+  toggleKeys(false);
+  closePanels();
+  refit(); // the picture has a new size
+}
+
+// In view mode, the page has one row of buttons at the top, and full screen hides it.
+let immersed = false;
+function setView(on) {
+  $('app').classList.toggle('view', on);
+  // The buttons that view mode has. They are the last ones of their row.
+  $(on ? 'top' : 'actions').append($('pip'), $('fullscreen'), $('disconnect'));
+  immersed &&= on;
+  placeBars();
+}
+
+function sendScreen() {
+  const [w, h] = macSize(view.full);
+  send('ScreenSize', { w, h, fps: Number($('fps').value) });
+}
+$('control').addEventListener('click', () => {
+  viewOnly = controls;
+  send('SetControl', { on: !controls });
+});
 
 /** Stops everything that belongs to this connection. Returns false if it was already stopped. */
 function stop(c, code) {
@@ -229,14 +279,15 @@ function ended(c, code, error) {
   if (current !== c) return;
   const text = {
     4000: 'The connection was closed because of a protocol error.',
-    4001: 'Wrong password, or the link or QR code is old. Scan the new QR code on the Mac.',
+    4001: 'The link or QR code is old, or your access ended. Scan a new QR code on the Mac.',
     4002: 'Another viewer connected to this Mac.',
     4003: 'The user of the Mac disconnected you.',
+    4005: 'Your access ended. Scan a new QR code on the Mac.',
   }[code];
   if (code === 4004) return directLost(c);
   if (!text) return lost(c);
   stop(c);
-  if (code === 4001 || error?.login) forget();
+  if (code === 4001 || code === 4005 || error?.login) forget();
   card(error?.message ?? text, 'Connect');
 }
 
@@ -248,11 +299,7 @@ function forget() {
 
 $('card').addEventListener('submit', (e) => {
   e.preventDefault();
-  if (!secret) {
-    secret = $('password').value;
-    $('password').value = '';
-    keepSecret();
-  }
+  if (!secret) return;
   retry = 0;
   connect();
 });
@@ -264,12 +311,12 @@ const scanner = new Scanner($('camera'));
 function showCamera(on) {
   if (!on) scanner.stop();
   $('camera').hidden = !on;
-  $('password-row').hidden = $('connect').hidden = on; // a small screen has no place for all
+  $('connect').hidden = on || !secret; // a small screen has no place for all
   $('scan').textContent = on ? 'Stop camera' : 'Scan QR code';
 }
 
 $('scan').addEventListener('click', async () => {
-  if (scanner.on) return card('Type the password of this Mac.', 'Connect');
+  if (scanner.on) return card(SCAN_HINT, 'Connect');
   $('message').textContent = 'Show the QR code on the Mac, and point the camera at it.';
   showCamera(true);
   try {
@@ -281,7 +328,7 @@ $('scan').addEventListener('click', async () => {
   } catch (e) {
     showCamera(false);
     $('message').textContent =
-      e.name === 'NotAllowedError' ? 'The browser does not permit the camera. Allow it, or type the password.' : `The camera does not work: ${e.message}`;
+      e.name === 'NotAllowedError' ? 'The browser does not permit the camera. Allow it, or open a link from the Mac.' : `The camera does not work: ${e.message}`;
   }
 });
 document.addEventListener('visibilitychange', () => document.hidden && scanner.on && showCamera(false));
@@ -338,16 +385,15 @@ function receive(msg) {
       screens.displays(displays);
       return showDisplays();
     }
-    case 'Password': // the secret was a one-time code
-      secret = msg.text;
-      return keepSecret();
+    case 'Access':
+      return setRole(msg);
     case 'Privacy':
       if (msg.on === wantPrivacy && msg.on !== privacy && toldPrivacy !== msg.on) {
         toldPrivacy = msg.on;
         toast(
           msg.on
-            ? 'Privacy screen on. It stays on after you disconnect. At the Mac, hold Esc for 3 seconds to lock it.'
-            : 'Privacy screen off. People at the Mac can see and use it.',
+            ? 'Curtain mode on. It stays on after you disconnect. At the Mac, hold Esc for 3 seconds to lock it.'
+            : 'Curtain mode off. People at the Mac can see and use it.',
           8000,
         );
       }
@@ -363,7 +409,7 @@ function receive(msg) {
     case 'Windows':
       return apps.set(msg.list);
     case 'ActiveDisplay':
-      return followTo(msg.display);
+      return controls && followTo(msg.display);
     case 'Clipboard':
       return fromMac(msg.text);
     case 'Pong':
@@ -900,6 +946,7 @@ $('bottom').addEventListener('click', (e) => {
   e.stopImmediatePropagation();
   toggleAllWindows();
 }, true);
+$('stage').addEventListener('pointerdown', () => $('app').matches(coarse ? '.full.peek' : '.view.peek') && showBars(false));
 for (const id of ['top', 'bottom']) {
   $(id).addEventListener('click', ({ target }) => {
     if (!target.closest('.panel, #strip')) closePanels(target.closest('details, button'));
@@ -999,9 +1046,12 @@ let pinned = localStorage.getItem(PIN) === 'true';
 $('pin').setAttribute('aria-pressed', pinned);
 function placeBars() {
   showBars(false);
-  const full = mouse && oneBar.matches && (wholeScreen.matches || !!document.fullscreenElement);
-  $('pin').hidden = !full;
-  $('app').classList.toggle('full', full && !pinned);
+  const view = $('app').classList.contains('view');
+  const full = view || coarse ? immersed : mouse && oneBar.matches && (wholeScreen.matches || !!document.fullscreenElement);
+  $('pin').hidden = view || coarse || !full;
+  $('app').classList.toggle('full', full && (view || coarse || !pinned));
+  // With touch and in view mode, the button also hides the buttons, so it is there without the full screen of the browser.
+  $('fullscreen').hidden = !view && !coarse && !document.fullscreenEnabled;
 }
 $('pin').addEventListener('click', () => {
   pinned = !pinned;
@@ -1011,7 +1061,10 @@ $('pin').addEventListener('click', () => {
   refit(); // the picture has a new size
 });
 for (const query of [wholeScreen, oneBar]) query.addEventListener('change', placeBars);
-document.addEventListener('fullscreenchange', placeBars);
+document.addEventListener('fullscreenchange', () => {
+  immersed &&= !!document.fullscreenElement; // Esc ends both
+  placeBars();
+});
 placeBars();
 $('handle').addEventListener('pointerenter', () => (barTimer = setTimeout(showBars, 150, true))); // not if the pointer only passes
 $('handle').addEventListener('pointerleave', () => clearTimeout(barTimer));
@@ -1074,7 +1127,7 @@ hdrScreen.addEventListener('change', () => codecs & HDR && requestStream());
 
 $('virtual-add').addEventListener('click', () => {
   const [w, h] = $('virtual-size').value ? $('virtual-size').value.split(' × ').map(Number) : [screen.width, screen.height];
-  send('VirtualDisplayAdd', { w, h, fps: Number($('fps').value), hidpi: $('hidpi').checked });
+  send('VirtualDisplayAdd', { w, h, fps: Number($('fps').value), hidpi: $('hidpi').checked, keep: true });
 });
 $('virtual-remove').addEventListener('click', () => send('VirtualDisplayRemove', { display: shown }));
 
@@ -1086,7 +1139,7 @@ function showPrivacy(on) {
 }
 let cursor = null; // the Mac pointer as an image: { w, h, x, y, url }
 let touched = coarse; // the user moves the pointer with a finger, not with a mouse
-/** The video has no pointer while the privacy screen is on, so the page draws it. For a finger, only a trackpad needs it. */
+/** The video has no pointer while curtain mode is on, so the page draws it. For a finger, only a trackpad needs it. */
 function showCursor() {
   const image = privacy && cursor;
   const { classList, style } = $('pointer');
@@ -1127,6 +1180,12 @@ function sendFit() {
 }
 /** `all`: the Mac has only this one display. */
 function toggleFit(all) {
+  // A virtual display of the Mac takes the size of this screen itself, and the Mac keeps it.
+  if (!all && displays.some((d) => d.id === shown && d.virtual && !d.fit)) {
+    const [w, h] = macSize(view.full);
+    toast('This display takes the size of your screen.');
+    return send('FitDisplay', { display: shown, w, h, fps: Number($('fps').value), all });
+  }
   const shows = showsFit();
   fitted = !shows || (all && !fitAll);
   fitAll = fitted && all;
@@ -1186,12 +1245,13 @@ $('fit').addEventListener('click', () => {
   }, DOUBLE_TAP);
 });
 function refit() {
-  if (!fitted) return;
+  const view = current?.role === false; // the Mac can have made a display for this screen
+  if (!fitted && !view) return;
   toggleKeys(false);
   clearTimeout(refit.timer);
-  refit.timer = setTimeout(sendFit, 600); // after the page has its new size
+  refit.timer = setTimeout(view ? sendScreen : sendFit, 600); // after the page has its new size
 }
-$('fit-zoom').addEventListener('change', refit);
+for (const id of ['fit-zoom', 'fps']) $(id).addEventListener('change', refit);
 screen.orientation?.addEventListener('change', refit);
 document.addEventListener('fullscreenchange', refit);
 
@@ -1227,9 +1287,14 @@ $('audio').setAttribute('aria-pressed', audioOn);
 if (audioOn) audio.start();
 for (const type of ['keydown', 'pointerup']) addEventListener(type, () => audioOn && audio.start(), true);
 
-// A home screen app on a phone already has the full screen.
-$('fullscreen').hidden = !document.fullscreenEnabled || (coarse && matchMedia('(display-mode: standalone)').matches);
 $('fullscreen').addEventListener('click', () => {
+  if (coarse || current?.role === false) {
+    // Also without the full screen of the browser, such as on an iPhone, the buttons go.
+    immersed = !immersed;
+    placeBars();
+    if (!document.fullscreenEnabled) return refit();
+    if (immersed === !!document.fullscreenElement) return refit();
+  }
   if (document.fullscreenElement) document.exitFullscreen();
   else document.documentElement.requestFullscreen().catch(() => {});
 });
@@ -1412,19 +1477,10 @@ addEventListener('dragleave', (e) => e.relatedTarget || $('stage').classList.rem
 addEventListener('drop', (e) => {
   e.preventDefault();
   $('stage').classList.remove('drop');
-  if (ready()) files.upload([...e.dataTransfer.files]);
+  if (ready() && controls) files.upload([...e.dataTransfer.files]);
 });
 
 // Saved settings
-for (const el of document.querySelectorAll('[data-remember]')) {
-  el.checked = remember;
-  el.addEventListener('change', () => {
-    remember = el.checked;
-    for (const other of document.querySelectorAll('[data-remember]')) other.checked = remember;
-    if (secret) keepSecret();
-    else if (!remember) localStorage.removeItem(SECRET);
-  });
-}
 $('swap').checked = !/Mac|iPhone|iPad/.test(navigator.platform);
 $('hidpi').checked = devicePixelRatio > 1;
 $('touch-mode').value = coarse ? 'trackpad' : 'finger';
@@ -1495,4 +1551,4 @@ if (!isSecureContext) card('This page needs HTTPS.');
 else if (!(codecs = await supportedCodecs())) {
   card('This browser cannot show the video (WebCodecs with H.264 or HEVC). Use a current version of Chrome, Edge, Safari or Firefox.');
 } else if (secret) connect();
-else card('Type the password of this Mac.', 'Connect');
+else card(SCAN_HINT, 'Connect');

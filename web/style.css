@@ -193,10 +193,6 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
   .full .panel { max-height: calc(var(--space) - 44px); }
   .full :is(#top, #bottom) { transition: transform .2s, visibility .2s; }
   .full:not(.peek) :is(#top, #bottom) { transform: translateY(-100%); visibility: hidden; }
-  .full.live:not(.peek) #handle {
-    display: block; position: absolute; z-index: 2; left: 50%; top: 0; width: 88px; height: 14px; margin-left: -44px;
-    padding: 4px 12px; border: 0; background: #fffc content-box; border-radius: 0; opacity: .5; filter: drop-shadow(0 0 2px #000);
-  }
 }
 #stage { --top: 6px; }
 .full #stage { --top: 50px; } /* below the bar */
@@ -281,3 +277,34 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
 
 #toast { position: absolute; z-index: 4; left: 50%; bottom: 64px; transform: translateX(-50%); margin: 0; padding: 10px 14px; max-width: calc(100% - 32px); }
 #stage.drop { outline: 3px dashed var(--accent); outline-offset: -6px; }
+
+/* View mode: one row at the top, with only the buttons that change nothing on the Mac. The Mac selects the display. */
+#app.view :is(#bottom, #mode, #keyboard, #fit, #fill, #privacy, #clipboard-sync, #files-panel, #keys, #map-button, #pointer, #settings fieldset, #settings label:has(#swap), #settings label:has(#swap) + small, #settings label:has(#display)) { display: none !important; }
+#app.view { display: flex; flex-direction: column; padding-bottom: env(safe-area-inset-bottom); }
+#app.view #top { flex: none; flex-direction: row; justify-content: flex-end; padding: 0 8px; overflow: visible; -webkit-mask-image: none; mask-image: none; }
+#app.view #top > * { flex: none; }
+#app.view #top > :is(button, details > summary), #app.view #top > details > summary { width: 48px; height: 44px; }
+#app.view #stage { flex: 1; min-height: 0; }
+#app.view #top .panel { inset: 100% 6px auto auto; margin: 0; max-width: calc(100vw - 12px); max-height: calc(var(--space) - 44px); }
+/* Full screen: the row comes from the handle, on the picture. */
+#app.view.full #top { position: absolute; left: 0; right: 0; top: 0; transition: transform .2s, visibility .2s; }
+#app.view.full:not(.peek) #top { transform: translateY(-100%); visibility: hidden; }
+#app.full.live:not(.peek) #handle {
+  display: block; position: absolute; z-index: 2; left: 50%; top: 0; width: 88px; height: 14px; margin-left: -44px;
+  padding: 4px 12px; border: 0; background: #fffc content-box; border-radius: 0; opacity: .5; filter: drop-shadow(0 0 2px #000);
+}
+/* Full screen with touch on a small screen: the picture is below the bars, and they come from the handle. */
+@media (pointer: coarse) and (max-width: 899px), (pointer: coarse) and (max-height: 500px) {
+  #app.full:not(.view):not(.peek) :is(#top, #bottom) { visibility: hidden; }
+}
+@media (pointer: coarse) and (max-width: 899px) and (not ((max-height: 500px) and (orientation: landscape))) {
+  #app.full:not(.view) { display: grid; grid-template: auto minmax(0, 1fr) auto auto / minmax(0, 1fr); }
+  #app.full:not(.view) #top { grid-row: 1; }
+  #app.full:not(.view) #stage { grid-area: 1 / 1 / 4 / 2; }
+  #app.full:not(.view) #bottom { grid-row: 3; }
+  #app.full:not(.view) #keys.open { grid-row: 4; }
+}
+@media (pointer: coarse) and (max-height: 500px) and (orientation: landscape) {
+  #app.full:not(.view) #stage { grid-area: 1 / 1 / 2 / -1; }
+  #app.full:not(.view) :is(#top, #bottom) { z-index: 2; }
+}

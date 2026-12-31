@@ -1,8 +1,8 @@
 //! Command line. See "CLI" in `spec/app.md`.
 
+use crate::access::{Invite, Life, Shows, CODE_LIFE};
 use crate::config::{self, Kind, Values, KEYS};
 use crate::control::{self, Request};
-use crate::session::CODE_LIFE;
 use qrcodegen::{QrCode, QrCodeEcc};
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
@@ -12,19 +12,31 @@ use std::time::Duration;
 const USAGE: &str = "\
 Usage: expose-desk <command>
 
-  start [--key value]...    Start the tunnel, print the link and a QR code
-  status                    Print the state of the tunnel, viewer and permissions
-  link                      Print the link and a new QR code
-                            The QR code works once, for 30 seconds.
-  disconnect                Disconnect the viewer
+  start [--key value]...    Start the tunnel, print a link and a QR code (view only)
+  status                    Print the state of the tunnel, viewers and permissions
+  link [options]            Print a link and a QR code for a new client
+                              --control      It can control the Mac
+                              --multiple     The other viewers stay connected
+                              --keep <time>  session (default), 5m, 15m, 30m, 1h, 2h, 4h, 8h,
+                                             12h, 1d, 3d, 1w, or long (until revoked)
+                            The QR code works once, for 30 seconds. The link: 10 minutes.
+  clients                   List the clients that have access
+  view <number>             Stop the control of a client
+  control <number>          Permit a client to control the Mac
+  revoke <number>           Remove the access of a client
+  rename <number> <name>    Change the name of a client
+  shows <number> <what>     What a view only client shows: a new display (right, left, above,
+                            below), or a copy of a display (main, or its number)
+  disconnect                Disconnect all viewers
+  pause                     Disconnect all viewers and stop the tunnel
+  resume                    Start the tunnel again
   stop                      Stop the tunnel and quit the app
   config                    Print the settings
-  config set <key> <value>  Change a setting. An empty value selects the default,
-                            and an empty password makes a new random one.
-                            For server and password, - reads from standard input.
+  config set <key> <value>  Change a setting. An empty value selects the default.
+                            For server, - reads from standard input.
 
-Keys: server, password, public-url, fps, max-kbps, audio, files, clipboard
-Environment for start: EXPOSE_DESK_SERVER, EXPOSE_DESK_PASSWORD
+Keys: server, public-url, fps, max-kbps, audio, files, clipboard
+Environment for start: EXPOSE_DESK_SERVER
 ";
 
 enum Action {
@@ -62,7 +74,18 @@ fn parse(args: &[String], env: impl Fn(&str) -> Option<String>) -> Result<Action
         [] => Action::Call(Request::Start(start_values(&[], env)?)),
         ["start", ref options @ ..] => Action::Call(Request::Start(start_values(options, env)?)),
         ["status"] => Action::Call(Request::Status),
-        ["link"] => Action::Call(Request::Link),
+        ["link", ref options @ ..] => Action::Call(Request::Link(invite(options)?)),
+        ["clients"] => Action::Call(Request::Clients),
+        ["view", id] => Action::Call(Request::Allow(number(id)?, false)),
+        ["control", id] => Action::Call(Request::Allow(number(id)?, true)),
+        ["revoke", id] => Action::Call(Request::Revoke(number(id)?)),
+        ["rename", id, name] => Action::Call(Request::Rename(number(id)?, name.into())),
+        ["shows", id, what] => {
+            let shows = Shows::parse(what).ok_or("Wrong display")?;
+            Action::Call(Request::Shows(number(id)?, shows))
+        }
+        ["pause"] => Action::Call(Request::Pause),
+        ["resume"] => Action::Call(Request::Resume),
         ["disconnect"] => Action::Call(Request::Disconnect),
         ["stop"] => Action::Call(Request::Stop),
         ["config"] => Action::Config,
@@ -79,17 +102,38 @@ fn parse(args: &[String], env: impl Fn(&str) -> Option<String>) -> Result<Action
     })
 }
 
+fn number(text: &str) -> Result<u32, String> {
+    text.parse().map_err(|_| "Wrong client number".into())
+}
+
+fn invite(mut options: &[&str]) -> Result<Invite, String> {
+    let mut invite = Invite::default();
+    loop {
+        options = match options {
+            [] => return Ok(invite),
+            ["--control", rest @ ..] => {
+                invite.control = true;
+                rest
+            }
+            ["--multiple", rest @ ..] => {
+                invite.multiple = true;
+                rest
+            }
+            ["--keep", time, rest @ ..] => {
+                invite.life = Life::parse(time).ok_or("--keep: wrong time, see help")?;
+                rest
+            }
+            _ => return Err("Wrong command".into()),
+        };
+    }
+}
+
 /// Options are stronger than the environment. The app adds the saved values and the defaults.
 fn start_values(options: &[&str], env: impl Fn(&str) -> Option<String>) -> Result<Values, String> {
     let mut values = Values::new();
-    for (key, variable) in [
-        ("server", "EXPOSE_DESK_SERVER"),
-        ("password", "EXPOSE_DESK_PASSWORD"),
-    ] {
-        if let Some(value) = env(variable).filter(|v| !v.is_empty()) {
-            config::check(key, &value).map_err(|e| format!("{variable}: {e}"))?;
-            values.insert(key, value);
-        }
+    if let Some(value) = env("EXPOSE_DESK_SERVER").filter(|v| !v.is_empty()) {
+        config::check("server", &value).map_err(|e| format!("EXPOSE_DESK_SERVER: {e}"))?;
+        values.insert("server", value);
     }
     for pair in options.chunks(2) {
         let name = pair[0]
@@ -125,10 +169,11 @@ fn execute(action: Action) -> Result<String, String> {
         Request::Start(_) => {
             let _ = writeln!(std::io::stdout(), "{reply}\n");
             // The QR code is valid for a short time, so make it last.
-            Ok(wait_online()? + &code_text()?)
+            Ok(wait_online()? + &code_text(Invite::default())?)
         }
-        Request::Link => Ok(format!("{reply}\n{}", code_text()?)),
+        Request::Link(invite) => Ok(format!("{reply}\n{}", code_text(invite)?)),
         Request::Status => Ok(reply + "\n"),
+        Request::Clients if !reply.is_empty() => Ok(reply + "\n"),
         _ => Ok(String::new()),
     }
 }
@@ -215,9 +260,9 @@ fn wait_online() -> Result<String, String> {
 }
 
 /// A new QR code with a one-time code.
-fn code_text() -> Result<String, String> {
+fn code_text(invite: Invite) -> Result<String, String> {
     let stream = control::connect(&config::dir()).ok_or("The app stopped")?;
-    let link = control::call(stream, &Request::Code)?;
+    let link = control::call(stream, &Request::Code(invite))?;
     let qr = QrCode::encode_text(&link, QrCodeEcc::Medium)
         .map_err(|_| "The link is too long for a QR code.")?;
     let life = CODE_LIFE.as_secs();
@@ -266,10 +311,7 @@ mod tests {
 
     #[test]
     fn options_are_stronger_than_the_environment() {
-        let env = [
-            ("EXPOSE_DESK_SERVER", "wss://env/t"),
-            ("EXPOSE_DESK_PASSWORD", ""),
-        ];
+        let env = [("EXPOSE_DESK_SERVER", "wss://env/t")];
         assert_eq!(start(&[], &env), [("server", "wss://env/t".into())].into());
         let args = ["start", "--server", "wss://opt/t", "--fps", "30"];
         let expected = [("server", "wss://opt/t".into()), ("fps", "30".into())];
@@ -289,9 +331,19 @@ mod tests {
         assert!(call(&["config", "set", "fps", "30"]) == set);
         assert!(matches!(parse_with(&["config"], &[]), Ok(Action::Config)));
         assert!(matches!(
-            parse_with(&["config", "set", "password", "-"], &[]),
-            Ok(Action::SetFromInput("password"))
+            parse_with(&["config", "set", "server", "-"], &[]),
+            Ok(Action::SetFromInput("server"))
         ));
+        assert!(call(&["link"]) == Request::Link(Invite::default()));
+        let all = ["link", "--control", "--keep", "long", "--multiple"];
+        let invite = Invite {
+            control: true,
+            multiple: true,
+            life: Life::Long,
+        };
+        assert!(call(&all) == Request::Link(invite));
+        assert!(call(&["view", "3"]) == Request::Allow(3, false));
+        assert!(call(&["revoke", "3"]) == Request::Revoke(3));
     }
 
     #[test]
@@ -306,6 +358,9 @@ mod tests {
             &["config", "set", "fps"],
             &["config", "set", "fps", "-"],
             &["config", "set", "other", "1"],
+            &["link", "--keep", "year"],
+            &["shows", "1", "behind"],
+            &["revoke", "x"],
         ] {
             assert!(parse_with(args, &[]).is_err(), "{args:?}");
         }

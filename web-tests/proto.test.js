@@ -15,7 +15,7 @@ test('same vectors as src/proto.rs', () => {
     list: [{ id: 1, w: 1920, h: 1080, main: true, virtual: true, fit: true, name: 'A' }],
   });
   assert.deepEqual(decode(bytes(0x85, 1)), { type: 'Privacy', on: true });
-  assert.deepEqual(decode(bytes(0x86, 0x61, 0x62)), { type: 'Password', text: 'ab' });
+  assert.deepEqual(decode(bytes(0x86, 3, 0x61, 0x62)), { type: 'Access', flags: 3, secret: 'ab' });
   assert.deepEqual(decode(bytes(0x87, 1, 0, 0, 0, 1, 0, 0, 0, 2, 1, 1, 65)), {
     type: 'Windows',
     list: [{ id: 1, app: 2, front: true, title: 'A' }],

@@ -1,6 +1,6 @@
 // Handshake and records. See spec/protocol.md.
 
-const VERSION = 1;
+const VERSION = 2;
 const MAX_RECORD = 8 << 20;
 const { subtle } = globalThis.crypto;
 const utf8 = new TextEncoder();
@@ -21,28 +21,21 @@ function aes(counter) {
   return { name: 'AES-GCM', iv };
 }
 
-async function derive(pair, hello, reply, password) {
-  if (reply.length !== 82 || reply[0] !== VERSION) throw new Error('The Mac uses a different protocol version.');
-  const salt = reply.subarray(66);
+async function derive(pair, hello, reply, secret) {
+  if (reply.length !== 66 || reply[0] !== VERSION) throw new Error('The Mac uses a different protocol version.');
   const hostKey = await subtle.importKey('raw', reply.subarray(1, 66), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
   const shared = await subtle.deriveBits({ name: 'ECDH', public: hostKey }, pair.privateKey, 256);
   const th = new Uint8Array(await subtle.digest('SHA-256', concat(hello, reply)));
   const ikm = await subtle.importKey('raw', shared, 'HKDF', false, ['deriveBits']);
   const info = utf8.encode('expose-desk v1');
   const okm = await subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: th, info }, ikm, 512);
-  const pw = await subtle.importKey('raw', utf8.encode(password), 'PBKDF2', false, ['deriveKey']);
-  const pwKey = await subtle.deriveKey(
-    { name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 600000 },
-    pw,
-    { name: 'HMAC', hash: 'SHA-256', length: 256 },
-    false,
-    ['sign', 'verify'],
-  );
+  // The secret has 128 random bits, so a slow key derivation is not necessary.
+  const key = await subtle.importKey('raw', utf8.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
   return {
     v2h: await subtle.importKey('raw', okm.slice(0, 32), 'AES-GCM', false, ['encrypt']),
     h2v: await subtle.importKey('raw', okm.slice(32), 'AES-GCM', false, ['decrypt']),
-    proof: new Uint8Array(await subtle.sign('HMAC', pwKey, concat(utf8.encode('viewer'), th))),
-    verify: (proof) => subtle.verify('HMAC', pwKey, proof, concat(utf8.encode('host'), th)),
+    proof: new Uint8Array(await subtle.sign('HMAC', key, concat(utf8.encode('viewer'), th))),
+    verify: (proof) => subtle.verify('HMAC', key, proof, concat(utf8.encode('host'), th)),
   };
 }
 
@@ -60,20 +53,20 @@ export class Session {
   #ended = false;
   ready = false;
 
-  constructor(ws, password, handlers) {
+  constructor(ws, secret, handlers) {
     this.#ws = ws;
     this.#on = handlers;
     ws.binaryType = 'arraybuffer';
     ws.onclose = (e) => this.#in.then(() => this.#end(e.code));
     ws.onmessage = (e) => this.#receive(e.data);
-    this.#start(password).catch((e) => this.fail(e));
+    this.#start(secret).catch((e) => this.fail(e));
   }
 
-  async #start(password) {
+  async #start(secret) {
     const pair = await subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
     const hello = concat([VERSION], new Uint8Array(await subtle.exportKey('raw', pair.publicKey)));
     const reply = new Promise((resolve) => (this.reply = resolve));
-    this.#keys = reply.then((r) => derive(pair, hello, r, password));
+    this.#keys = reply.then((r) => derive(pair, hello, r, secret));
     this.#keys.catch(() => {});
     this.#ws.send(hello);
     this.send((await this.#keys).proof);
@@ -99,7 +92,7 @@ export class Session {
         if (this.#ended) return;
         if (this.ready) return this.#on.onMessage(bytes);
         if (!(await (await this.#keys).verify(bytes))) {
-          throw Object.assign(new Error('The Mac did not prove that it knows the password.'), { login: true });
+          throw Object.assign(new Error('The Mac did not prove that it knows the secret.'), { login: true });
         }
         if (this.#ended) return;
         this.ready = true;

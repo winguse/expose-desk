@@ -21,14 +21,15 @@ One process, one binary, one crate. The QR code reader of the viewer is a separa
 | `src/direct.rs` | Direct connection: UDP sockets, STUN, WebRTC data channels (`str0m`) |
 | `src/crypto.rs` | Handshake, key derivation, record encryption |
 | `src/proto.rs` | Message encode and decode. No I/O. |
-| `src/session.rs` | Login, viewer replacement, message dispatch, send priority, rate control |
+| `src/access.rs` | One-time codes, client grants, expiry and revocation |
+| `src/session.rs` | Login, several viewers and one controller, view mode, message dispatch, send priority, rate control |
 | `src/media/` | `capture.rs` (ScreenCaptureKit), `video.rs` (VideoToolbox), `audio.rs`, `mute.rs` (sound output of the Mac) |
-| `src/display.rs` | Display list, virtual display |
+| `src/display.rs` | Display list, virtual displays. `access.rs` has the list of those that stay. |
 | `src/windows.rs` | Windows and app icons of a display, bring a window to the front, move it to a display or a half, fill the display with the active window |
-| `src/cursor.rs` | Image of the pointer, for the privacy screen |
+| `src/cursor.rs` | Image of the pointer, for curtain mode |
 | `src/input.rs` | CGEvent mouse, scroll, keyboard, text |
 | `src/monitor.rs` | Standby of external monitors over DDC/CI |
-| `src/privacy.rs` | Privacy screen: black windows, block of local input |
+| `src/privacy.rs` | Curtain mode: black windows, block of local input |
 | `src/clipboard.rs`, `src/files.rs`, `src/power.rs` | Clipboard text, file transfer, stay awake |
 | `src/config.rs` | Settings file and Keychain |
 | `src/control.rs`, `src/cli.rs` | Unix control socket, CLI |

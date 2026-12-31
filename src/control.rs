@@ -2,6 +2,7 @@
 //!
 //! Request: command line, `key=value` lines, empty line. Reply: `ok` or `error` line, then text.
 
+use crate::access::{Invite, Life, Shows};
 use crate::config::{self, Values};
 use std::fs::{self, File, Permissions};
 use std::io::{Read, Write};
@@ -21,12 +22,35 @@ pub enum Request {
     /// Values to save.
     Set(Values),
     Status,
-    Link,
-    /// A link with a one-time code, for a QR code.
-    Code,
+    /// A link with a one-time code for a new client, to send to a different device.
+    Link(Invite),
+    /// The same for a QR code. The code is valid for a shorter time.
+    Code(Invite),
+    Clients,
+    Revoke(u32),
+    /// Permits or stops the control of one client.
+    Allow(u32, bool),
+    Rename(u32, String),
+    /// What a client shows in view mode.
+    Shows(u32, Shows),
+    /// A change of the virtual displays.
+    Desk(DeskEdit),
     Disconnect,
+    /// Disconnects all viewers and stops the tunnel.
+    Pause,
+    Resume,
     /// Has no reply. The connection closes when the app stops.
     Stop,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum DeskEdit {
+    Add,
+    Remove(u32),
+    /// Serial number and side.
+    Side(u32, u8),
+    /// Serial number and client, or 0 for a size that stays.
+    Follows(u32, u32),
 }
 
 pub type Reply = Result<String, String>;
@@ -36,14 +60,34 @@ pub type Call = (Request, Option<oneshot::Sender<Reply>>);
 
 impl Request {
     fn encode(&self) -> String {
+        let invite = |name, i: &Invite| {
+            let (control, multiple) = (u8::from(i.control), u8::from(i.multiple));
+            format!("{name} {control} {multiple} {}", i.life.name())
+        };
         let (name, values) = match self {
-            Request::Start(v) => ("start", Some(v)),
-            Request::Set(v) => ("set", Some(v)),
-            Request::Status => ("status", None),
-            Request::Link => ("link", None),
-            Request::Code => ("code", None),
-            Request::Disconnect => ("disconnect", None),
-            Request::Stop => ("stop", None),
+            Request::Start(v) => ("start".into(), Some(v)),
+            Request::Set(v) => ("set".into(), Some(v)),
+            Request::Status => ("status".into(), None),
+            Request::Link(i) => (invite("link", i), None),
+            Request::Code(i) => (invite("code", i), None),
+            Request::Clients => ("clients".into(), None),
+            Request::Revoke(id) => (format!("revoke {id}"), None),
+            Request::Allow(id, control) => (format!("allow {id} {}", u8::from(*control)), None),
+            Request::Rename(id, name) => (format!("rename {id} {name}"), None),
+            Request::Shows(id, shows) => (format!("shows {id} {}", shows.name()), None),
+            Request::Desk(edit) => {
+                let edit = match *edit {
+                    DeskEdit::Add => "add".into(),
+                    DeskEdit::Remove(serial) => format!("remove {serial}"),
+                    DeskEdit::Side(serial, side) => format!("side {serial} {side}"),
+                    DeskEdit::Follows(serial, id) => format!("follows {serial} {id}"),
+                };
+                (format!("desk {edit}"), None)
+            }
+            Request::Disconnect => ("disconnect".into(), None),
+            Request::Pause => ("pause".into(), None),
+            Request::Resume => ("resume".into(), None),
+            Request::Stop => ("stop".into(), None),
         };
         let mut out = format!("{name}\n");
         for (key, value) in values.into_iter().flatten() {
@@ -54,14 +98,42 @@ impl Request {
     }
 
     fn decode(name: &str, values: Values) -> Result<Request, String> {
-        Ok(match name {
-            "start" => Request::Start(values),
-            "set" => Request::Set(values),
-            "status" => Request::Status,
-            "link" => Request::Link,
-            "code" => Request::Code,
-            "disconnect" => Request::Disconnect,
-            "stop" => Request::Stop,
+        let words: Vec<&str> = name.split(' ').collect();
+        let id = |text: &str| text.parse().map_err(|_| "Wrong client number");
+        let invite = |control, multiple, life| {
+            let life = Life::parse(life).ok_or("Wrong time limit")?;
+            Ok::<_, String>(Invite {
+                control: control == "1",
+                multiple: multiple == "1",
+                life,
+            })
+        };
+        // A name can have spaces.
+        if let Some((n, text)) = name.strip_prefix("rename ").and_then(|r| r.split_once(' ')) {
+            return Ok(Request::Rename(id(n)?, text.into()));
+        }
+        Ok(match words[..] {
+            ["start"] => Request::Start(values),
+            ["set"] => Request::Set(values),
+            ["status"] => Request::Status,
+            ["link", c, m, life] => Request::Link(invite(c, m, life)?),
+            ["code", c, m, life] => Request::Code(invite(c, m, life)?),
+            ["clients"] => Request::Clients,
+            ["revoke", n] => Request::Revoke(id(n)?),
+            ["allow", n, c] => Request::Allow(id(n)?, c == "1"),
+            ["shows", n, what] => {
+                Request::Shows(id(n)?, Shows::parse(what).ok_or("Wrong display")?)
+            }
+            ["desk", "add"] => Request::Desk(DeskEdit::Add),
+            ["desk", "remove", s] => Request::Desk(DeskEdit::Remove(id(s)?)),
+            ["desk", "side", s, side] => {
+                Request::Desk(DeskEdit::Side(id(s)?, id(side)?.try_into().unwrap_or(0)))
+            }
+            ["desk", "follows", s, n] => Request::Desk(DeskEdit::Follows(id(s)?, id(n)?)),
+            ["disconnect"] => Request::Disconnect,
+            ["pause"] => Request::Pause,
+            ["resume"] => Request::Resume,
+            ["stop"] => Request::Stop,
             _ => return Err("Unknown request".into()),
         })
     }
@@ -229,8 +301,8 @@ pub(crate) mod tests {
             tokio::task::spawn_local(server.serve(tx));
             while let Some((request, reply)) = rx.recv().await {
                 let result = match request {
-                    Request::Start(v) => Ok(format!("{}\nline 2", v["password"])),
-                    Request::Link => Err("no link".into()),
+                    Request::Start(v) => Ok(format!("{}\nline 2", v["server"])),
+                    Request::Link(invite) => Err(format!("{invite:?}")),
                     Request::Stop => return,
                     _ => continue, // No reply.
                 };
@@ -240,10 +312,15 @@ pub(crate) mod tests {
         let client_dir = dir.clone();
         with_client(app, move || {
             let send = |request| call(connect(&client_dir).unwrap(), &request);
-            let password = "a=b ünï ## 123";
-            let start = Request::Start([("password", password.to_string())].into());
-            assert_eq!(send(start), Ok(format!("{password}\nline 2")));
-            assert_eq!(send(Request::Link), Err("no link".into()));
+            let server = "wss://h/a=b";
+            let start = Request::Start([("server", server.to_string())].into());
+            assert_eq!(send(start), Ok(format!("{server}\nline 2")));
+            let invite = Invite {
+                control: true,
+                multiple: false,
+                life: Life::For(300),
+            };
+            assert_eq!(send(Request::Link(invite)), Err(format!("{invite:?}")));
             assert!(send(Request::Status).is_err());
 
             let raw = |text: &str| {

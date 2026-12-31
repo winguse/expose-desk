@@ -5,8 +5,9 @@ Control your Mac from any browser, through your own [expose-rs](https://github.c
 > Status: in development. See [docs/PLAN.md](docs/PLAN.md) for what works now.
 
 - No open TCP ports. The page and the login go through one outgoing expose tunnel.
+- No password. You scan a QR code, or open a one-time link. You give view or control rights, and can revoke them.
 - After the login, a direct UDP connection (WebRTC) if the networks permit it. If not, the tunnel carries all traffic.
-- End-to-end encrypted. The key is in the link, after `#`. Browsers do not send that part to the server.
+- End-to-end encrypted. The secret is in the link, after `#`. Browsers do not send that part to the server.
 - One small Rust binary: a macOS app and a CLI.
 - No viewer app. Use a browser with WebCodecs.
 

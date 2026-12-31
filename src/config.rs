@@ -1,6 +1,6 @@
 //! Settings file, Keychain, validation and the viewer link. See "Settings" in `spec/app.md`.
 
-use crate::session::{Codes, Settings};
+use crate::{access::Access, session::Settings};
 use objc2_core_foundation::{kCFBooleanTrue, CFData, CFDictionary, CFRetained, CFString, CFType};
 use objc2_security::{
     errSecItemNotFound, errSecSuccess, kSecAttrAccount, kSecAttrService, kSecClass,
@@ -38,9 +38,8 @@ const fn key(name: &'static str, label: &'static str, default: &'static str, kin
     }
 }
 
-pub const KEYS: [Key; 8] = [
+pub const KEYS: [Key; 7] = [
     key("server", "Server URL", "not set", Kind::Secret),
-    key("password", "Password", "random", Kind::Secret),
     key("public-url", "Public URL", "from server", Kind::Text),
     key("fps", "Maximum fps", "60", Kind::Text),
     key("max-kbps", "Maximum kbps", "20000", Kind::Text),
@@ -67,7 +66,6 @@ pub fn check(name: &str, value: &str) -> Result<(), String> {
     let valid = !value.contains(char::is_control)
         && match name {
             "server" => derive_public_url(value).is_some(),
-            "password" => value.chars().count() >= 12,
             "public-url" => public_origin(value).is_some(),
             "fps" => value.parse().is_ok_and(|v: u8| (1..=120).contains(&v)),
             "max-kbps" => value.parse().is_ok_and(|v: u32| v > 0),
@@ -78,7 +76,6 @@ pub fn check(name: &str, value: &str) -> Result<(), String> {
     }
     let rule = match name {
         "server" => "must be wss://host/token or wss://host/token/domain",
-        "password" => "must have 12 or more characters, and no control characters",
         "public-url" => "must be https://host",
         "fps" => "must be a number from 1 to 120",
         "max-kbps" => "must be a number above 0",
@@ -140,7 +137,7 @@ fn public_origin(url: &str) -> Option<String> {
         .then(|| format!("{}/", url.trim_end_matches('/')))
 }
 
-/// Returns the settings and the link. The password must be set.
+/// Returns the settings and the URL of the page.
 pub fn resolve(values: &Values) -> Result<(Settings, String), String> {
     let get = |name| values.get(name).map_or("", String::as_str);
     let on = |name| get(name) != "off";
@@ -152,36 +149,21 @@ pub fn resolve(values: &Values) -> Result<(Settings, String), String> {
     let (false, Some(origin)) = (server.is_empty(), origin) else {
         return Err("Set the server URL first (wss://host/token). Use: make server, or: expose-desk config set server -".into());
     };
-    let password = get("password");
-    let link = format!("{origin}#{}", percent_encode(password));
     let settings = Settings {
         server_url: server.into(),
-        password: password.into(),
         // `check` accepted all values, so a parse error can only be an empty value.
         fps: get("fps").parse().unwrap_or(60),
         max_kbps: get("max-kbps").parse().unwrap_or(20000),
         audio: on("audio"),
         files: on("files"),
         clipboard: on("clipboard"),
-        codes: Codes::default(),
+        access: Access::default(),
     };
-    Ok((settings, link))
-}
-
-fn percent_encode(text: &str) -> String {
-    let mut out = String::new();
-    for b in text.bytes() {
-        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
+    Ok((settings, origin))
 }
 
 /// 128 random bits as base64url without padding.
-pub fn random_password() -> String {
+pub fn random_secret() -> String {
     let bytes: [u8; 16] = ring::rand::generate(&ring::rand::SystemRandom::new())
         .expect("system random numbers")
         .expose();
@@ -196,6 +178,15 @@ fn base64url(bits: u128) -> String {
         .map(|i| digit(bits >> (122 - 6 * i)))
         .chain([digit(bits << 4)])
         .collect()
+}
+
+/// The grants of the clients. They are secrets, so they are in the Keychain.
+pub fn load_grants() -> Result<String, String> {
+    Ok(keychain_get("grants")?.unwrap_or_default())
+}
+
+pub fn save_grants(text: &str) -> Result<(), String> {
+    keychain_set("grants", text)
 }
 
 /// The folder for the settings file and the control socket.
@@ -391,8 +382,6 @@ mod tests {
     #[test]
     fn validates_values() {
         for (name, value) in [
-            ("password", "123456789012"),
-            ("password", ""),
             ("public-url", "https://a.b:1"),
             ("public-url", "https://a.b/"),
             ("fps", "120"),
@@ -402,8 +391,6 @@ mod tests {
             assert!(check(name, value).is_ok(), "{name} {value}");
         }
         for (name, value) in [
-            ("password", "12345678901"),
-            ("password", "1234567890\n12"),
             ("public-url", "http://a.b"),
             ("public-url", "https://a.b/c"),
             ("public-url", "https://a.b/#c"),
@@ -415,41 +402,36 @@ mod tests {
         ] {
             assert!(check(name, value).is_err(), "{name} {value}");
         }
-        assert!(!check("password", "tiny").unwrap_err().contains("tiny"));
+        assert!(!check("server", "tiny").unwrap_err().contains("tiny"));
     }
 
     #[test]
     fn resolves_defaults_and_values() {
-        let (s, link) =
-            resolve(&values(&[("server", "wss://h/t"), ("password", "random")])).unwrap();
+        let (s, origin) = resolve(&values(&[("server", "wss://h/t")])).unwrap();
         assert_eq!((s.fps, s.max_kbps, s.audio), (60, 20000, true));
-        assert_eq!(
-            (s.password.as_str(), link.as_str()),
-            ("random", "https://h/#random")
-        );
+        assert_eq!(origin, "https://h/");
 
         let set = values(&[
             ("server", "wss://h/t"),
-            ("password", "a b/ü#%-._~123"),
             ("public-url", "https://p"),
             ("fps", "30"),
             ("files", "off"),
         ]);
-        let (s, link) = resolve(&set).unwrap();
+        let (s, origin) = resolve(&set).unwrap();
         assert_eq!((s.fps, s.files, s.clipboard), (30, false, true));
-        assert_eq!(link, "https://p/#a%20b%2F%C3%BC%23%25-._~123");
+        assert_eq!(origin, "https://p/");
 
         assert!(resolve(&values(&[("public-url", "https://p")])).is_err());
     }
 
     #[test]
-    fn random_password_is_base64url() {
+    fn random_secret_is_base64url() {
         assert_eq!(base64url(0), "A".repeat(22));
         assert_eq!(base64url(u128::MAX), format!("{}w", "_".repeat(21)));
         // Same result as `printf 0123456789abcdef | base64`.
         let bits = u128::from_be_bytes(*b"0123456789abcdef");
         assert_eq!(base64url(bits), "MDEyMzQ1Njc4OWFiY2RlZg");
-        assert_ne!(random_password(), random_password());
+        assert_ne!(random_secret(), random_secret());
     }
 
     // Only settings that are not secret. The test must not use the real Keychain.

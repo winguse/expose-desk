@@ -20,15 +20,13 @@ class Host {
     const msg = Buffer.from(data);
     if (!this.keys) {
       assert.equal(msg.length, 66);
-      assert.equal(msg[0], 1);
+      assert.equal(msg[0], 2);
       const ecdh = nc.createECDH('prime256v1');
-      const salt = nc.randomBytes(16);
-      const reply = Buffer.concat([Buffer.from([1]), ecdh.generateKeys(), salt]);
+      const reply = Buffer.concat([Buffer.from([2]), ecdh.generateKeys()]);
       const th = nc.createHash('sha256').update(msg).update(reply).digest();
       const okm = Buffer.from(nc.hkdfSync('sha256', ecdh.computeSecret(msg.subarray(1)), th, 'expose-desk v1', 64));
       this.keys = { v2h: okm.subarray(0, 32), h2v: okm.subarray(32) };
-      const pw = nc.pbkdf2Sync(this.password, salt, 600000, 32, 'sha256');
-      this.proof = (who) => nc.createHmac('sha256', pw).update(who).update(th).digest();
+      this.proof = (who) => nc.createHmac('sha256', this.password).update(who).update(th).digest();
       return this.deliver(reply);
     }
     const d = nc.createDecipheriv('aes-256-gcm', this.keys.v2h, this.nonce(this.rx++));

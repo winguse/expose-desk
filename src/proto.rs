@@ -1,6 +1,6 @@
 //! Session messages. Must agree with `spec/protocol.md` and `web/proto.js`.
 
-pub const VERSION: u8 = 1;
+pub const VERSION: u8 = 2;
 pub const MAX_VIEWER_RECORD: usize = 1 << 20;
 pub const MAX_HOST_RECORD: usize = 8 << 20;
 pub const MAX_CLIPBOARD: usize = 512 << 10;
@@ -20,6 +20,8 @@ pub const NOTICE_PERMISSION: u8 = 3;
 
 pub const CLOSE_PROTOCOL: u16 = 4000;
 pub const CLOSE_PASSWORD: u16 = 4001;
+/// The access of this client was revoked, or it expired.
+pub const CLOSE_REVOKED: u16 = 4005;
 pub const CLOSE_REPLACED: u16 = 4002;
 pub const CLOSE_BY_HOST: u16 = 4003;
 /// The direct connection failed. The viewer connects again.
@@ -136,6 +138,8 @@ pub enum ViewerMsg {
         h: u16,
         fps: u8,
         hidpi: bool,
+        /// It stays until somebody removes it.
+        keep: bool,
     },
     Privacy {
         on: bool,
@@ -184,6 +188,16 @@ pub enum ViewerMsg {
     ArrangeDisplays(Vec<(u32, i32, i32)>),
     /// The viewer made a one-time code.
     AddCode(String),
+    /// Takes control, or goes to view mode.
+    SetControl {
+        on: bool,
+    },
+    /// The size of the screen of this viewer in points, for a display that the Mac makes for it.
+    ScreenSize {
+        w: u16,
+        h: u16,
+        fps: u8,
+    },
     /// For a direct connection. `stun`: `host:port` of the STUN servers with a space between them, or empty.
     RtcOffer {
         stun: String,
@@ -218,9 +232,13 @@ pub enum HostMsg {
         stream: u8,
         message: Box<HostMsg>,
     },
-    /// After a login with a one-time code.
-    Password {
-        text: String,
+    /// After each login, and after each change of the rights. `secret` is for the next logins.
+    Access {
+        may_control: bool,
+        controls: bool,
+        /// The viewer keeps the secret after the browser tab closes.
+        keep: bool,
+        secret: String,
     },
     RtcAnswer {
         sdp: String,
@@ -330,7 +348,7 @@ impl<'a> Reader<'a> {
 pub fn decode_viewer(msg: &[u8]) -> Result<Option<ViewerMsg>, ()> {
     let mut r = Reader(msg);
     let kind = r.u8().ok_or(())?;
-    if !matches!(kind, 0x10..=0x13 | 0x20..=0x27 | 0x30 | 0x40..=0x44 | 0x46 | 0x50..=0x5b | 0x60..=0x63)
+    if !matches!(kind, 0x10..=0x13 | 0x20..=0x27 | 0x30 | 0x40..=0x44 | 0x46 | 0x50..=0x5b | 0x60..=0x63 | 0x65..=0x66)
     {
         return Ok(None);
     }
@@ -402,6 +420,7 @@ fn decode_known(kind: u8, r: &mut Reader) -> Option<ViewerMsg> {
             h: r.u16()?,
             fps: r.u8()?,
             hidpi: r.bool()?,
+            keep: r.bool()?,
         },
         0x53 => Privacy { on: r.bool()? },
         0x52 => FitDisplay {
@@ -413,6 +432,12 @@ fn decode_known(kind: u8, r: &mut Reader) -> Option<ViewerMsg> {
         },
         0x51 => VirtualDisplayRemove { display: r.u32()? },
         0x54 => WatchWindows { mode: r.u8()? },
+        0x65 => SetControl { on: r.bool()? },
+        0x66 => ScreenSize {
+            w: r.u16()?,
+            h: r.u16()?,
+            fps: r.u8()?,
+        },
         0x55 => ActivateWindow { window: r.u32()? },
         // 128 bits as base64url. A short code would be weak.
         0x58 => {
@@ -591,7 +616,16 @@ impl HostMsg {
             }
             HostMsg::AudioFrame { time, data } => put!(0x84, time.to_be_bytes(), data),
             HostMsg::Privacy { on } => put!(0x85, [*on as u8]),
-            HostMsg::Password { text } => put!(0x86, text),
+            HostMsg::Access {
+                may_control,
+                controls,
+                keep,
+                secret,
+            } => {
+                let flags =
+                    u8::from(*may_control) | u8::from(*controls) << 1 | u8::from(*keep) << 2;
+                put!(0x86, [flags], secret)
+            }
             HostMsg::Notice { code, text } => put!(0x8F, [*code], text),
             HostMsg::Common(c) => match c {
                 Common::Clipboard(text) => put!(0x30, text),
@@ -735,6 +769,14 @@ mod tests {
             Ok(Some(ViewerMsg::FillWindows { on: true }))
         );
         assert_eq!(decode_viewer(&[0x59]), Ok(Some(ViewerMsg::ShowApps)));
+        let control = ViewerMsg::SetControl { on: false };
+        assert_eq!(decode_viewer(&[0x65, 0]), Ok(Some(control)));
+        let screen = ViewerMsg::ScreenSize {
+            w: 800,
+            h: 600,
+            fps: 60,
+        };
+        assert_eq!(decode_viewer(&[0x66, 3, 32, 2, 88, 60]), Ok(Some(screen)));
         let place = |half| ViewerMsg::PlaceWindow {
             window: 9,
             display: 3,

@@ -1,6 +1,6 @@
 //! Display list and virtual displays.
 
-use crate::{monitor, privacy::private_function, proto::Display, windows};
+use crate::{access::Desk, monitor, privacy::private_function, proto::Display, windows};
 use dispatch2::{run_on_main, DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
 use objc2::{
     available, msg_send,
@@ -28,6 +28,8 @@ struct Virtual {
     serial: u32,
     /// The display disappears when this is released.
     _display: Retained<AnyObject>,
+    /// `None`: it goes when the session ends.
+    desk: Option<Desk>,
 }
 
 // SAFETY: the object is only kept and released, and release is safe on any thread.
@@ -294,12 +296,25 @@ fn wait(ms: u64, done: impl Fn() -> bool) -> bool {
 /// `w` and `h` are points. With `hidpi`, the display has 2 x 2 pixels for each point.
 /// Waits up to 1 s until macOS shows the display, so that `list` then contains it.
 pub fn add_virtual(w: u16, h: u16, fps: u8, hidpi: bool) -> Result<u32, String> {
-    let classes = Classes::find()?;
     let mut all = virtuals();
-    // macOS remembers the arrangement of each serial number, so use the lowest free one.
-    let serial = (1..)
+    // The displays that stay count from 1, so these count from 100.
+    let serial = (100..)
         .find(|n| all.iter().all(|v| v.serial != *n))
-        .unwrap_or(1);
+        .unwrap_or(100);
+    let id = create(&mut all, serial, (w, h, fps), hidpi)?;
+    // `list` and `remove_virtual` must not wait for the loop below.
+    drop(all);
+    wait(1000, || CGDisplayIsActive(id));
+    Ok(id)
+}
+
+fn create(
+    all: &mut Vec<Virtual>,
+    serial: u32,
+    (w, h, fps): (u16, u16, u8),
+    hidpi: bool,
+) -> Result<u32, String> {
+    let classes = Classes::find()?;
     let scale = 1 + u32::from(hidpi);
     let max = (u32::from(w) * scale, u32::from(h) * scale);
     let (descriptor, settings) = classes.prepare(serial, max, w, h, fps, hidpi);
@@ -309,10 +324,8 @@ pub fn add_virtual(w: u16, h: u16, fps: u8, hidpi: bool) -> Result<u32, String> 
         id,
         serial,
         _display: display,
+        desk: None,
     });
-    // `list` and `remove_virtual` must not wait for the loop below.
-    drop(all);
-    wait(1000, || CGDisplayIsActive(id));
     Ok(id)
 }
 
@@ -333,6 +346,82 @@ pub fn arrange(list: &[(u32, i32, i32)]) -> Result<(), String> {
         }
         CGError::Success
     })
+}
+
+/// Makes the displays that stay as `desks` says. Returns the ones that macOS did not make.
+/// `desks` is read after the call before this one ended.
+pub fn sync(desks: impl Fn() -> Vec<Desk>) -> Vec<(u32, String)> {
+    static SYNC: Mutex<()> = Mutex::new(());
+    let _sync = SYNC.lock().unwrap();
+    let desks = desks();
+    let shape = |d: &Desk| (d.w, d.h, d.hidpi);
+    virtuals().retain(|v| {
+        v.desk.as_ref().is_none_or(|old| {
+            desks
+                .iter()
+                .any(|d| d.serial == old.serial && shape(d) == shape(old))
+        })
+    });
+    let mut failed = Vec::new();
+    for desk in desks {
+        let mut all = virtuals();
+        let old = all.iter_mut().find(|v| v.serial == desk.serial);
+        let (id, moved) = match old {
+            Some(v) => {
+                let moved = v.desk.is_some_and(|d| d.side != desk.side);
+                v.desk = Some(desk);
+                (v.id, moved)
+            }
+            None => match create(
+                &mut all,
+                desk.serial,
+                (desk.w, desk.h, desk.fps),
+                desk.hidpi,
+            ) {
+                Ok(id) => {
+                    all.iter_mut()
+                        .filter(|v| v.id == id)
+                        .for_each(|v| v.desk = Some(desk));
+                    (id, true)
+                }
+                Err(text) => {
+                    failed.push((desk.serial, text));
+                    continue;
+                }
+            },
+        };
+        drop(all);
+        if moved {
+            wait(1000, || CGDisplayIsActive(id));
+            let main = CGDisplayBounds(CGMainDisplayID()).size;
+            let (x, y) = match desk.side {
+                1 => (-i32::from(desk.w), 0),
+                2 => (0, -i32::from(desk.h)),
+                3 => (0, main.height as i32),
+                _ => (main.width as i32, 0),
+            };
+            if let Err(text) = arrange(&[(id, x, y)]) {
+                eprintln!("The display {} did not move: {text}", desk.serial);
+            }
+        }
+    }
+    failed
+}
+
+/// The display id of the display that stays with this serial number.
+pub fn desk_id(serial: u32) -> Option<u32> {
+    let all = virtuals();
+    all.iter()
+        .find(|v| v.desk.is_some() && v.serial == serial)
+        .map(|v| v.id)
+}
+
+/// The serial number, if the display is one that stays.
+pub fn desk_of(id: u32) -> Option<u32> {
+    let all = virtuals();
+    all.iter()
+        .find(|v| v.desk.is_some() && v.id == id)
+        .map(|v| v.serial)
 }
 
 // ── Fit the viewer's screen ──────────────────────────────────────────────────
@@ -373,7 +462,7 @@ static FIT_WANTED: Mutex<Option<(FitTarget, FitSize)>> = Mutex::new(None);
 /// Counts the calls of `want_fit`.
 static FIT_CALLS: AtomicU32 = AtomicU32::new(0);
 
-/// Removes all virtual displays and restores the windows after `delay`, if nobody calls `want_fit` before that. Does not wait.
+/// Removes the virtual displays that do not stay and restores the windows after `delay`, if nobody calls `want_fit` before that. Does not wait.
 pub fn release(delay: Duration) {
     let calls = FIT_CALLS.load(Relaxed);
     // Not a tokio task, because the runtime can be stopping.
@@ -382,7 +471,7 @@ pub fn release(delay: Duration) {
         if FIT_CALLS.load(Relaxed) == calls {
             want_fit(None);
             let _ = apply_fit();
-            virtuals().clear();
+            virtuals().retain(|v| v.desk.is_some());
             windows::want_fill(false);
             windows::restore();
         }

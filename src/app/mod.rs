@@ -54,6 +54,8 @@ pub fn run(background: bool) -> ExitCode {
         let hooks = engine::Hooks {
             load: Box::new(move || config::load(&load_dir)),
             save: Box::new(move |changes| config::save(&dir, changes)),
+            load_grants: Box::new(config::load_grants),
+            save_grants: Box::new(config::save_grants),
             session: Box::new(|settings, status, commands| {
                 Box::pin(session::run(settings, status, commands))
             }),
