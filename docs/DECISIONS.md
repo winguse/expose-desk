@@ -96,7 +96,7 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 90 | A virtual display stays until the user of the Mac or a controller removes it. Several viewers can show it. Its size follows one client, which the Mac selects. A controller that presses "Fit screen" on it gives it its own size, and that stays. | Owner request. *(technical)* A new client uses a display whose client is gone, so that they do not collect. |
 | 91 | Keeping the other viewers connected is one setting of the app, not of each client. It is off by default. | Owner request |
 | 92 | The user of the Mac can change when the access of a client ends | Owner request. *(technical)* "Until revoked" stays as a third choice. |
-| 93 | The window has a fixed width, three tabs, and a picture of the displays to drag | Owner request |
+| 93 | The window has three tabs, can change its size, and a picture of the displays to drag | Owner request |
 | 94 | The window looks as other settings windows of macOS, and has no Save button. The user can rename a virtual display. | Owner request. *(technical)* A change of a setting restarts the session, as before. |
 
 ## Known risks

@@ -34,7 +34,7 @@ use std::thread::JoinHandle;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
 
-/// Width of the window. The user can change only its height.
+/// The smallest width of the window.
 const WIDTH: f64 = 600.0;
 const TABS: [&str; 3] = ["Clients", "Displays", "General"];
 const ICONS: [&str; 3] = ["person.2", "display.2", "gearshape"];
@@ -448,6 +448,21 @@ define_class!(
 );
 
 define_class!(
+    // SAFETY: the override has the documented signature, and `TopClip` does not implement `Drop`.
+    /// Content that is not as high as the window stays at the top.
+    #[unsafe(super = NSClipView)]
+    #[thread_kind = MainThreadOnly]
+    struct TopClip;
+
+    impl TopClip {
+        #[unsafe(method(isFlipped))]
+        fn is_flipped(&self) -> bool {
+            true
+        }
+    }
+);
+
+define_class!(
     // SAFETY: the override has the documented signature, and `Editor` does not implement `Drop`.
     /// Edits the text fields. The server URL is a secret, so all copied text is concealed.
     #[unsafe(super = NSTextView)]
@@ -531,6 +546,9 @@ impl Delegate {
         // `activate` can fail for an app that has only a menu bar item.
         #[allow(deprecated)]
         NSApplication::sharedApplication(self.mtm()).activateIgnoringOtherApps(true);
+        if !ui.window.isVisible() {
+            self.fit_window();
+        }
         ui.window.makeKeyAndOrderFront(None);
     }
 
@@ -559,7 +577,6 @@ impl Delegate {
         if let Some((clients, desks)) = lists {
             self.show_clients(&clients, &desks);
             self.show_desks(&desks, &clients);
-            self.fit_window();
         }
         if shown && connected {
             // The code is used, and the viewer must not see a new one.
@@ -598,7 +615,7 @@ impl Delegate {
         self.fit_window();
     }
 
-    /// Gives the window the height of its page, if the screen is high enough. The top stays.
+    /// Gives the window the height of its page, if the screen is high enough. The top and width stay.
     fn fit_window(&self) {
         let Some(ui) = self.ivars().ui.get() else {
             return;
@@ -607,7 +624,11 @@ impl Delegate {
         let screen =
             NSScreen::mainScreen(self.mtm()).map_or(800.0, |s| s.visibleFrame().size.height);
         let height = ui.content.fittingSize().height.min(screen - 100.0);
-        let content = NSRect::new(NSPoint::ZERO, NSSize::new(WIDTH, height));
+        let width = ui
+            .window
+            .contentView()
+            .map_or(WIDTH, |v| v.frame().size.width);
+        let content = NSRect::new(NSPoint::ZERO, NSSize::new(width, height));
         let mut frame = ui.window.frameRectForContentRect(content);
         let old = ui.window.frame();
         frame.origin = NSPoint::new(
@@ -754,8 +775,8 @@ impl Delegate {
             for button in [&control, &revoke] {
                 button.setTag(client.id as isize);
             }
-            let title = row(&[&name, &info], mtm);
-            title.addView_inGravity(&revoke, NSStackViewGravity::Trailing);
+            let title = row(&[&name, &info, &revoke], mtm);
+            title.setDistribution(NSStackViewDistribution::Fill);
             let rights = row(&[&self.shows_popup(client, desks), &control], mtm);
             let ends = NSTextField::labelWithString(ns_string!("Access"), mtm);
             let end = self.end_row(client);
@@ -773,7 +794,7 @@ impl Delegate {
     fn name_field(&self, name: &str, tag: u32, action: Sel) -> Retained<NSTextField> {
         let field = NSTextField::textFieldWithString(&NSString::from_str(name), self.mtm());
         field.setTag(tag as isize);
-        set_width(&field, 220.0);
+        stretch(&field, 160.0);
         field
             .cell()
             .expect("text field")
@@ -801,7 +822,6 @@ impl Delegate {
         }
         for desk in desks {
             let name = self.name_field(&desk.name(), desk.serial, sel!(renameDesk:));
-            set_width(&name, 160.0);
             name.setAccessibilityLabel(Some(ns_string!("Name of the virtual display")));
             let size = format!("{} × {}", desk.w, desk.h);
             let size = secondary(&NSString::from_str(&size), mtm);
@@ -827,10 +847,8 @@ impl Delegate {
             set_width(&follows, 190.0);
             let remove = self.button(ns_string!("Remove"), sel!(removeDesk:));
             remove.setTag(desk.serial as isize);
-            let line = row(&[&name, &size], mtm);
-            for view in [&follows as &NSView, &remove] {
-                line.addView_inGravity(view, NSStackViewGravity::Trailing);
-            }
+            let line = row(&[&name, &size, &follows, &remove], mtm);
+            line.setDistribution(NSStackViewDistribution::Fill);
             add_row(&ui.desks, &line, mtm);
         }
     }
@@ -928,7 +946,7 @@ impl Delegate {
             if let Err(e) = config::check(key.name, &value) {
                 ui.invalid.setStringValue(&NSString::from_str(&e));
                 ui.invalid.setHidden(false);
-                return self.fit_window();
+                return;
             }
             let old = self.value(key.name);
             if value != if old.is_empty() { default } else { &old } {
@@ -1108,16 +1126,11 @@ impl Delegate {
             if i == SERVER {
                 field.setPlaceholderString(Some(ns_string!("wss://host/token")));
             }
-            // The server URL has a button beside it.
-            let width = if i == SERVER { FIELD - 70.0 } else { FIELD };
-            set_width(
-                &field,
-                if key.name.contains("url") || i == SERVER {
-                    width
-                } else {
-                    90.0
-                },
-            );
+            if key.name.ends_with("url") || i == SERVER {
+                stretch(&field, FIELD - 70.0);
+            } else {
+                set_width(&field, 90.0);
+            }
             Field::Text(field)
         };
         (KEYS.iter().enumerate().map(field).collect(), show_server)
@@ -1147,7 +1160,6 @@ impl Delegate {
             .setActive(true);
         let link = wrapping(300.0, mtm);
         link.setMaximumNumberOfLines(3);
-        set_width(&link, 300.0);
         let show = self.button(ns_string!("Show"), sel!(toggleLink:));
         let copy = self.button(ns_string!("Copy"), sel!(copyLink:));
         copy.setAccessibilityLabel(Some(ns_string!("Copy the link")));
@@ -1201,10 +1213,18 @@ impl Delegate {
             let group = column(&[], 0.0, mtm);
             for i in keys {
                 let label = NSTextField::labelWithString(&NSString::from_str(KEYS[i].label), mtm);
-                let line = row(&[&label], mtm);
-                line.addView_inGravity(&control_of(i), NSStackViewGravity::Trailing);
+                let control = control_of(i);
+                let line = row(&[&label, &control], mtm);
                 if i == SERVER {
-                    line.addView_inGravity(&show_server, NSStackViewGravity::Trailing);
+                    line.addArrangedSubview(&show_server);
+                }
+                line.setDistribution(NSStackViewDistribution::Fill);
+                // A URL field gets the free width. Without one, the label does.
+                if !(KEYS[i].name.ends_with("url") || i == SERVER) {
+                    label.setContentHuggingPriority_forOrientation(
+                        1.0,
+                        NSLayoutConstraintOrientation::Horizontal,
+                    );
                 }
                 add_row(&group, &line, mtm);
             }
@@ -1232,6 +1252,7 @@ impl Delegate {
             .heightAnchor()
             .constraintEqualToConstant(ARRANGEMENT)
             .setActive(true);
+        arrangement.setLayerContentsRedrawPolicy(NSViewLayerContentsRedrawPolicy::DuringViewResize);
         arrangement.setToolTip(Some(ns_string!("Drag a display to move it")));
         let map = column(&[&arrangement], 0.0, mtm);
         let desks = column(&[], 0.0, mtm);
@@ -1280,7 +1301,6 @@ impl Delegate {
 
         let content = column(&[&header, &pages[0], &pages[1], &pages[2]], 12.0, mtm);
         content.setEdgeInsets(insets(20.0));
-        set_width(&content, WIDTH);
         for view in [&header, &pages[0], &pages[1], &pages[2]] {
             view.widthAnchor()
                 .constraintEqualToAnchor_constant(&content.widthAnchor(), -40.0)
@@ -1288,16 +1308,24 @@ impl Delegate {
         }
 
         // The content scrolls if the screen is not high enough.
-        let shown = NSSize::new(WIDTH, content.fittingSize().height);
+        let shown = NSSize::new(WIDTH, content.fittingSize().height.max(300.0));
         let scroll = NSScrollView::new(mtm);
         scroll.setHasVerticalScroller(true);
         scroll.setDrawsBackground(false);
+        // SAFETY: this is the correct signature of `init`.
+        let clip: Retained<TopClip> = unsafe { msg_send![TopClip::alloc(mtm), init] };
+        clip.setDrawsBackground(false);
+        scroll.setContentView(&clip);
         scroll.setDocumentView(Some(&content));
         content.setTranslatesAutoresizingMaskIntoConstraints(false);
         let visible = scroll.contentView();
         content
             .leadingAnchor()
             .constraintEqualToAnchor(&visible.leadingAnchor())
+            .setActive(true);
+        content
+            .trailingAnchor()
+            .constraintEqualToAnchor(&visible.trailingAnchor())
             .setActive(true);
         content
             .topAnchor()
@@ -1311,7 +1339,8 @@ impl Delegate {
                 NSRect::new(NSPoint::ZERO, shown),
                 NSWindowStyleMask::Titled
                     | NSWindowStyleMask::Closable
-                    | NSWindowStyleMask::Miniaturizable,
+                    | NSWindowStyleMask::Miniaturizable
+                    | NSWindowStyleMask::Resizable,
                 NSBackingStoreType::Buffered,
                 true,
             )
@@ -1327,6 +1356,7 @@ impl Delegate {
         window.setToolbarStyle(NSWindowToolbarStyle::Preference);
         window.setContentView(Some(&scroll));
         window.setContentSize(shown);
+        window.setContentMinSize(NSSize::new(WIDTH, 300.0));
         window.setDelegate(Some(ProtocolObject::from_ref(self)));
         window.setAutorecalculatesKeyViewLoop(true);
         if let Field::Text(server) = &fields[SERVER] {
@@ -1457,6 +1487,14 @@ fn insets(all: f64) -> NSEdgeInsets {
         bottom: all,
         right: all,
     }
+}
+
+/// The view gets the free width of its row, and at least `min`.
+fn stretch(view: &NSView, min: f64) {
+    view.widthAnchor()
+        .constraintGreaterThanOrEqualToConstant(min)
+        .setActive(true);
+    view.setContentHuggingPriority_forOrientation(1.0, NSLayoutConstraintOrientation::Horizontal);
 }
 
 fn set_width(view: &NSView, width: f64) {

@@ -58,7 +58,7 @@ A saved change also replaces the option for that key, and restarts the session.
 
 ## Window
 
-As other settings windows of macOS: a toolbar with three tabs, **Clients**, **Displays** and **General**, and the title is the name of the tab. The width is fixed, and the height fits the tab. The content scrolls if the screen is not high enough. All text is available to VoiceOver. At the top of each tab is the state (number of viewers, online, paused, or the problem). Without a server, the window opens the **General** tab.
+As other settings windows of macOS: a toolbar with three tabs, **Clients**, **Displays** and **General**, and the title is the name of the tab. The user can change its size: the content stays at the top and follows the width, and it scrolls if the window is not high enough. A change of the tab gives the window the height of the tab. All text is available to VoiceOver. At the top of each tab is the state (number of viewers, online, paused, or the problem). Without a server, the window opens the **General** tab.
 
 There is no **Save** button: a switch applies at once, a text field when the user presses Return or leaves it.
 
