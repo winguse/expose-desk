@@ -2,7 +2,7 @@
 //!
 //! Request: command line, `key=value` lines, empty line. Reply: `ok` or `error` line, then text.
 
-use crate::access::{Invite, Life, Shows};
+use crate::access::{Invite, Life, Shows, Until};
 use crate::config::{self, Values};
 use std::fs::{self, File, Permissions};
 use std::io::{Read, Write};
@@ -33,6 +33,12 @@ pub enum Request {
     Rename(u32, String),
     /// What a client shows in view mode.
     Shows(u32, Shows),
+    /// Changes when the access of a client ends.
+    Until(u32, Until),
+    /// Moves a display: its id, and its new top left corner from that of the main display.
+    Move(u32, i32, i32),
+    /// The name of a virtual display, by its serial number.
+    RenameDesk(u32, String),
     /// A change of the virtual displays.
     Desk(DeskEdit),
     Disconnect,
@@ -47,8 +53,6 @@ pub enum Request {
 pub enum DeskEdit {
     Add,
     Remove(u32),
-    /// Serial number and side.
-    Side(u32, u8),
     /// Serial number and client, or 0 for a size that stays.
     Follows(u32, u32),
 }
@@ -60,10 +64,7 @@ pub type Call = (Request, Option<oneshot::Sender<Reply>>);
 
 impl Request {
     fn encode(&self) -> String {
-        let invite = |name, i: &Invite| {
-            let (control, multiple) = (u8::from(i.control), u8::from(i.multiple));
-            format!("{name} {control} {multiple} {}", i.life.name())
-        };
+        let invite = |name, i: &Invite| format!("{name} {} {}", u8::from(i.control), i.life.name());
         let (name, values) = match self {
             Request::Start(v) => ("start".into(), Some(v)),
             Request::Set(v) => ("set".into(), Some(v)),
@@ -75,11 +76,20 @@ impl Request {
             Request::Allow(id, control) => (format!("allow {id} {}", u8::from(*control)), None),
             Request::Rename(id, name) => (format!("rename {id} {name}"), None),
             Request::Shows(id, shows) => (format!("shows {id} {}", shows.name()), None),
+            Request::Until(id, until) => {
+                let until = match until {
+                    Until::Session => "session".into(),
+                    Until::Revoked => "revoked".into(),
+                    Until::At(at) => at.to_string(),
+                };
+                (format!("until {id} {until}"), None)
+            }
+            Request::RenameDesk(serial, name) => (format!("name-display {serial} {name}"), None),
+            Request::Move(display, x, y) => (format!("move {display} {x} {y}"), None),
             Request::Desk(edit) => {
                 let edit = match *edit {
                     DeskEdit::Add => "add".into(),
                     DeskEdit::Remove(serial) => format!("remove {serial}"),
-                    DeskEdit::Side(serial, side) => format!("side {serial} {side}"),
                     DeskEdit::Follows(serial, id) => format!("follows {serial} {id}"),
                 };
                 (format!("desk {edit}"), None)
@@ -100,11 +110,10 @@ impl Request {
     fn decode(name: &str, values: Values) -> Result<Request, String> {
         let words: Vec<&str> = name.split(' ').collect();
         let id = |text: &str| text.parse().map_err(|_| "Wrong client number");
-        let invite = |control, multiple, life| {
+        let invite = |control, life| {
             let life = Life::parse(life).ok_or("Wrong time limit")?;
             Ok::<_, String>(Invite {
                 control: control == "1",
-                multiple: multiple == "1",
                 life,
             })
         };
@@ -112,12 +121,16 @@ impl Request {
         if let Some((n, text)) = name.strip_prefix("rename ").and_then(|r| r.split_once(' ')) {
             return Ok(Request::Rename(id(n)?, text.into()));
         }
+        if let Some(rest) = name.strip_prefix("name-display ") {
+            let (serial, text) = rest.split_once(' ').unwrap_or((rest, ""));
+            return Ok(Request::RenameDesk(id(serial)?, text.into()));
+        }
         Ok(match words[..] {
             ["start"] => Request::Start(values),
             ["set"] => Request::Set(values),
             ["status"] => Request::Status,
-            ["link", c, m, life] => Request::Link(invite(c, m, life)?),
-            ["code", c, m, life] => Request::Code(invite(c, m, life)?),
+            ["link", c, life] => Request::Link(invite(c, life)?),
+            ["code", c, life] => Request::Code(invite(c, life)?),
             ["clients"] => Request::Clients,
             ["revoke", n] => Request::Revoke(id(n)?),
             ["allow", n, c] => Request::Allow(id(n)?, c == "1"),
@@ -126,10 +139,16 @@ impl Request {
             }
             ["desk", "add"] => Request::Desk(DeskEdit::Add),
             ["desk", "remove", s] => Request::Desk(DeskEdit::Remove(id(s)?)),
-            ["desk", "side", s, side] => {
-                Request::Desk(DeskEdit::Side(id(s)?, id(side)?.try_into().unwrap_or(0)))
-            }
             ["desk", "follows", s, n] => Request::Desk(DeskEdit::Follows(id(s)?, id(n)?)),
+            ["until", n, "session"] => Request::Until(id(n)?, Until::Session),
+            ["until", n, "revoked"] => Request::Until(id(n)?, Until::Revoked),
+            ["until", n, at] => {
+                Request::Until(id(n)?, Until::At(at.parse().map_err(|_| "Wrong time")?))
+            }
+            ["move", d, x, y] => {
+                let point = |v: &str| v.parse().map_err(|_| "Wrong position");
+                Request::Move(id(d)?, point(x)?, point(y)?)
+            }
             ["disconnect"] => Request::Disconnect,
             ["pause"] => Request::Pause,
             ["resume"] => Request::Resume,
@@ -317,7 +336,6 @@ pub(crate) mod tests {
             assert_eq!(send(start), Ok(format!("{server}\nline 2")));
             let invite = Invite {
                 control: true,
-                multiple: false,
                 life: Life::For(300),
             };
             assert_eq!(send(Request::Link(invite)), Err(format!("{invite:?}")));

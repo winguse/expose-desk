@@ -58,9 +58,11 @@ struct Host {
     task: JoinHandle<()>,
 }
 
-fn host(server_url: String) -> Host {
+/// `multiple`: a new viewer joins the others.
+fn host(server_url: String, multiple: bool) -> Host {
     let access = Access::default();
     let settings = Settings {
+        multiple,
         access: access.clone(),
         server_url,
         fps: 60,
@@ -84,7 +86,11 @@ fn host(server_url: String) -> Host {
 }
 
 async fn online_host(addr: SocketAddr) -> Host {
-    let mut host = host(format!("ws://{addr}/{TOKEN}"));
+    online(addr, false).await
+}
+
+async fn online(addr: SocketAddr, multiple: bool) -> Host {
+    let mut host = host(format!("ws://{addr}/{TOKEN}"), multiple);
     host.wait(|s| s.tunnel == TunnelState::Online).await;
     host
 }
@@ -309,10 +315,9 @@ async fn a_new_client_replaces_the_viewer_and_the_host_can_disconnect() {
 #[tokio::test]
 async fn viewers_can_stay_together_until_one_is_revoked() {
     let addr = server().await;
-    let mut host = online_host(addr).await;
+    let mut host = online(addr, true).await;
     let control = Invite {
         control: true,
-        multiple: true,
         ..Invite::default()
     };
     let mut first = login(addr, &host.code(control)).await.unwrap();
@@ -445,7 +450,7 @@ async fn abort_closes_the_tunnel_and_the_viewer() {
 #[tokio::test]
 async fn child_host() {
     if let Ok(url) = std::env::var(CHILD_URL) {
-        let host = host(url);
+        let host = host(url, false);
         let code = host.access.invite(Invite::default(), CODE_LIFE);
         println!("code {code}");
         // The parent kills this process earlier. The limit is for a parent that fails.

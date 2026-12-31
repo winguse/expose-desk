@@ -16,7 +16,6 @@ Usage: expose-desk <command>
   status                    Print the state of the tunnel, viewers and permissions
   link [options]            Print a link and a QR code for a new client
                               --control      It can control the Mac
-                              --multiple     The other viewers stay connected
                               --keep <time>  session (default), 5m, 15m, 30m, 1h, 2h, 4h, 8h,
                                              12h, 1d, 3d, 1w, or long (until revoked)
                             The QR code works once, for 30 seconds. The link: 10 minutes.
@@ -113,10 +112,6 @@ fn invite(mut options: &[&str]) -> Result<Invite, String> {
             [] => return Ok(invite),
             ["--control", rest @ ..] => {
                 invite.control = true;
-                rest
-            }
-            ["--multiple", rest @ ..] => {
-                invite.multiple = true;
                 rest
             }
             ["--keep", time, rest @ ..] => {
@@ -335,10 +330,9 @@ mod tests {
             Ok(Action::SetFromInput("server"))
         ));
         assert!(call(&["link"]) == Request::Link(Invite::default()));
-        let all = ["link", "--control", "--keep", "long", "--multiple"];
+        let all = ["link", "--control", "--keep", "long"];
         let invite = Invite {
             control: true,
-            multiple: true,
             life: Life::Long,
         };
         assert!(call(&all) == Request::Link(invite));

@@ -88,12 +88,16 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 82 | No password. A client needs a one-time QR code or link, and gets its own secret from the Mac, which can revoke it. Replaces decisions 28 and 30 (password page). | Owner request. *(technical)* All secrets are random, so protocol version 2 has no PBKDF2 and the Mac can check many grants quickly. |
 | 83 | A new code is view only, for one session. The user selects control, a longer time, and if other viewers stay connected. | Owner request |
 | 84 | Several viewers can see the Mac, and one controls it. A new controller moves the old one to view mode. Replaces decision 8. | Owner request |
-| 85 | The Mac selects what a client shows in view mode: a new virtual display (with a position) or a copy of a display. The client cannot change it. It sends only its screen size and zoom. View mode has one row of buttons and a full screen. | Owner request: displays are managed on the Mac. *(technical)* The default is a new display for a view only client, and a copy of the main display for a client with control. |
+| 85 | The Mac selects what a client shows in view mode: a new virtual display (with a position) or a copy of a display. The client cannot change it. It sends only its screen size and zoom. View mode has one row of buttons and a full screen. | Owner request: displays are managed on the Mac. The default is a copy of the main display: a client that connects makes no virtual display. |
 | 86 | The privacy screen has the name "Curtain mode". The code and the protocol keep the old name. | Owner request |
 | 87 | The Mac names a client `session_<date>_<time>`. The user of the Mac can rename it. | Owner request |
 | 88 | The menu has **Disconnect All and Pause** / **Resume** and **Settings…**, and no **Copy Link**. The window has no separate status header: the state is in the client list. | Owner request |
 | 89 | A client that gets the right to control also gets the control at once | Owner request |
 | 90 | A virtual display stays until the user of the Mac or a controller removes it. Several viewers can show it. Its size follows one client, which the Mac selects. A controller that presses "Fit screen" on it gives it its own size, and that stays. | Owner request. *(technical)* A new client uses a display whose client is gone, so that they do not collect. |
+| 91 | Keeping the other viewers connected is one setting of the app, not of each client. It is off by default. | Owner request |
+| 92 | The user of the Mac can change when the access of a client ends | Owner request. *(technical)* "Until revoked" stays as a third choice. |
+| 93 | The window has a fixed width, three tabs, and a picture of the displays to drag | Owner request |
+| 94 | The window looks as other settings windows of macOS, and has no Save button. The user can rename a virtual display. | Owner request. *(technical)* A change of a setting restarts the session, as before. |
 
 ## Known risks
 

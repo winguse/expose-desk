@@ -38,7 +38,7 @@ const fn key(name: &'static str, label: &'static str, default: &'static str, kin
     }
 }
 
-pub const KEYS: [Key; 7] = [
+pub const KEYS: [Key; 8] = [
     key("server", "Server URL", "not set", Kind::Secret),
     key("public-url", "Public URL", "from server", Kind::Text),
     key("fps", "Maximum fps", "60", Kind::Text),
@@ -46,6 +46,12 @@ pub const KEYS: [Key; 7] = [
     key("audio", "Audio", "on", Kind::OnOff),
     key("files", "Files", "on", Kind::OnOff),
     key("clipboard", "Clipboard", "on", Kind::OnOff),
+    key(
+        "multiple",
+        "Keep other viewers connected",
+        "off",
+        Kind::OnOff,
+    ),
 ];
 
 /// Validated settings by key name. An empty value selects the default.
@@ -157,6 +163,7 @@ pub fn resolve(values: &Values) -> Result<(Settings, String), String> {
         audio: on("audio"),
         files: on("files"),
         clipboard: on("clipboard"),
+        multiple: get("multiple") == "on",
         access: Access::default(),
     };
     Ok((settings, origin))

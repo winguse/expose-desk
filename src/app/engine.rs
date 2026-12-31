@@ -208,21 +208,28 @@ impl Engine {
                 self.access.set_shows(id, shows);
                 Ok(String::new())
             }
+            Request::Until(id, until) => {
+                self.access.set_until(id, until);
+                Ok(String::new())
+            }
+            Request::RenameDesk(serial, name) => {
+                self.access.rename_desk(serial, &name);
+                Ok(String::new())
+            }
+            Request::Move(id, x, y) => {
+                let moved = tokio::task::spawn_blocking(move || display::place(id, x, y)).await;
+                let at = moved.map_err(|e| e.to_string())??;
+                if let Some(serial) = display::desk_of(id) {
+                    self.access.set_at(serial, at);
+                }
+                Ok(String::new())
+            }
             Request::Desk(edit) => {
                 match edit {
                     DeskEdit::Add => {
-                        self.access.add_desk(Desk {
-                            serial: 0,
-                            w: 1920,
-                            h: 1080,
-                            fps: 60,
-                            hidpi: true,
-                            side: 0,
-                            follows: 0,
-                        });
+                        self.access.add_desk(Desk::new((1920, 1080, 60), true));
                     }
                     DeskEdit::Remove(serial) => self.access.remove_desk(serial),
-                    DeskEdit::Side(serial, side) => self.access.set_side(serial, side),
                     DeskEdit::Follows(serial, id) => self.access.set_follows(serial, id),
                 }
                 Ok(String::new())

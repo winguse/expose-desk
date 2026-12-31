@@ -825,10 +825,10 @@ function openWindowMenu(window, button) {
   );
   $('toast').hidden = true; // it can be on the menu
   windowMenu.hidden = false;
-  putWindowMenu();
+  putMenu(windowMenu);
 }
-/** Beside the icon, and inside of the page. */
-function putWindowMenu() {
+/** Beside the icon at `menuAt`, and inside of the page. */
+function putMenu(windowMenu) {
   const page = $('app').getBoundingClientRect();
   const { offsetWidth: w, offsetHeight: h } = windowMenu;
   const side = getComputedStyle($('strip')).flexDirection === 'column';
@@ -936,6 +936,8 @@ function toggleStrip(open) {
 function closePanels(except) {
   for (const panel of document.querySelectorAll('details[open]')) if (panel !== except) panel.open = false;
   windowMenu.hidden = true;
+  // The click that ends a long press on the display button must not close its menu.
+  if (except !== $('next-display') || !displayHeld) $('display-menu').hidden = true;
   if (except !== $('stack')) toggleStrip(false);
 }
 // The first tap on the stack opens the row there, so the second one of a double tap is on the row.
@@ -964,6 +966,7 @@ $('shade').addEventListener('touchend', (e) => {
 // The bars are above the shade.
 document.addEventListener('pointerdown', ({ target }) => {
   if (target !== $('shade') && !windowMenu.contains(target)) windowMenu.hidden = true;
+  if (target !== $('shade') && !$('display-menu').contains(target)) $('display-menu').hidden = true;
 }, true);
 $('stack').addEventListener('click', () => {
   stackTap = performance.now();
@@ -1103,7 +1106,43 @@ function stepDisplay(step) {
   const n = displays.length;
   if (n > 1) goTo(displays[(displays.findIndex((d) => d.id === (display || shown)) + step + n) % n]);
 }
-$('next-display').addEventListener('click', () => stepDisplay(1));
+// A click shows the next display. A long press or a right click shows all of them.
+const displayMenu = $('display-menu');
+let displayPress = 0; // the timer of a long press
+let displayHeld = false; // the click after a long press must do nothing
+function openDisplayMenu() {
+  clearTimeout(displayPress);
+  displayHeld = true;
+  closePanels();
+  menuAt = $('next-display').getBoundingClientRect();
+  displayMenu.replaceChildren(
+    ...displays.map((d) => {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.setAttribute('aria-current', d.id === (display || shown));
+      item.append($('next-display').firstElementChild.cloneNode(true), `${d.name || 'Display'} (${d.w} × ${d.h})`);
+      item.addEventListener('click', () => {
+        closePanels();
+        goTo(d);
+      });
+      return item;
+    }),
+  );
+  displayMenu.hidden = false;
+  putMenu(displayMenu);
+}
+$('next-display').addEventListener('pointerdown', () => {
+  displayHeld = false;
+  displayPress = setTimeout(openDisplayMenu, 500);
+});
+for (const type of ['pointerup', 'pointerleave', 'pointercancel']) {
+  $('next-display').addEventListener(type, () => clearTimeout(displayPress));
+}
+$('next-display').addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  openDisplayMenu();
+});
+$('next-display').addEventListener('click', () => (displayHeld ? (displayHeld = false) : stepDisplay(1)));
 /** Shows the display with the active window. */
 function followTo(id) {
   const next = displays.find((d) => d.id === id);
@@ -1406,7 +1445,7 @@ function showSticky() {
 // Keep the focus in the text field, so that the soft keyboard stays open.
 for (const type of ['pointerdown', 'mousedown']) {
   $('keys').addEventListener(type, (e) => e.target !== macPassword && e.preventDefault());
-  for (const id of ['top', 'bottom', 'shade', 'window-menu']) {
+  for (const id of ['top', 'bottom', 'shade', 'window-menu', 'display-menu']) {
     $(id).addEventListener(type, (e) => input.soft && !e.target.closest('select, input, label') && e.preventDefault());
   }
 }

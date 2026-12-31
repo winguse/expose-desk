@@ -80,6 +80,8 @@ pub struct Settings {
     pub audio: bool,
     pub files: bool,
     pub clipboard: bool,
+    /// A new viewer joins and the others stay connected.
+    pub multiple: bool,
     pub access: Access,
 }
 
@@ -206,7 +208,7 @@ async fn serve(
             Some(stream) = streams.recv() => visitors.push(visit(stream, settings, &limits)),
             Some(login) = visitors.next() => if let Some((login, grant)) = login {
                 // The same client again always replaces its old session.
-                let old = viewers.iter().filter(|v| !grant.multiple || v.grant == grant.id);
+                let old = viewers.iter().filter(|v| !settings.multiple || v.grant == grant.id);
                 end_with.extend(old.map(|v| (v.key, CLOSE_REPLACED)));
                 next = Some((login, grant));
             },
@@ -1031,15 +1033,8 @@ impl Desktop<'_> {
                 hidpi,
                 keep: true,
             } => {
-                self.settings.access.add_desk(Desk {
-                    serial: 0,
-                    w,
-                    h,
-                    fps,
-                    hidpi,
-                    side: 0,
-                    follows: 0,
-                });
+                let desk = Desk::new((w, h, fps), hidpi);
+                self.settings.access.add_desk(desk);
             }
             ViewerMsg::VirtualDisplayAdd {
                 w, h, fps, hidpi, ..
@@ -1500,6 +1495,7 @@ mod tests {
             audio: false,
             files: false,
             clipboard: false,
+            multiple: false,
             access: Access::default(),
         }
     }
@@ -1588,6 +1584,7 @@ mod tests {
         let code = access.invite(Invite::default(), CODE_LIFE);
         let grant = access.login(|s| s == code).unwrap().0.id;
         access.set_screen(grant, (1180, 776, 60));
+        access.set_shows(grant, Shows::New(0));
         access.new_desk(grant);
         let serial = access.desks()[0].serial;
         let mut desktop = Desktop::new(&settings, mpsc::channel(1).0, Vec::new);
@@ -1600,7 +1597,7 @@ mod tests {
         message.extend(700u16.to_be_bytes());
         message.extend([30, 0]);
         desktop.receive(&message).unwrap();
-        let desk = access.desks()[0];
+        let desk = access.desks()[0].clone();
         assert_eq!(desk.serial, serial);
         assert_eq!((desk.w, desk.h, desk.follows), (1000, 700, grant + 1));
         assert!(!desktop.changed_displays, "no fit display");

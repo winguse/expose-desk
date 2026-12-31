@@ -68,7 +68,7 @@ pub enum Shows {
 
 impl Default for Shows {
     fn default() -> Shows {
-        Shows::New(0)
+        Shows::Display(0)
     }
 }
 
@@ -99,7 +99,7 @@ impl Shows {
 }
 
 /// A virtual display that stays until somebody removes it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Desk {
     /// macOS keeps the arrangement for each serial number.
     pub serial: u32,
@@ -108,14 +108,42 @@ pub struct Desk {
     pub h: u16,
     pub fps: u8,
     pub hidpi: bool,
-    /// Where it is, as in `SIDES`.
+    /// Where a new one is, as in `SIDES`.
     pub side: u8,
+    /// Its top left corner from that of the main display, after the user moved it.
+    pub at: Option<(i32, i32)>,
     /// The grant whose screen gives the size. 0: the size stays.
     pub follows: u32,
+    /// Empty: the default name.
+    name: String,
+}
+
+impl Desk {
+    /// A display with a new serial number, from `add_desk`.
+    pub fn new((w, h, fps): Screen, hidpi: bool) -> Desk {
+        Desk {
+            serial: 0,
+            w,
+            h,
+            fps,
+            hidpi,
+            side: 0,
+            at: None,
+            follows: 0,
+            name: String::new(),
+        }
+    }
+
+    pub fn name(&self) -> String {
+        match self.name.as_str() {
+            "" => format!("Virtual {}", self.serial),
+            name => name.into(),
+        }
+    }
 }
 
 /// The width and height in points, and the frame rate.
-type Screen = (u16, u16, u8);
+pub type Screen = (u16, u16, u8);
 
 /// macOS does not show a smaller display, or shows it blurred or at two times the size.
 fn usable((w, h, fps): Screen) -> Screen {
@@ -125,12 +153,20 @@ fn usable((w, h, fps): Screen) -> Screen {
     (side(w), side(h), fps)
 }
 
+/// When the access of a client ends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Until {
+    /// When it disconnects.
+    Session,
+    /// Unix time in seconds.
+    At(u64),
+    Revoked,
+}
+
 /// What a new client gets. The default is view only, for one session.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Invite {
     pub control: bool,
-    /// It joins and the other viewers stay connected.
-    pub multiple: bool,
     pub life: Life,
 }
 
@@ -140,7 +176,6 @@ pub struct Grant {
     pub secret: String,
     pub name: String,
     pub control: bool,
-    pub multiple: bool,
     pub life: Life,
     /// Unix time in seconds.
     pub expires: Option<u64>,
@@ -214,8 +249,13 @@ impl State {
         desk.serial = (1..)
             .find(|n| self.desks.iter().all(|d| d.serial != *n))
             .expect("there is a free number");
+        let serial = desk.serial;
         self.desks.push(desk);
-        desk.serial
+        serial
+    }
+
+    fn desk(&mut self, serial: u32) -> Option<&mut Desk> {
+        self.desks.iter_mut().find(|d| d.serial == serial)
     }
 
     /// Gives the displays that follow `id` the size of its screen.
@@ -283,6 +323,15 @@ fn now() -> u64 {
     time.map_or(0, |t| t.as_secs())
 }
 
+fn clean_name(name: &str) -> String {
+    let name: String = name
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_NAME)
+        .collect();
+    name.trim().into()
+}
+
 #[derive(Clone, Default)]
 pub struct Access(Arc<Mutex<State>>);
 
@@ -322,14 +371,8 @@ impl Access {
                     id: state.next_id,
                     secret: random_secret(),
                     name: state.unique_name(state.next_id, &default_name()),
-                    // A controller that goes to view mode sees the same Mac.
-                    shows: if invite.control {
-                        Shows::Display(0)
-                    } else {
-                        Shows::default()
-                    },
+                    shows: Shows::default(),
                     control: invite.control,
-                    multiple: invite.multiple,
                     life: invite.life,
                     // A session grant gets a time when the connection ends.
                     expires: match invite.life {
@@ -378,16 +421,12 @@ impl Access {
 
     /// The user of the Mac can change the name.
     pub fn rename(&self, id: u32, name: &str) {
-        let name: String = name
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(MAX_NAME)
-            .collect();
-        if name.trim().is_empty() {
+        let name = clean_name(name);
+        if name.is_empty() {
             return;
         }
         let mut state = self.state();
-        let unique = state.unique_name(id, name.trim());
+        let unique = state.unique_name(id, &name);
         if let Some(grant) = state.grant(id) {
             grant.name = unique;
         }
@@ -416,13 +455,6 @@ impl Access {
             if grant.shows == Shows::Desk(serial) {
                 grant.shows = Shows::Display(0);
             }
-        }
-    }
-
-    pub fn set_side(&self, serial: u32, side: u8) {
-        let mut state = self.state();
-        if let Some(desk) = state.desks.iter_mut().find(|d| d.serial == serial) {
-            desk.side = side.min(SIDES.len() as u8 - 1);
         }
     }
 
@@ -463,24 +495,58 @@ impl Access {
         let old = (state.desks.iter().position(|d| d.follows == id))
             .or_else(|| state.desks.iter().position(gone));
         let desk = Desk {
-            serial: 0,
-            w,
-            h,
-            fps,
-            hidpi: true,
             side,
             follows: id,
+            ..Desk::new((w, h, fps), true)
         };
         let serial = match old {
             Some(i) => {
-                let serial = state.desks[i].serial;
-                state.desks[i] = Desk { serial, ..desk };
+                let Desk { serial, name, .. } = state.desks[i].clone();
+                state.desks[i] = Desk {
+                    serial,
+                    name,
+                    ..desk
+                };
                 serial
             }
             None => state.add_desk(desk),
         };
         if let Some(grant) = state.grant(id) {
             grant.shows = Shows::Desk(serial);
+        }
+    }
+
+    /// A time that is not in the future removes the client. So does `Session` if it is not connected.
+    pub fn set_until(&self, id: u32, until: Until) {
+        let mut state = self.state();
+        let connected = state.connected.contains(&id);
+        let (life, expires) = match until {
+            Until::Session if connected => (Life::Session, None),
+            Until::At(at) if at > now() => (Life::For(at - now()), Some(at)),
+            Until::Revoked => (Life::Long, None),
+            Until::Session | Until::At(_) => {
+                drop(state);
+                return self.revoke(id);
+            }
+        };
+        if let Some(grant) = state.grant(id) {
+            (grant.life, grant.expires) = (life, expires);
+        }
+    }
+
+    /// An empty name gives the default name.
+    pub fn rename_desk(&self, serial: u32, name: &str) {
+        let name = clean_name(name);
+        if let Some(desk) = self.state().desk(serial) {
+            desk.name = name;
+        }
+    }
+
+    /// Where the user of the Mac put a virtual display.
+    pub fn set_at(&self, serial: u32, at: (i32, i32)) {
+        let mut state = self.state();
+        if let Some(desk) = state.desks.iter_mut().find(|d| d.serial == serial) {
+            desk.at = Some(at);
         }
     }
 
@@ -519,19 +585,23 @@ impl Access {
         let desks = state.desks.iter().map(|d| {
             let (hidpi, fps) = (u8::from(d.hidpi), d.fps);
             let (serial, w, h) = (d.serial, d.w, d.h);
+            let at =
+                d.at.map_or_else(String::new, |(x, y)| format!("\t{x}\t{y}"));
             format!(
-                "display\t{serial}\t{w}\t{h}\t{fps}\t{hidpi}\t{}\t{}\n",
+                "display\t{serial}\t{w}\t{h}\t{fps}\t{hidpi}\t{}\t{}{at}\n",
                 d.side, d.follows
             )
         });
+        let names = state.desks.iter().filter(|d| !d.name.is_empty());
+        let names = names.map(|d| format!("display-name\t{}\t{}\n", d.serial, d.name));
         lines
             .map(|g| {
                 format!(
-                    "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                    // The 0 was a setting of each grant. Saved lines keep their shape.
+                    "{}\t{}\t{}\t0\t{}\t{}\t{}\t{}\n",
                     g.id,
                     g.secret,
                     u8::from(g.control),
-                    u8::from(g.multiple),
                     g.life.name(),
                     g.expires.unwrap_or(0),
                     g.shows.name(),
@@ -539,6 +609,7 @@ impl Access {
                 )
             })
             .chain(desks)
+            .chain(names)
             .collect()
     }
 
@@ -550,8 +621,10 @@ impl Access {
                 id: part()?.parse().ok()?,
                 secret: part()?.into(),
                 control: part()? == "1",
-                multiple: part()? == "1",
-                life: Life::parse(part()?)?,
+                life: {
+                    part()?;
+                    Life::parse(part()?)?
+                },
                 expires: Some(part()?.parse().ok()?).filter(|&at| at > 0),
                 shows: Shows::parse(part()?)?,
                 name: part()?.into(),
@@ -560,18 +633,32 @@ impl Access {
         let grants: Vec<Grant> = text.lines().filter_map(parse).collect();
         let desk = |line: &str| {
             let mut parts = line.strip_prefix("display\t")?.split('\t');
-            let mut number = || parts.next()?.parse::<u32>().ok();
-            Some(Desk {
-                serial: number()?,
+            let mut number = || parts.next()?.parse::<i64>().ok();
+            let desk = Desk {
+                serial: number()?.try_into().ok()?,
                 w: number()?.try_into().ok()?,
                 h: number()?.try_into().ok()?,
                 fps: number()?.try_into().ok()?,
                 hidpi: number()? == 1,
-                side: (number()? as u8).min(SIDES.len() as u8 - 1),
-                follows: number()?,
-            })
+                side: (number()?.try_into().unwrap_or(0)).min(SIDES.len() as u8 - 1),
+                follows: number()?.try_into().ok()?,
+                at: None,
+                name: String::new(),
+            };
+            let at = number().zip(number());
+            let at = at.and_then(|(x, y)| Some((x.try_into().ok()?, y.try_into().ok()?)));
+            Some(Desk { at, ..desk })
         };
-        let desks: Vec<Desk> = text.lines().filter_map(desk).collect();
+        let mut desks: Vec<Desk> = text.lines().filter_map(desk).collect();
+        let names = text
+            .lines()
+            .filter_map(|l| l.strip_prefix("display-name\t")?.split_once('\t'));
+        for (serial, name) in names {
+            let serial = serial.parse().ok();
+            for desk in desks.iter_mut().filter(|d| Some(d.serial) == serial) {
+                desk.name = name.into();
+            }
+        }
         // A display can follow a grant that is gone. A new grant must not get that number.
         let next_id = (grants.iter().map(|g| g.id))
             .chain(desks.iter().map(|d| d.follows))
@@ -591,6 +678,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_end_of_access_can_change() {
+        let access = Access::default();
+        let code = access.invite(Invite::default(), CODE_LIFE);
+        let id = access.login(|s| s == code).unwrap().0.id;
+        let at = now() + 100;
+        access.set_until(id, Until::At(at));
+        assert_eq!(access.get(id).unwrap().expires, Some(at));
+        access.set_until(id, Until::Revoked);
+        assert_eq!(access.get(id).unwrap().expires, None);
+        access.joined(id);
+        access.set_until(id, Until::Session);
+        assert_eq!(access.get(id).unwrap().life, Life::Session);
+        access.set_until(id, Until::At(now()));
+        assert!(access.get(id).is_none());
+    }
+
+    #[test]
     fn displays_stay_and_follow_a_screen() {
         let access = Access::default();
         let login = |invite| {
@@ -598,13 +702,15 @@ mod tests {
             access.login(|s| s == code).unwrap().0.id
         };
         let (first, second) = (login(Invite::default()), login(Invite::default()));
+        assert_eq!(access.get(first).unwrap().shows, Shows::Display(0));
+        access.set_shows(first, Shows::New(0));
         access.new_desk(first);
         assert!(access.desks().is_empty(), "the screen is not known");
 
         // A small screen gets a display of a usable size.
         access.set_screen(first, (590, 388, 60));
         access.new_desk(first);
-        let desk = access.desks()[0];
+        let desk = access.desks()[0].clone();
         assert_eq!((desk.w, desk.h, desk.follows), (912, 600, first));
         assert_eq!(access.get(first).unwrap().shows, Shows::Desk(desk.serial));
         access.set_screen(first, (1180, 776, 60));
@@ -612,20 +718,24 @@ mod tests {
 
         // The controller takes the size, and the display then follows it.
         access.take_desk(desk.serial, second, (1000, 700, 30));
-        let taken = access.desks()[0];
+        let taken = access.desks()[0].clone();
         assert_eq!((taken.w, taken.h, taken.follows), (1000, 700, second));
         access.set_screen(first, (1180, 776, 60));
-        assert_eq!(access.desks()[0], taken);
+        assert_eq!(access.desks()[0], taken.clone());
 
         // It stays without its client, and a new client uses it.
         access.revoke(second);
-        assert_eq!(access.desks(), [taken]);
+        assert_eq!(access.desks(), std::slice::from_ref(&taken));
         let third = login(Invite::default());
         access.set_screen(third, (900, 700, 60));
+        access.set_shows(third, Shows::New(0));
         access.new_desk(third);
         assert_eq!(access.desks().len(), 1);
         assert_eq!(access.desks()[0].follows, third);
 
+        access.set_at(desk.serial, (-1180, 20));
+        access.rename_desk(desk.serial, " Left iPad\n");
+        assert_eq!(access.desks()[0].name(), "Left iPad");
         assert_eq!(Access::load(&access.save()).desks(), access.desks());
         access.remove_desk(desk.serial);
         assert!(access.desks().is_empty());
@@ -673,7 +783,6 @@ mod tests {
         join(&access, Invite::default());
         let long = Invite {
             control: true,
-            multiple: true,
             life: Life::Long,
         };
         let grant = join(&access, long);

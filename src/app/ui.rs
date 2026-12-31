@@ -1,27 +1,31 @@
 //! Menu bar item and window. See "Window" in `spec/app.md`.
 
+mod arrangement;
 pub mod preview;
 
 use super::engine::Snapshot;
-use crate::access::{time_text, Client, Desk, Invite, Shows, CODE_LIFE, LIVES, SIDES};
+use crate::access::{time_text, Client, Desk, Invite, Life, Shows, Until, CODE_LIFE, LIVES, SIDES};
 use crate::config::{self, Kind, Values, KEYS};
 use crate::control::DeskEdit;
 use crate::control::{Call, Request};
 use crate::privacy;
 use crate::tunnel::TunnelState;
 use crate::{display, windows};
+use arrangement::Arrangement;
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObjectProtocol, ProtocolObject, Sel};
-use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2::{
+    define_class, msg_send, sel, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly,
+};
 use objc2_app_kit::*;
 use objc2_application_services::{kAXTrustedCheckOptionPrompt, AXIsProcessTrustedWithOptions};
 use objc2_core_foundation::{kCFBooleanTrue, CFBoolean, CFDictionary, CFString};
 use objc2_core_graphics::CGRequestScreenCaptureAccess;
 use objc2_foundation::{
-    ns_string, NSArray, NSEdgeInsets, NSNotification, NSObject, NSPoint, NSRect, NSSize, NSString,
-    NSTimer, NSURL,
+    ns_string, NSArray, NSDate, NSEdgeInsets, NSNotification, NSObject, NSPoint, NSRect, NSSize,
+    NSString, NSTimer, NSURL,
 };
 use qrcodegen::{QrCode, QrCodeEcc};
 use std::cell::{Cell, OnceCell, RefCell};
@@ -30,10 +34,17 @@ use std::thread::JoinHandle;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
 
+/// Width of the window. The user can change only its height.
+const WIDTH: f64 = 600.0;
+const TABS: [&str; 3] = ["Clients", "Displays", "General"];
+const ICONS: [&str; 3] = ["person.2", "display.2", "gearshape"];
+const SETTINGS_TAB: usize = 2;
+/// Height of the picture of the displays.
+const ARRANGEMENT: f64 = 180.0;
 /// Width of the text fields.
-const FIELD: f64 = 330.0;
+const FIELD: f64 = 320.0;
 /// Width and height of the QR code.
-const QR: f64 = 280.0;
+const QR: f64 = 168.0;
 /// Index of the server in `KEYS`. This field shows a masked value.
 const SERVER: usize = 0;
 const STOPPED: &str = "exclamationmark.triangle";
@@ -52,9 +63,13 @@ struct Ui {
     link: Retained<NSTextField>,
     show: Retained<NSButton>,
     copy: Retained<NSButton>,
-    /// The rights of the next client: control, other viewers stay, and the time limit.
+    toolbar: Retained<NSToolbar>,
+    /// The view that scrolls, with all pages.
+    content: Retained<NSStackView>,
+    pages: [Retained<NSStackView>; 3],
+    arrangement: Retained<Arrangement>,
+    /// The rights of the next client: control and the time limit.
     invite_control: Retained<NSButton>,
-    invite_multiple: Retained<NSButton>,
     invite_life: Retained<NSPopUpButton>,
     clients: Retained<NSStackView>,
     desks: Retained<NSStackView>,
@@ -72,12 +87,11 @@ struct Ui {
 
 enum Field {
     Text(Retained<NSTextField>),
-    Check(Retained<NSButton>),
+    Switch(Retained<NSSwitch>),
 }
 
-fn desk_name(desk: &Desk) -> String {
-    format!("Virtual {}, {} × {}", desk.serial, desk.w, desk.h)
-}
+/// A client, the time when its access ends, and the button that sets it.
+type End = (u32, Retained<NSDatePicker>, Retained<NSButton>);
 
 struct Permission {
     symbol: Retained<NSImageView>,
@@ -112,6 +126,8 @@ struct Ivars {
     snapshot: RefCell<Snapshot>,
     /// Makes new QR codes while the window shows them.
     codes: RefCell<Option<Retained<NSTimer>>>,
+    /// The end of access of each client: the time, and the button that sets it.
+    ends: RefCell<Vec<End>>,
     server_shown: Cell<bool>,
     background: bool,
 }
@@ -190,6 +206,13 @@ define_class!(
             false
         }
 
+        #[unsafe(method(applicationDidChangeScreenParameters:))]
+        fn screens_changed(&self, _: &NSNotification) {
+            if let Some(ui) = self.ivars().ui.get() {
+                ui.arrangement.setNeedsDisplay(true);
+            }
+        }
+
         #[unsafe(method(applicationWillTerminate:))]
         fn will_terminate(&self, _: &NSNotification) {
             // The session must release pressed keys and virtual displays before the process ends.
@@ -213,6 +236,10 @@ define_class!(
 
         #[unsafe(method(windowWillClose:))]
         fn will_close(&self, _: &NSNotification) {
+            // A field that the user edits now saves its text.
+            if let Some(ui) = self.ivars().ui.get() {
+                ui.window.makeFirstResponder(None);
+            }
             self.show_code(false);
         }
 
@@ -225,6 +252,34 @@ define_class!(
             let _ = client;
             let editor = self.ivars().editor.get_or_init(|| Editor::new(self.mtm()));
             Some(editor.clone().into())
+        }
+    }
+
+    // SAFETY: the method signatures are correct.
+    unsafe impl NSToolbarDelegate for Delegate {
+        #[unsafe(method_id(toolbar:itemForItemIdentifier:willBeInsertedIntoToolbar:))]
+        fn toolbar_item(
+            &self,
+            _: &NSToolbar,
+            identifier: &NSString,
+            _: bool,
+        ) -> Option<Retained<NSToolbarItem>> {
+            self.tab_item(identifier)
+        }
+
+        #[unsafe(method_id(toolbarDefaultItemIdentifiers:))]
+        fn default_items(&self, _: &NSToolbar) -> Retained<NSArray<NSString>> {
+            tab_identifiers()
+        }
+
+        #[unsafe(method_id(toolbarAllowedItemIdentifiers:))]
+        fn allowed_items(&self, _: &NSToolbar) -> Retained<NSArray<NSString>> {
+            tab_identifiers()
+        }
+
+        #[unsafe(method_id(toolbarSelectableItemIdentifiers:))]
+        fn selectable_items(&self, _: &NSToolbar) -> Retained<NSArray<NSString>> {
+            tab_identifiers()
         }
     }
 
@@ -273,10 +328,46 @@ define_class!(
             self.send(Request::Desk(DeskEdit::Remove(button.tag() as u32)));
         }
 
-        #[unsafe(method(sideDesk:))]
-        fn side_desk_action(&self, popup: &NSPopUpButton) {
-            let side = popup.indexOfSelectedItem() as u8;
-            self.send(Request::Desk(DeskEdit::Side(popup.tag() as u32, side)));
+        #[unsafe(method(showTab:))]
+        fn show_tab_action(&self, item: &NSToolbarItem) {
+            let name = item.itemIdentifier().to_string();
+            if let Some(tab) = TABS.iter().position(|t| *t == name) {
+                self.select_tab(tab);
+            }
+        }
+
+        #[unsafe(method(renameDesk:))]
+        fn rename_desk_action(&self, field: &NSTextField) {
+            let name = field.stringValue().to_string();
+            self.send(Request::RenameDesk(field.tag() as u32, name));
+        }
+
+        /// "Until a time" only shows the time. **Set** then uses it, so a time that is half typed
+        /// removes nothing.
+        #[unsafe(method(endClient:))]
+        fn end_client_action(&self, popup: &NSPopUpButton) {
+            let id = popup.tag() as u32;
+            let until = match popup.indexOfSelectedItem() {
+                0 => Some(Until::Session),
+                2 => Some(Until::Revoked),
+                _ => None,
+            };
+            for (_, time, set) in self.ivars().ends.borrow().iter().filter(|e| e.0 == id) {
+                time.setHidden(until.is_some());
+                set.setHidden(until.is_some());
+            }
+            if let Some(until) = until {
+                self.send(Request::Until(id, until));
+            }
+        }
+
+        #[unsafe(method(setClientEnd:))]
+        fn set_client_end_action(&self, button: &NSButton) {
+            let id = button.tag() as u32;
+            for (_, time, _) in self.ivars().ends.borrow().iter().filter(|e| e.0 == id) {
+                let at = time.dateValue().timeIntervalSince1970().max(0.0) as u64;
+                self.send(Request::Until(id, Until::At(at)));
+            }
         }
 
         #[unsafe(method(followDesk:))]
@@ -420,6 +511,7 @@ impl Delegate {
             editor: OnceCell::new(),
             snapshot: RefCell::default(),
             codes: RefCell::new(None),
+            ends: RefCell::default(),
             server_shown: Cell::new(false),
             background,
         });
@@ -448,6 +540,11 @@ impl Delegate {
         if old.values != self.ivars().snapshot.borrow().values {
             self.fill_fields();
         }
+        // Without a server, the user must enter it first.
+        let loaded = old.values.is_none() && self.ivars().snapshot.borrow().values.is_some();
+        if loaded && self.value("server").is_empty() {
+            self.select_tab(SETTINGS_TAB);
+        }
         let snapshot = self.ivars().snapshot.borrow();
         let viewers = |s: &Snapshot| s.status.map_or(0, |s| s.viewers);
         let connected = viewers(&snapshot) > viewers(&old);
@@ -462,6 +559,7 @@ impl Delegate {
         if let Some((clients, desks)) = lists {
             self.show_clients(&clients, &desks);
             self.show_desks(&desks, &clients);
+            self.fit_window();
         }
         if shown && connected {
             // The code is used, and the viewer must not see a new one.
@@ -480,11 +578,101 @@ impl Delegate {
         let on = |b: &NSButton| b.state() == NSControlStateValueOn;
         Invite {
             control: on(&ui.invite_control),
-            multiple: on(&ui.invite_multiple),
             life: LIVES
                 .get(ui.invite_life.indexOfSelectedItem() as usize)
                 .map_or_else(Default::default, |l| l.2),
         }
+    }
+
+    fn select_tab(&self, tab: usize) {
+        let Some(ui) = self.ivars().ui.get() else {
+            return;
+        };
+        let name = NSString::from_str(TABS[tab]);
+        ui.toolbar.setSelectedItemIdentifier(Some(&name));
+        // As other settings windows of macOS.
+        ui.window.setTitle(&name);
+        for (i, page) in ui.pages.iter().enumerate() {
+            page.setHidden(i != tab);
+        }
+        self.fit_window();
+    }
+
+    /// Gives the window the height of its page, if the screen is high enough. The top stays.
+    fn fit_window(&self) {
+        let Some(ui) = self.ivars().ui.get() else {
+            return;
+        };
+        ui.content.layoutSubtreeIfNeeded();
+        let screen =
+            NSScreen::mainScreen(self.mtm()).map_or(800.0, |s| s.visibleFrame().size.height);
+        let height = ui.content.fittingSize().height.min(screen - 100.0);
+        let content = NSRect::new(NSPoint::ZERO, NSSize::new(WIDTH, height));
+        let mut frame = ui.window.frameRectForContentRect(content);
+        let old = ui.window.frame();
+        frame.origin = NSPoint::new(
+            old.origin.x,
+            old.origin.y + old.size.height - frame.size.height,
+        );
+        ui.window
+            .setFrame_display_animate(frame, true, ui.window.isVisible());
+    }
+
+    /// When the access of a client ends, and the controls that change it.
+    fn end_row(&self, client: &Client) -> Retained<NSStackView> {
+        let mtm = self.mtm();
+        let popup = NSPopUpButton::new(mtm);
+        for title in ["For this session", "Until a time", "Until revoked"] {
+            popup.addItemWithTitle(&NSString::from_str(title));
+        }
+        let selected = match client.life {
+            Life::Session => 0,
+            Life::For(_) => 1,
+            Life::Long => 2,
+        };
+        popup.selectItemAtIndex(selected);
+        popup.setTag(client.id as isize);
+        popup.setAccessibilityLabel(Some(ns_string!("Access of this client")));
+        // SAFETY: `Delegate` implements the action, and lives until exit.
+        unsafe {
+            popup.setTarget(Some(self));
+            popup.setAction(Some(sel!(endClient:)));
+        }
+        let time = NSDatePicker::new(mtm);
+        time.setDatePickerStyle(NSDatePickerStyle::TextFieldAndStepper);
+        time.setDatePickerElements(
+            NSDatePickerElementFlags::YearMonthDay | NSDatePickerElementFlags::HourMinute,
+        );
+        let at = client.expires.map_or_else(
+            || NSDate::dateWithTimeIntervalSinceNow(3600.0),
+            |at| NSDate::dateWithTimeIntervalSince1970(at as f64),
+        );
+        time.setDateValue(&at);
+        time.setAccessibilityLabel(Some(ns_string!("End of access")));
+        let set = self.button(ns_string!("Set"), sel!(setClientEnd:));
+        set.setTag(client.id as isize);
+        set.setAccessibilityLabel(Some(ns_string!("Set the end of access")));
+        time.setHidden(selected != 1);
+        set.setHidden(selected != 1);
+        let line = row(&[&popup, &time, &set], mtm);
+        self.ivars().ends.borrow_mut().push((client.id, time, set));
+        line
+    }
+
+    /// The button of a tab in the toolbar.
+    fn tab_item(&self, identifier: &NSString) -> Option<Retained<NSToolbarItem>> {
+        let name = identifier.to_string();
+        let tab = TABS.iter().position(|t| *t == name)?;
+        let item =
+            NSToolbarItem::initWithItemIdentifier(NSToolbarItem::alloc(self.mtm()), identifier);
+        item.setLabel(identifier);
+        item.setImage(symbol_image(ICONS[tab], 18.0).as_deref());
+        // SAFETY: `Delegate` implements the action, and lives until exit.
+        unsafe {
+            item.setTarget(Some(self));
+            item.setAction(Some(sel!(showTab:)));
+        }
+        Some(item)
     }
 
     /// What a view only client can show, with the tag of each item.
@@ -498,7 +686,7 @@ impl Delegate {
             add(format!("New display, {name}"), side as isize);
         }
         for d in desks {
-            add(desk_name(d), -(d.serial as isize));
+            add(d.name(), -(d.serial as isize));
         }
         let copies = SIDES.len() as isize;
         add("Copy of the main display".into(), copies);
@@ -530,31 +718,24 @@ impl Delegate {
         for view in ui.clients.arrangedSubviews() {
             view.removeFromSuperview();
         }
+        self.ivars().ends.borrow_mut().clear();
         if clients.is_empty() {
             let none = secondary(ns_string!("No client has access."), mtm);
-            ui.clients.addArrangedSubview(&none);
+            add_row(&ui.clients, &row(&[&none], mtm), mtm);
         }
         for client in clients {
-            let name = NSTextField::textFieldWithString(&NSString::from_str(&client.name), mtm);
-            name.setTag(client.id as isize);
+            let name = self.name_field(&client.name, client.id, sel!(renameClient:));
             name.setAccessibilityLabel(Some(ns_string!("Name of the client")));
-            // SAFETY: as in `shows_popup`.
-            unsafe {
-                name.setTarget(Some(self));
-                name.setAction(Some(sel!(renameClient:)));
-            }
             let state = if client.connected {
                 "● Connected"
             } else {
                 "Not connected"
             };
             let end = match client.expires {
-                Some(at) => format!("until {}", time_text(at)),
-                None if client.life == Default::default() => "for this session".into(),
-                None => "until revoked".into(),
+                Some(at) => format!(", until {}", time_text(at)),
+                None => String::new(),
             };
-            let info = secondary(&NSString::from_str(&format!("{state}, {end}")), mtm);
-            let text = column(&[&name, &info], 2.0, mtm);
+            let info = secondary(&NSString::from_str(&format!("{state}{end}")), mtm);
             // SAFETY: as in `shows_popup`.
             let control = unsafe {
                 NSButton::checkboxWithTitle_target_action(
@@ -573,20 +754,36 @@ impl Delegate {
             for button in [&control, &revoke] {
                 button.setTag(client.id as isize);
             }
-            let line = row(
-                &[&text, &self.shows_popup(client, desks), &control, &revoke],
-                mtm,
-            );
-            // The name gets all free width.
-            let horizontal = NSLayoutConstraintOrientation::Horizontal;
-            text.setHuggingPriority_forOrientation(1.0, horizontal);
-            ui.clients.addArrangedSubview(&line);
-            for (view, parent) in [(&line as &NSView, &ui.clients as &NSView), (&name, &text)] {
+            let title = row(&[&name, &info], mtm);
+            title.addView_inGravity(&revoke, NSStackViewGravity::Trailing);
+            let rights = row(&[&self.shows_popup(client, desks), &control], mtm);
+            let ends = NSTextField::labelWithString(ns_string!("Access"), mtm);
+            let end = self.end_row(client);
+            let line = column(&[&title, &rights, &row(&[&ends, &end], mtm)], 6.0, mtm);
+            add_row(&ui.clients, &line, mtm);
+            for view in [&title, &rights] {
                 view.widthAnchor()
-                    .constraintEqualToAnchor(&parent.widthAnchor())
+                    .constraintEqualToAnchor_constant(&line.widthAnchor(), -2.0 * ROW)
                     .setActive(true);
             }
         }
+    }
+
+    /// A name that the user can change. It applies when the field loses the focus.
+    fn name_field(&self, name: &str, tag: u32, action: Sel) -> Retained<NSTextField> {
+        let field = NSTextField::textFieldWithString(&NSString::from_str(name), self.mtm());
+        field.setTag(tag as isize);
+        set_width(&field, 220.0);
+        field
+            .cell()
+            .expect("text field")
+            .setSendsActionOnEndEditing(true);
+        // SAFETY: `Delegate` implements the action, and lives until exit.
+        unsafe {
+            field.setTarget(Some(self));
+            field.setAction(Some(action));
+        }
+        field
     }
 
     fn show_desks(&self, desks: &[Desk], clients: &[Client]) {
@@ -594,33 +791,29 @@ impl Delegate {
             return;
         };
         let mtm = self.mtm();
+        ui.arrangement.setNeedsDisplay(true);
         for view in ui.desks.arrangedSubviews() {
             view.removeFromSuperview();
         }
         if desks.is_empty() {
             let none = secondary(ns_string!("No virtual display."), mtm);
-            ui.desks.addArrangedSubview(&none);
+            add_row(&ui.desks, &row(&[&none], mtm), mtm);
         }
         for desk in desks {
-            let popup = |label: &NSString, action: Sel| {
-                let popup = NSPopUpButton::new(mtm);
-                popup.setTag(desk.serial as isize);
-                popup.setToolTip(Some(label));
-                popup.setAccessibilityLabel(Some(label));
-                // SAFETY: `Delegate` implements the action, and lives until exit.
-                unsafe {
-                    popup.setTarget(Some(self));
-                    popup.setAction(Some(action));
-                }
-                popup
-            };
-            let name = NSTextField::labelWithString(&NSString::from_str(&desk_name(desk)), mtm);
-            let side = popup(ns_string!("Position"), sel!(sideDesk:));
-            for name in SIDES {
-                side.addItemWithTitle(&NSString::from_str(name));
+            let name = self.name_field(&desk.name(), desk.serial, sel!(renameDesk:));
+            set_width(&name, 160.0);
+            name.setAccessibilityLabel(Some(ns_string!("Name of the virtual display")));
+            let size = format!("{} × {}", desk.w, desk.h);
+            let size = secondary(&NSString::from_str(&size), mtm);
+            let follows = NSPopUpButton::new(mtm);
+            follows.setTag(desk.serial as isize);
+            follows.setToolTip(Some(ns_string!("Size")));
+            follows.setAccessibilityLabel(Some(ns_string!("Size")));
+            // SAFETY: `Delegate` implements the action, and lives until exit.
+            unsafe {
+                follows.setTarget(Some(self));
+                follows.setAction(Some(sel!(followDesk:)));
             }
-            side.selectItemAtIndex(desk.side as isize);
-            let follows = popup(ns_string!("Size"), sel!(followDesk:));
             let menu = follows.menu().expect("a popup has a menu");
             add_item(&menu, "Fixed size", None, "", None).setTag(0);
             for client in clients {
@@ -631,16 +824,14 @@ impl Delegate {
             if !follows.selectItemWithTag(desk.follows as isize) {
                 follows.selectItemWithTag(0);
             }
+            set_width(&follows, 190.0);
             let remove = self.button(ns_string!("Remove"), sel!(removeDesk:));
             remove.setTag(desk.serial as isize);
-            let line = row(&[&name, &side, &follows, &remove], mtm);
-            // The name gets all free width.
-            let horizontal = NSLayoutConstraintOrientation::Horizontal;
-            name.setContentHuggingPriority_forOrientation(1.0, horizontal);
-            ui.desks.addArrangedSubview(&line);
-            line.widthAnchor()
-                .constraintEqualToAnchor(&ui.desks.widthAnchor())
-                .setActive(true);
+            let line = row(&[&name, &size], mtm);
+            for view in [&follows as &NSView, &remove] {
+                line.addView_inGravity(view, NSStackViewGravity::Trailing);
+            }
+            add_row(&ui.desks, &line, mtm);
         }
     }
 
@@ -677,9 +868,14 @@ impl Delegate {
         };
         for (key, field) in KEYS.iter().zip(&ui.fields) {
             let value = self.value(key.name);
+            let checked = if value.is_empty() {
+                key.default
+            } else {
+                &value
+            };
             match field {
                 Field::Text(field) => field.setStringValue(&NSString::from_str(&value)),
-                Field::Check(button) => button.setState(if value == "off" {
+                Field::Switch(switch) => switch.setState(if checked == "off" {
                     NSControlStateValueOff
                 } else {
                     NSControlStateValueOn
@@ -716,8 +912,7 @@ impl Delegate {
     }
 
     fn save(&self) {
-        let ui = self.ivars().ui.get().expect("the button is in the window");
-        ui.window.makeFirstResponder(None);
+        let ui = self.ivars().ui.get().expect("the field is in the window");
         let mut changes = Values::new();
         for (i, (key, field)) in KEYS.iter().zip(&ui.fields).enumerate() {
             if i == SERVER && !self.ivars().server_shown.get() {
@@ -725,12 +920,15 @@ impl Delegate {
             }
             let (value, default) = match field {
                 Field::Text(field) => (field.stringValue().to_string(), ""),
-                Field::Check(b) if b.state() == NSControlStateValueOn => ("on".into(), "on"),
-                Field::Check(_) => ("off".into(), "on"),
+                Field::Switch(s) if s.state() == NSControlStateValueOn => {
+                    ("on".into(), key.default)
+                }
+                Field::Switch(_) => ("off".into(), key.default),
             };
             if let Err(e) = config::check(key.name, &value) {
                 ui.invalid.setStringValue(&NSString::from_str(&e));
-                return self.refresh();
+                ui.invalid.setHidden(false);
+                return self.fit_window();
             }
             let old = self.value(key.name);
             if value != if old.is_empty() { default } else { &old } {
@@ -738,7 +936,10 @@ impl Delegate {
             }
         }
         ui.invalid.setStringValue(ns_string!(""));
-        self.send(Request::Set(changes));
+        ui.invalid.setHidden(true);
+        if !changes.is_empty() {
+            self.send(Request::Set(changes));
+        }
     }
 
     /// Shows the snapshot and the permissions.
@@ -784,7 +985,7 @@ impl Delegate {
                 STOPPED,
                 NSColor::systemRedColor(),
                 "Stopped",
-                "Select Save to start the tunnel.",
+                "Check the server URL under General.",
             ),
         };
         let detail = snapshot.error.as_deref().unwrap_or(detail);
@@ -822,7 +1023,7 @@ impl Delegate {
             Some(_) if shown => "Each code works once, for 30 seconds at most.",
             Some(_) => "A copied link works once, for 10 minutes. Keep it secret.",
             None if no_server => {
-                "Enter the URL of your expose-rs server in Settings, then select Save. \
+                "Enter the URL of your expose-rs server under General. \
                  The QR code comes here."
             }
             None => "No link. The tunnel is stopped.",
@@ -845,6 +1046,7 @@ impl Delegate {
 
         let screen = "Missing: the viewer cannot see the screen";
         let control = "Missing: the viewer cannot use mouse and keyboard";
+        ui.arrangement.setNeedsDisplay(true);
         ui.screen.show(super::can_record_screen(), screen);
         ui.control.show(super::can_control(), control);
     }
@@ -872,57 +1074,53 @@ impl Delegate {
         (Permission { symbol, detail }, row)
     }
 
-    /// The text fields and check boxes, and the button that shows the server URL.
-    fn form(&self) -> (Retained<NSGridView>, Vec<Field>, Retained<NSButton>) {
+    /// The control of each setting in `KEYS`, and the button that shows the server URL.
+    fn form(&self) -> (Vec<Field>, Retained<NSButton>) {
         let mtm = self.mtm();
         let show_server = self.button(ns_string!("Show"), sel!(toggleServer:));
-        let form = NSGridView::gridViewWithNumberOfColumns_rows(2, 0, mtm);
-        form.setRowAlignment(NSGridRowAlignment::FirstBaseline);
-        form.setRowSpacing(10.0);
-        let add = |name: &NSString, view: &NSView| {
-            let label = NSTextField::labelWithString(name, mtm);
-            form.addRowWithViews(&NSArray::from_slice(&[&*label as &NSView, view]));
-        };
-        let mut fields = Vec::new();
-        let checks = row(&[], mtm);
-        for (i, key) in KEYS.iter().enumerate() {
+        let field = |(i, key): (usize, &config::Key)| {
             let name = NSString::from_str(key.label);
             if key.kind == Kind::OnOff {
-                // SAFETY: there is no target and no action.
-                let button =
-                    unsafe { NSButton::checkboxWithTitle_target_action(&name, None, None, mtm) };
-                button.setState(NSControlStateValueOn);
-                checks.addArrangedSubview(&button);
-                fields.push(Field::Check(button));
-                continue;
+                let switch = NSSwitch::new(mtm);
+                switch.setControlSize(NSControlSize::Mini);
+                switch.setState(NSControlStateValueOn);
+                switch.setAccessibilityLabel(Some(&name));
+                // SAFETY: `Delegate` implements the action, and lives until exit.
+                unsafe {
+                    switch.setTarget(Some(self));
+                    switch.setAction(Some(sel!(saveSettings:)));
+                }
+                return Field::Switch(switch);
             }
             let field = NSTextField::new(mtm);
             field.setAccessibilityLabel(Some(&name));
             field.setPlaceholderString(Some(&NSString::from_str(key.default)));
             // Long text scrolls in one line.
             field.setLineBreakMode(NSLineBreakMode::ByClipping);
-            field.cell().expect("text field").setScrollable(true);
+            let cell = field.cell().expect("text field");
+            cell.setScrollable(true);
+            cell.setSendsActionOnEndEditing(true);
+            // SAFETY: as above.
+            unsafe {
+                field.setTarget(Some(self));
+                field.setAction(Some(sel!(saveSettings:)));
+            }
             if i == SERVER {
                 field.setPlaceholderString(Some(ns_string!("wss://host/token")));
             }
-            if key.kind == Kind::Secret {
-                let row = row(&[&field, &show_server], mtm);
-                // The field fills the row, and its text does not change its width.
-                let horizontal = NSLayoutConstraintOrientation::Horizontal;
-                field.setContentHuggingPriority_forOrientation(1.0, horizontal);
-                field.setContentCompressionResistancePriority_forOrientation(1.0, horizontal);
-                set_min_width(&row, FIELD);
-                add(&name, &row);
-            } else {
-                set_min_width(&field, FIELD);
-                add(&name, &field);
-            }
-            fields.push(Field::Text(field));
-        }
-        add(ns_string!("Allow"), &checks);
-        form.columnAtIndex(0)
-            .setXPlacement(NSGridCellPlacement::Trailing);
-        (form, fields, show_server)
+            // The server URL has a button beside it.
+            let width = if i == SERVER { FIELD - 70.0 } else { FIELD };
+            set_width(
+                &field,
+                if key.name.contains("url") || i == SERVER {
+                    width
+                } else {
+                    90.0
+                },
+            );
+            Field::Text(field)
+        };
+        (KEYS.iter().enumerate().map(field).collect(), show_server)
     }
 
     fn build(&self) -> Ui {
@@ -935,10 +1133,10 @@ impl Delegate {
 
         let symbol = NSImageView::new(mtm);
         symbol.setAccessibilityElement(false);
-        set_width(&symbol, 36.0);
+        set_width(&symbol, 24.0);
         let status = NSTextField::labelWithString(ns_string!(""), mtm);
-        status.setFont(Some(&NSFont::boldSystemFontOfSize(17.0)));
-        let detail = wrapping(560.0, mtm);
+        status.setFont(Some(&NSFont::boldSystemFontOfSize(13.0)));
+        let detail = wrapping(500.0, mtm);
         let header = row(&[&symbol, &column(&[&status, &detail], 2.0, mtm)], mtm);
 
         let qr = NSImageView::new(mtm);
@@ -947,30 +1145,21 @@ impl Delegate {
         qr.heightAnchor()
             .constraintEqualToConstant(QR)
             .setActive(true);
-        let link = wrapping(QR, mtm);
-        link.setAlignment(NSTextAlignment::Center);
-        // The size stays the same for each text.
+        let link = wrapping(300.0, mtm);
         link.setMaximumNumberOfLines(3);
-        set_width(&link, QR);
-        link.heightAnchor()
-            .constraintEqualToConstant(48.0)
-            .setActive(true);
+        set_width(&link, 300.0);
         let show = self.button(ns_string!("Show"), sel!(toggleLink:));
         let copy = self.button(ns_string!("Copy"), sel!(copyLink:));
         copy.setAccessibilityLabel(Some(ns_string!("Copy the link")));
-        let check = |title: &NSString| {
-            // SAFETY: `Delegate` implements the action, and lives until exit.
-            unsafe {
-                NSButton::checkboxWithTitle_target_action(
-                    title,
-                    Some(self),
-                    Some(sel!(changeInvite:)),
-                    mtm,
-                )
-            }
+        // SAFETY: `Delegate` implements the action, and lives until exit.
+        let invite_control = unsafe {
+            NSButton::checkboxWithTitle_target_action(
+                ns_string!("Can control"),
+                Some(self),
+                Some(sel!(changeInvite:)),
+                mtm,
+            )
         };
-        let invite_control = check(ns_string!("Can control"));
-        let invite_multiple = check(ns_string!("Keep other viewers connected"));
         let invite_life = NSPopUpButton::new(mtm);
         for (_, title, _) in LIVES {
             invite_life.addItemWithTitle(&NSString::from_str(title));
@@ -980,123 +1169,136 @@ impl Delegate {
             invite_life.setTarget(Some(self));
             invite_life.setAction(Some(sel!(changeInvite:)));
         }
-        let rights = column(&[&invite_control, &invite_multiple, &invite_life], 6.0, mtm);
-        let access = column(
-            &[&qr, &link, &row(&[&show, &copy], mtm), &rights],
-            12.0,
+        let rights = column(
+            &[
+                &invite_control,
+                &invite_life,
+                &link,
+                &row(&[&show, &copy], mtm),
+            ],
+            10.0,
             mtm,
         );
-        access.setAlignment(NSLayoutAttribute::CenterX);
-        let access = card(&access, mtm);
+        let invite = row(&[&qr, &rights], mtm);
+        invite.setSpacing(16.0);
+        invite.setAlignment(NSLayoutAttribute::CenterY);
+        // A row does not get the height of its highest view.
+        invite
+            .heightAnchor()
+            .constraintGreaterThanOrEqualToConstant(QR + 2.0 * ROW)
+            .setActive(true);
+        let access = column(&[], 0.0, mtm);
+        add_row(&access, &invite, mtm);
+
+        let (fields, show_server) = self.form();
+        let control_of = |i: usize| -> Retained<NSView> {
+            match &fields[i] {
+                Field::Text(field) => field.clone().into_super().into_super(),
+                Field::Switch(switch) => switch.clone().into_super().into_super(),
+            }
+        };
+        let settings = |keys: std::ops::Range<usize>| {
+            let group = column(&[], 0.0, mtm);
+            for i in keys {
+                let label = NSTextField::labelWithString(&NSString::from_str(KEYS[i].label), mtm);
+                let line = row(&[&label], mtm);
+                line.addView_inGravity(&control_of(i), NSStackViewGravity::Trailing);
+                if i == SERVER {
+                    line.addView_inGravity(&show_server, NSStackViewGravity::Trailing);
+                }
+                add_row(&group, &line, mtm);
+            }
+            group
+        };
+        let server = settings(0..2);
+        let limits = settings(2..4);
+        let allow = settings(4..KEYS.len());
+        let invalid = wrapping(500.0, mtm);
+        invalid.setTextColor(Some(&NSColor::systemRedColor()));
+        invalid.setHidden(true);
 
         let (screen, screen_row) =
             self.permission_row("Screen Recording", sel!(openScreenSettings:));
         let (control, control_row) =
             self.permission_row("Accessibility", sel!(openControlSettings:));
-        let permissions = column(&[&screen_row, &control_row], 12.0, mtm);
-
-        let (form, fields, show_server) = self.form();
-        let save = self.button(ns_string!("Save"), sel!(saveSettings:));
-        save.setKeyEquivalent(ns_string!("\r"));
-        let invalid = wrapping(FIELD, mtm);
-        invalid.setTextColor(Some(&NSColor::systemRedColor()));
-        let footer = row(&[&invalid], mtm);
-        footer.addView_inGravity(&save, NSStackViewGravity::Trailing);
-        let settings = column(&[&form, &footer], 16.0, mtm);
-
-        let clients = column(&[], 10.0, mtm);
-        let list = column(&[&header, &clients], 12.0, mtm);
-        let clients_card = card(&list, mtm);
-
-        let desks = column(&[], 10.0, mtm);
-        let add = self.button(ns_string!("Add"), sel!(addDesk:));
-        add.setAccessibilityLabel(Some(ns_string!("Add a virtual display")));
-        let desk_list = column(&[&desks, &add], 12.0, mtm);
-        let desks_card = card(&desk_list, mtm);
-
-        let left = column(&[&title(ns_string!("New client")), &access], 8.0, mtm);
-        let settings_card = card(&settings, mtm);
-        let permissions_card = card(&permissions, mtm);
-        let right = column(
-            &[
-                &title(ns_string!("Settings")),
-                &settings_card,
-                &title(ns_string!("Permissions")),
-                &permissions_card,
-            ],
-            8.0,
-            mtm,
-        );
-        right.setCustomSpacing_afterView(20.0, &settings_card);
-        let columns = row(&[&left, &right], mtm);
-        columns.setSpacing(20.0);
-        columns.setAlignment(NSLayoutAttribute::Top);
-        // The right column gets all free width.
-        let horizontal = NSLayoutConstraintOrientation::Horizontal;
-        left.setHuggingPriority_forOrientation(751.0, horizontal);
-        right.setHuggingPriority_forOrientation(1.0, horizontal);
-        // Without this, the settings card gets as high as the left column.
-        let vertical = NSLayoutConstraintOrientation::Vertical;
-        for view in [&*form as &NSView, &footer] {
-            view.setContentHuggingPriority_forOrientation(999.0, vertical);
+        let permissions = column(&[], 0.0, mtm);
+        for line in [&screen_row, &control_row] {
+            add_row(&permissions, line, mtm);
         }
-        settings.setHuggingPriority_forOrientation(999.0, vertical);
-        permissions.setHuggingPriority_forOrientation(999.0, vertical);
-        right.setHuggingPriority_forOrientation(999.0, vertical);
 
-        let content = column(
-            &[
-                &columns,
-                &title(ns_string!("Clients")),
-                &clients_card,
-                &title(ns_string!("Virtual displays")),
-                &desks_card,
-            ],
-            8.0,
-            mtm,
-        );
-        content.setCustomSpacing_afterView(20.0, &columns);
-        content.setCustomSpacing_afterView(20.0, &clients_card);
+        let clients = column(&[], 0.0, mtm);
+        let arrangement = Arrangement::new(mtm, self.ivars().calls.clone());
+        arrangement
+            .heightAnchor()
+            .constraintEqualToConstant(ARRANGEMENT)
+            .setActive(true);
+        arrangement.setToolTip(Some(ns_string!("Drag a display to move it")));
+        let map = column(&[&arrangement], 0.0, mtm);
+        let desks = column(&[], 0.0, mtm);
+        let add = self.button(ns_string!("Add Display"), sel!(addDesk:));
+        add.setAccessibilityLabel(Some(ns_string!("Add a virtual display")));
+
+        let [access, clients_card, map_card, desks_card] =
+            [&access, &clients, &map, &desks].map(|content| card(content, mtm));
+        let [server, limits, allow, permissions] =
+            [&server, &limits, &allow, &permissions].map(|content| card(content, mtm));
+        let page = |views: &[&NSView]| {
+            let page = column(views, 8.0, mtm);
+            for view in views {
+                if view.isKindOfClass(NSBox::class()) {
+                    view.widthAnchor()
+                        .constraintEqualToAnchor(&page.widthAnchor())
+                        .setActive(true);
+                }
+            }
+            page.setHidden(true);
+            page
+        };
+        let clients_title = title(ns_string!("Clients with access"));
+        let desks_title = title(ns_string!("Virtual displays"));
+        let permissions_title = title(ns_string!("Permissions"));
+        let pages = [
+            page(&[&access, &clients_title, &clients_card]),
+            page(&[&map_card, &desks_title, &desks_card, &add]),
+            page(&[
+                &server,
+                &limits,
+                &allow,
+                &invalid,
+                &permissions_title,
+                &permissions,
+            ]),
+        ];
+        pages[0].setCustomSpacing_afterView(16.0, &access);
+        pages[1].setCustomSpacing_afterView(16.0, &map_card);
+        pages[0].setHidden(false);
+        arrangement
+            .widthAnchor()
+            .constraintEqualToAnchor_constant(&map.widthAnchor(), -2.0 * ROW)
+            .setActive(true);
+        map.setEdgeInsets(insets(ROW));
+
+        let content = column(&[&header, &pages[0], &pages[1], &pages[2]], 12.0, mtm);
         content.setEdgeInsets(insets(20.0));
-        for (view, column, inset) in [
-            (&columns as &NSView, &content as &NSView, 40.0),
-            (&clients_card, &content, 40.0),
-            (&list, &clients_card, 0.0),
-            (&header, &list, 32.0),
-            (&clients, &list, 32.0),
-            (&desks_card, &content, 40.0),
-            (&desk_list, &desks_card, 0.0),
-            (&desks, &desk_list, 32.0),
-            (&access, &left, 0.0),
-            (&settings_card, &right, 0.0),
-            (&permissions_card, &right, 0.0),
-            (&screen_row, &permissions, 32.0),
-            (&control_row, &permissions, 32.0),
-            (&form, &settings, 32.0),
-            (&footer, &settings, 32.0),
-        ] {
+        set_width(&content, WIDTH);
+        for view in [&header, &pages[0], &pages[1], &pages[2]] {
             view.widthAnchor()
-                .constraintEqualToAnchor_constant(&column.widthAnchor(), -inset)
+                .constraintEqualToAnchor_constant(&content.widthAnchor(), -40.0)
                 .setActive(true);
         }
 
-        // The window can have each size. The content fills its width, and scrolls if it is high.
-        let size = content.fittingSize();
-        let screen_height =
-            NSScreen::mainScreen(mtm).map_or(800.0, |s| s.visibleFrame().size.height);
-        let shown = NSSize::new(size.width, size.height.min(screen_height - 40.0));
+        // The content scrolls if the screen is not high enough.
+        let shown = NSSize::new(WIDTH, content.fittingSize().height);
         let scroll = NSScrollView::new(mtm);
         scroll.setHasVerticalScroller(true);
         scroll.setDrawsBackground(false);
         scroll.setDocumentView(Some(&content));
         content.setTranslatesAutoresizingMaskIntoConstraints(false);
         let visible = scroll.contentView();
-        for (edge, of) in [
-            (content.leadingAnchor(), visible.leadingAnchor()),
-            (content.trailingAnchor(), visible.trailingAnchor()),
-        ] {
-            edge.constraintEqualToAnchor(&of).setActive(true);
-        }
+        content
+            .leadingAnchor()
+            .constraintEqualToAnchor(&visible.leadingAnchor())
+            .setActive(true);
         content
             .topAnchor()
             .constraintEqualToAnchor(&visible.topAnchor())
@@ -1109,18 +1311,22 @@ impl Delegate {
                 NSRect::new(NSPoint::ZERO, shown),
                 NSWindowStyleMask::Titled
                     | NSWindowStyleMask::Closable
-                    | NSWindowStyleMask::Miniaturizable
-                    | NSWindowStyleMask::Resizable,
+                    | NSWindowStyleMask::Miniaturizable,
                 NSBackingStoreType::Buffered,
                 true,
             )
         };
         // SAFETY: `Retained` owns the window.
         unsafe { window.setReleasedWhenClosed(false) };
-        window.setTitle(ns_string!("expose-desk Settings"));
+        window.setTitle(&NSString::from_str(TABS[0]));
+        let toolbar = NSToolbar::initWithIdentifier(NSToolbar::alloc(mtm), ns_string!("settings"));
+        toolbar.setDelegate(Some(ProtocolObject::from_ref(self)));
+        toolbar.setDisplayMode(NSToolbarDisplayMode::IconAndLabel);
+        toolbar.setSelectedItemIdentifier(Some(&NSString::from_str(TABS[0])));
+        window.setToolbar(Some(&toolbar));
+        window.setToolbarStyle(NSWindowToolbarStyle::Preference);
         window.setContentView(Some(&scroll));
         window.setContentSize(shown);
-        window.setContentMinSize(NSSize::new(size.width, 300.0));
         window.setDelegate(Some(ProtocolObject::from_ref(self)));
         window.setAutorecalculatesKeyViewLoop(true);
         if let Field::Text(server) = &fields[SERVER] {
@@ -1148,8 +1354,11 @@ impl Delegate {
             link,
             show,
             copy,
+            toolbar,
+            content,
+            pages,
+            arrangement,
             invite_control,
-            invite_multiple,
             invite_life,
             clients,
             desks,
@@ -1177,13 +1386,39 @@ fn column(views: &[&NSView], spacing: f64, mtm: MainThreadMarker) -> Retained<NS
     column
 }
 
-/// A rounded area behind a group of views.
+/// The space at the sides of a row in a card.
+const ROW: f64 = 12.0;
+
+/// Adds a row to the content of a card, with a line between two rows.
+fn add_row(group: &NSStackView, line: &NSStackView, mtm: MainThreadMarker) {
+    let full = |view: &NSView, inset: f64| {
+        group.addArrangedSubview(view);
+        view.widthAnchor()
+            .constraintEqualToAnchor_constant(&group.widthAnchor(), -inset)
+            .setActive(true);
+    };
+    if !group.arrangedSubviews().is_empty() {
+        let separator = NSBox::new(mtm);
+        separator.setBoxType(NSBoxType::Separator);
+        full(&separator, 2.0 * ROW);
+        group.setAlignment(NSLayoutAttribute::CenterX);
+    }
+    line.setEdgeInsets(NSEdgeInsets {
+        top: 8.0,
+        left: ROW,
+        bottom: 8.0,
+        right: ROW,
+    });
+    full(line, 0.0);
+}
+
+/// A rounded area behind a group of rows, as in System Settings.
 fn card(content: &NSStackView, mtm: MainThreadMarker) -> Retained<NSBox> {
-    content.setEdgeInsets(insets(16.0));
     let card = NSBox::new(mtm);
     card.setBoxType(NSBoxType::Custom);
     card.setTitlePosition(NSTitlePosition::NoTitle);
-    card.setCornerRadius(10.0);
+    card.setContentViewMargins(NSSize::ZERO);
+    card.setCornerRadius(8.0);
     card.setBorderColor(&NSColor::separatorColor());
     card.setFillColor(&NSColor::quaternarySystemFillColor());
     content.setTranslatesAutoresizingMaskIntoConstraints(false);
@@ -1211,6 +1446,10 @@ fn card(content: &NSStackView, mtm: MainThreadMarker) -> Retained<NSBox> {
     card
 }
 
+fn tab_identifiers() -> Retained<NSArray<NSString>> {
+    NSArray::from_retained_slice(&TABS.map(NSString::from_str))
+}
+
 fn insets(all: f64) -> NSEdgeInsets {
     NSEdgeInsets {
         top: all,
@@ -1223,12 +1462,6 @@ fn insets(all: f64) -> NSEdgeInsets {
 fn set_width(view: &NSView, width: f64) {
     view.widthAnchor()
         .constraintEqualToConstant(width)
-        .setActive(true);
-}
-
-fn set_min_width(view: &NSView, width: f64) {
-    view.widthAnchor()
-        .constraintGreaterThanOrEqualToConstant(width)
         .setActive(true);
 }
 

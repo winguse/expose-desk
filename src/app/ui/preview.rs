@@ -69,15 +69,9 @@ pub fn render(dir: &Path) {
         delegate.update(Snapshot {
             status,
             desks: if viewer {
-                vec![Desk {
-                    serial: 1,
-                    w: 1180,
-                    h: 776,
-                    fps: 60,
-                    hidpi: true,
-                    side: 0,
-                    follows: 0,
-                }]
+                let mut desk = Desk::new((1180, 776, 60), true);
+                desk.serial = 1;
+                vec![desk]
             } else {
                 Vec::new()
             },
@@ -119,36 +113,49 @@ pub fn render(dir: &Path) {
                 .show(false, "Missing: the viewer cannot see the screen");
             check_editor(ui);
         }
-        for (mode, appearance) in unsafe {
-            // SAFETY: these are AppKit constants.
-            [
-                ("light", NSAppearanceNameAqua),
-                ("dark", NSAppearanceNameDarkAqua),
-            ]
-        } {
-            ui.window
-                .setAppearance(NSAppearance::appearanceNamed(appearance).as_deref());
-            ui.window.layoutIfNeeded();
-            // The frame of the window also draws the title bar and the background.
-            // SAFETY: the content view of a window has a superview.
-            let frame = unsafe { ui.window.contentView().and_then(|v| v.superview()) }
-                .expect("window frame");
-            let bitmap = frame
-                .bitmapImageRepForCachingDisplayInRect(frame.bounds())
-                .expect("bitmap");
-            frame.cacheDisplayInRect_toBitmapImageRep(frame.bounds(), &bitmap);
-            // SAFETY: there are no properties.
-            let png = unsafe {
-                bitmap.representationUsingType_properties(
-                    NSBitmapImageFileType::PNG,
-                    &NSDictionary::new(),
-                )
+        let tabs: &[usize] = match name {
+            "viewer" => &[0, 1, 2],
+            "setup" | "error" => &[SETTINGS_TAB],
+            _ => &[0],
+        };
+        for &tab in tabs {
+            delegate.select_tab(tab);
+            let suffix = if name == "viewer" {
+                format!("-{}", TABS[tab].to_lowercase())
+            } else {
+                String::new()
             };
-            std::fs::write(
-                dir.join(format!("{name}-{mode}.png")),
-                png.expect("PNG").to_vec(),
-            )
-            .expect("write");
+            for (mode, appearance) in unsafe {
+                // SAFETY: these are AppKit constants.
+                [
+                    ("light", NSAppearanceNameAqua),
+                    ("dark", NSAppearanceNameDarkAqua),
+                ]
+            } {
+                ui.window
+                    .setAppearance(NSAppearance::appearanceNamed(appearance).as_deref());
+                ui.window.layoutIfNeeded();
+                // The frame of the window also draws the title bar and the background.
+                // SAFETY: the content view of a window has a superview.
+                let frame = unsafe { ui.window.contentView().and_then(|v| v.superview()) }
+                    .expect("window frame");
+                let bitmap = frame
+                    .bitmapImageRepForCachingDisplayInRect(frame.bounds())
+                    .expect("bitmap");
+                frame.cacheDisplayInRect_toBitmapImageRep(frame.bounds(), &bitmap);
+                // SAFETY: there are no properties.
+                let png = unsafe {
+                    bitmap.representationUsingType_properties(
+                        NSBitmapImageFileType::PNG,
+                        &NSDictionary::new(),
+                    )
+                };
+                std::fs::write(
+                    dir.join(format!("{name}{suffix}-{mode}.png")),
+                    png.expect("PNG").to_vec(),
+                )
+                .expect("write");
+            }
         }
     }
 }

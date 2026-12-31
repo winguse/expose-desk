@@ -137,15 +137,15 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
 #top .panel { top: 100%; right: 6px; }
 #bottom .panel { bottom: 100%; right: 6px; }
 #shade { display: none; position: absolute; inset: 0; z-index: 1; }
-#app:has(details[open], #window-menu:not([hidden])) #shade { display: block; }
-#window-menu { z-index: 3; margin: 0; padding: 6px; gap: 2px; width: 260px; }
-#window-menu button {
+#app:has(details[open], #window-menu:not([hidden]), #display-menu:not([hidden])) #shade { display: block; }
+#window-menu, #display-menu { z-index: 3; margin: 0; padding: 6px; gap: 2px; width: 260px; }
+#window-menu button, #display-menu button {
   display: flex; align-items: center; gap: 10px; min-height: 40px; min-width: 0; border: 0; background: none; text-align: left; white-space: normal;
 }
-#window-menu svg { flex: none; }
+#window-menu svg, #display-menu svg { flex: none; }
 #window-menu kbd { margin-left: auto; font: inherit; opacity: .6; }
 #move-list { display: contents; }
-@media (hover: hover) { #window-menu button:hover { background: #8883; } }
+@media (hover: hover) { #window-menu button:hover, #display-menu button:hover { background: #8883; } }
 @media (max-height: 500px) and (orientation: landscape) { #window-menu { grid-template-columns: 1fr 1fr; width: 420px; } }
 #handle { display: none; }
 

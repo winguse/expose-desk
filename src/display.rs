@@ -69,6 +69,10 @@ pub fn list() -> Vec<Display> {
         .into_iter()
         .filter_map(|id| {
             let (w, h) = pixel_size(id)?;
+            let desk = virtuals()
+                .iter()
+                .find(|v| v.id == id)
+                .and_then(|v| v.desk.as_ref().map(Desk::name));
             Some(Display {
                 id,
                 w,
@@ -77,10 +81,12 @@ pub fn list() -> Vec<Display> {
                 is_virtual: id == fit || virtuals().iter().any(|v| v.id == id),
                 fit: id == fit,
                 // The name of the display that it replaces.
-                name: name(if id == fit {
-                    FIT_SOURCE.load(Relaxed)
-                } else {
-                    id
+                name: desk.unwrap_or_else(|| {
+                    name(if id == fit {
+                        FIT_SOURCE.load(Relaxed)
+                    } else {
+                        id
+                    })
                 }),
             })
         })
@@ -348,6 +354,25 @@ pub fn arrange(list: &[(u32, i32, i32)]) -> Result<(), String> {
     })
 }
 
+/// The top left corner from that of the main display, and the size, in points.
+pub fn bounds(id: u32) -> (f64, f64, f64, f64) {
+    let CGRect { origin, size } = CGDisplayBounds(id);
+    (origin.x, origin.y, size.width, size.height)
+}
+
+/// Moves a display other than the main one, as System Settings does. Returns where macOS put it.
+pub fn place(id: u32, x: i32, y: i32) -> Result<(i32, i32), String> {
+    if CGDisplayIsMain(id) || !active().contains(&id) {
+        return Err("This display cannot move".into());
+    }
+    // Not at the same time as `apply_fit`.
+    let _fit = FIT.lock().unwrap();
+    // SAFETY: `configure` gives a valid configuration.
+    configure(|config| unsafe { CGConfigureDisplayOrigin(config, id, x, y) })?;
+    let origin = CGDisplayBounds(id).origin;
+    Ok((origin.x as i32, origin.y as i32))
+}
+
 /// Makes the displays that stay as `desks` says. Returns the ones that macOS did not make.
 /// `desks` is read after the call before this one ended.
 pub fn sync(desks: impl Fn() -> Vec<Desk>) -> Vec<(u32, String)> {
@@ -368,8 +393,8 @@ pub fn sync(desks: impl Fn() -> Vec<Desk>) -> Vec<(u32, String)> {
         let old = all.iter_mut().find(|v| v.serial == desk.serial);
         let (id, moved) = match old {
             Some(v) => {
-                let moved = v.desk.is_some_and(|d| d.side != desk.side);
-                v.desk = Some(desk);
+                let old = v.desk.replace(desk.clone());
+                let moved = old.is_some_and(|d| (d.side, d.at) != (desk.side, desk.at));
                 (v.id, moved)
             }
             None => match create(
@@ -381,7 +406,7 @@ pub fn sync(desks: impl Fn() -> Vec<Desk>) -> Vec<(u32, String)> {
                 Ok(id) => {
                     all.iter_mut()
                         .filter(|v| v.id == id)
-                        .for_each(|v| v.desk = Some(desk));
+                        .for_each(|v| v.desk = Some(desk.clone()));
                     (id, true)
                 }
                 Err(text) => {
@@ -394,12 +419,12 @@ pub fn sync(desks: impl Fn() -> Vec<Desk>) -> Vec<(u32, String)> {
         if moved {
             wait(1000, || CGDisplayIsActive(id));
             let main = CGDisplayBounds(CGMainDisplayID()).size;
-            let (x, y) = match desk.side {
+            let (x, y) = desk.at.unwrap_or(match desk.side {
                 1 => (-i32::from(desk.w), 0),
                 2 => (0, -i32::from(desk.h)),
                 3 => (0, main.height as i32),
                 _ => (main.width as i32, 0),
-            };
+            });
             if let Err(text) = arrange(&[(id, x, y)]) {
                 eprintln!("The display {} did not move: {text}", desk.serial);
             }

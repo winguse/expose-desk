@@ -199,7 +199,7 @@
       </span>
       <button id="next-app" type="button" aria-label="Next app"><svg><use href="#i-next-app"/></svg></button>
       <button type="button" data-combo="ControlLeft ArrowDown" aria-label="Windows of the app"><svg><use href="#i-app-windows"/></svg></button>
-      <button id="next-display" type="button" aria-label="Next display" title="Next display" hidden><svg><use href="#i-display"/></svg></button>
+      <button id="next-display" type="button" aria-label="Next display" title="Next display. Long press: all displays" hidden><svg><use href="#i-display"/></svg></button>
       <button id="pip" type="button" aria-label="Picture in picture" title="Picture in picture" aria-pressed="false"><svg><use href="#i-pip"/></svg></button>
       <button id="fullscreen" type="button" aria-label="Full screen" title="Full screen"><svg><use href="#i-fullscreen"/></svg></button>
       <button id="disconnect" type="button" aria-label="Disconnect" title="Disconnect"><svg><use href="#i-disconnect"/></svg></button>
@@ -223,6 +223,7 @@
       </div>
     </details>
   </nav>
+  <div id="display-menu" class="panel" role="group" aria-label="Display" hidden></div>
   <div id="window-menu" class="panel" role="group" aria-label="Window" hidden>
     <div id="move-list"></div>
     <button type="button" data-half="1"><svg><use href="#i-half-left"/></svg> Split left</button>
