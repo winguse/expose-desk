@@ -321,8 +321,8 @@ fn create(
     hidpi: bool,
 ) -> Result<u32, String> {
     let classes = Classes::find()?;
-    let scale = 1 + u32::from(hidpi);
-    let max = (u32::from(w) * scale, u32::from(h) * scale);
+    // Large, so that `sync` can give it any size later.
+    let max = (FIT_MAX_PIXELS, FIT_MAX_PIXELS);
     let (descriptor, settings) = classes.prepare(serial, max, w, h, fps, hidpi);
     let (display, id) = classes.create(&descriptor)?;
     apply(&display, &settings)?;
@@ -379,13 +379,10 @@ pub fn sync(desks: impl Fn() -> Vec<Desk>) -> Vec<(u32, String)> {
     static SYNC: Mutex<()> = Mutex::new(());
     let _sync = SYNC.lock().unwrap();
     let desks = desks();
-    let shape = |d: &Desk| (d.w, d.h, d.hidpi);
     virtuals().retain(|v| {
-        v.desk.as_ref().is_none_or(|old| {
-            desks
-                .iter()
-                .any(|d| d.serial == old.serial && shape(d) == shape(old))
-        })
+        v.desk
+            .as_ref()
+            .is_none_or(|old| desks.iter().any(|d| d.serial == old.serial))
     });
     let mut failed = Vec::new();
     for desk in desks {
@@ -394,6 +391,14 @@ pub fn sync(desks: impl Fn() -> Vec<Desk>) -> Vec<(u32, String)> {
         let (id, moved) = match old {
             Some(v) => {
                 let old = v.desk.replace(desk.clone());
+                let shape = |d: &Desk| (d.w, d.h, d.hidpi);
+                // A new display in its place would take the mode of the others away from this process.
+                if old.as_ref().is_some_and(|d| shape(d) != shape(&desk)) {
+                    if let Err(text) = resize(v, &desk) {
+                        failed.push((desk.serial, text));
+                        continue;
+                    }
+                }
                 let moved = old.is_some_and(|d| (d.side, d.at) != (desk.side, desk.at));
                 (v.id, moved)
             }
@@ -431,6 +436,14 @@ pub fn sync(desks: impl Fn() -> Vec<Desk>) -> Vec<(u32, String)> {
         }
     }
     failed
+}
+
+/// Gives an existing display a new size.
+fn resize(v: &Virtual, desk: &Desk) -> Result<(), String> {
+    let max = (FIT_MAX_PIXELS, FIT_MAX_PIXELS);
+    let (_, settings) =
+        Classes::find()?.prepare(desk.serial, max, desk.w, desk.h, desk.fps, desk.hidpi);
+    apply(&v._display, &settings)
 }
 
 /// The display id of the display that stays with this serial number.
