@@ -116,7 +116,7 @@ pub fn render(dir: &Path) {
         let tabs: &[usize] = match name {
             "viewer" => &[0, 1, 2],
             "setup" | "error" => &[SETTINGS_TAB],
-            _ => &[0],
+            _ => &[1], // Clients, with the QR code
         };
         for &tab in tabs {
             delegate.select_tab(tab);

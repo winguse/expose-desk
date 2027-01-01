@@ -51,7 +51,7 @@ Exit codes: 0 success, 1 failure, 2 wrong usage.
 | `files` | `on` | |
 | `clipboard` | `on` | |
 | `multiple` | `off` | A new viewer joins and the others stay connected. With `off`, it replaces them. |
-| `hotkey` | `none` | A key that works in all apps and does **Disconnect All and Pause**, such as `ctrl+option+cmd+x`: a letter or digit with `ctrl`, `option` or `cmd` (and `shift` if wanted), or `f1` to `f12`. The key is the position on a US keyboard. Only the menu or the CLI resumes. It needs no permission. A change does not restart the session. It does not work while curtain mode blocks the keyboard of the Mac: hold Esc then. |
+| `hotkey` | `ctrl+option+cmd+x` | In the window, click the button and press the keys. ⌫ removes the key (`none`), and Esc cancels. A key that works in all apps and does **Disconnect All and Pause**, such as `ctrl+option+cmd+x`: a letter or digit with `ctrl`, `option` or `cmd` (and `shift` if wanted), or `f1` to `f12`. The key is the position on a US keyboard. Only the menu or the CLI resumes. It needs no permission. A change does not restart the session. It does not work while curtain mode blocks the keyboard of the Mac: hold Esc then. |
 
 An empty value selects the default. Order: option, environment, saved value, default.
 A saved change also replaces the option for that key, and restarts the session.
@@ -59,7 +59,7 @@ A saved change also replaces the option for that key, and restarts the session.
 
 ## Window
 
-As other settings windows of macOS: a toolbar with three tabs, **Clients**, **Displays** and **General**, and the title is the name of the tab. The user can change its size: the content stays at the top and follows the width, and it scrolls if the window is not high enough. A change of the tab gives the window the height of the tab. All text is available to VoiceOver. At the top of each tab is the state (number of viewers, online, paused, or the problem). Without a server, the window opens the **General** tab.
+As other settings windows of macOS: a toolbar with three tabs, **General**, **Clients** and **Displays**, and the title is the name of the tab. The user can change its size: the content stays at the top and follows the width, and it scrolls if the window is not high enough. A change of the tab gives the window the height of the tab. All text is available to VoiceOver. At the top of each tab is the state (number of viewers, online, paused, or the problem). Without a server, the window opens the **General** tab.
 
 There is no **Save** button: a switch applies at once, a text field when the user presses Return or leaves it.
 
@@ -100,7 +100,7 @@ The item is one icon, the shape of the app icon. Its look shows the state. The t
 | Online, no viewer | normal |
 | Viewer connected | the pointer flashes |
 
-The menu has the state, **Disconnect All and Pause** (**Resume** while paused), **Settings…** and **Quit**. While paused, the icon is as for Stopped. Closing the window does not stop the app.
+The menu has the state, **Disconnect All and Pause** (**Resume** while paused), **Preferences…** and **Quit**. While not paused, the item shows the hot key. While paused, the icon is as for Stopped. Closing the window does not stop the app.
 Closing the window does not stop the app.
 
 ## Icon

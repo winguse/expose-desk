@@ -30,6 +30,7 @@ use objc2_foundation::{
 };
 use qrcodegen::{QrCode, QrCodeEcc};
 use std::cell::{Cell, OnceCell, RefCell};
+use std::ptr::null_mut;
 use std::ptr::NonNull;
 use std::thread::JoinHandle;
 use tokio::sync::mpsc::UnboundedSender;
@@ -37,9 +38,9 @@ use tokio::sync::oneshot;
 
 /// The smallest width of the window.
 const WIDTH: f64 = 600.0;
-const TABS: [&str; 3] = ["Clients", "Displays", "General"];
-const ICONS: [&str; 3] = ["person.2", "display.2", "gearshape"];
-const SETTINGS_TAB: usize = 2;
+const TABS: [&str; 3] = ["General", "Clients", "Displays"];
+const ICONS: [&str; 3] = ["gearshape", "person.2", "display.2"];
+const SETTINGS_TAB: usize = 0;
 /// Height of the picture of the displays.
 const ARRANGEMENT: f64 = 180.0;
 /// Width of the text fields.
@@ -89,6 +90,8 @@ struct Ui {
 enum Field {
     Text(Retained<NSTextField>),
     Switch(Retained<NSSwitch>),
+    /// Records the hot key.
+    Key(Retained<NSButton>),
 }
 
 /// A client, the time when its access ends, and the button that sets it.
@@ -125,6 +128,8 @@ struct Ivars {
     flash: RefCell<Option<Retained<NSTimer>>>,
     editor: OnceCell<Retained<Editor>>,
     hotkey: OnceCell<hotkey::HotKey>,
+    /// The monitor of the keys, while the user records the hot key.
+    recording: RefCell<Option<Retained<AnyObject>>>,
     snapshot: RefCell<Snapshot>,
     /// Makes new QR codes while the window shows them.
     codes: RefCell<Option<Retained<NSTimer>>>,
@@ -236,8 +241,14 @@ define_class!(
             self.refresh();
         }
 
+        #[unsafe(method(windowDidResignKey:))]
+        fn did_resign_key(&self, _: &NSNotification) {
+            self.stop_recording();
+        }
+
         #[unsafe(method(windowWillClose:))]
         fn will_close(&self, _: &NSNotification) {
+            self.stop_recording();
             // A field that the user edits now saves its text.
             if let Some(ui) = self.ivars().ui.get() {
                 ui.window.makeFirstResponder(None);
@@ -427,6 +438,11 @@ define_class!(
             self.save();
         }
 
+        #[unsafe(method(recordHotkey:))]
+        fn record_hotkey_action(&self, _: Option<&AnyObject>) {
+            self.record_hotkey();
+        }
+
         #[unsafe(method(openScreenSettings:))]
         fn screen_settings_action(&self, _: Option<&AnyObject>) {
             // Adds the app to the list in System Settings.
@@ -527,6 +543,7 @@ impl Delegate {
             flash: RefCell::new(None),
             editor: OnceCell::new(),
             hotkey: OnceCell::new(),
+            recording: RefCell::new(None),
             snapshot: RefCell::default(),
             codes: RefCell::new(None),
             ends: RefCell::default(),
@@ -590,16 +607,116 @@ impl Delegate {
         }
     }
 
+    /// The hot key that the user set, or the default.
+    fn hotkey(&self) -> String {
+        let value = self.value("hotkey");
+        if value.is_empty() {
+            let key = config::find("hotkey").expect("a setting");
+            return key.default.into();
+        }
+        value
+    }
+
     /// Registers the key that disconnects all and pauses.
     fn set_hotkey(&self) {
+        // `preview` has no engine, and must not take a key of the system.
+        if self.ivars().network.borrow().is_none() {
+            return;
+        }
         let hotkey = self
             .ivars()
             .hotkey
             .get_or_init(|| hotkey::HotKey::new(self.ivars().calls.clone()));
-        let wanted = config::parse_hotkey(&self.value("hotkey"));
+        let wanted = config::parse_hotkey(&self.hotkey());
         if let (Err(text), Some(ui)) = (hotkey.set(wanted), self.ivars().ui.get()) {
             ui.invalid.setStringValue(&NSString::from_str(&text));
             ui.invalid.setHidden(false);
+        }
+    }
+
+    /// The next key press becomes the hot key.
+    fn record_hotkey(&self) {
+        if self.ivars().recording.borrow().is_some() {
+            return self.stop_recording();
+        }
+        // Or the old key would pause while the user types it.
+        if let Some(hotkey) = self.ivars().hotkey.get() {
+            let _ = hotkey.set(None);
+        }
+        let pressed = RcBlock::new(|event: NonNull<NSEvent>| {
+            // SAFETY: the event is valid during the call.
+            let event = unsafe { event.as_ref() };
+            DELEGATE.with(|d| d.get().map(|d| d.recorded(event)));
+            // Nothing else gets the key.
+            null_mut::<NSEvent>()
+        });
+        // SAFETY: the block returns null, and it runs on the main thread.
+        let monitor = unsafe {
+            NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &pressed)
+        };
+        self.ivars().recording.replace(monitor);
+        self.show_hotkey();
+    }
+
+    fn recorded(&self, event: &NSEvent) {
+        const ESCAPE: u16 = 53;
+        const DELETE: u16 = 51;
+        let flags = event.modifierFlags();
+        let held = [
+            NSEventModifierFlags::Control,
+            NSEventModifierFlags::Option,
+            NSEventModifierFlags::Shift,
+            NSEventModifierFlags::Command,
+        ];
+        let mut text = String::new();
+        for (flag, (name, _)) in held.into_iter().zip(config::HOTKEY_MODIFIERS) {
+            if flags.contains(flag) {
+                text = text + name + "+";
+            }
+        }
+        let value = match event.keyCode() {
+            ESCAPE if text.is_empty() => None,
+            DELETE if text.is_empty() => Some("none".into()),
+            code => {
+                let name = config::key_name(code.into()).unwrap_or_default();
+                let text = text + &name;
+                // Wait for a key that can be a hot key.
+                if config::parse_hotkey(&text).is_none() {
+                    return;
+                }
+                Some(text)
+            }
+        };
+        if let Some(value) = value {
+            self.send(Request::Set(Values::from([("hotkey", value)])));
+        }
+        self.stop_recording();
+    }
+
+    fn stop_recording(&self) {
+        let Some(monitor) = self.ivars().recording.take() else {
+            return;
+        };
+        // SAFETY: `monitor` is from `addLocalMonitor…`, and is removed once.
+        unsafe { NSEvent::removeMonitor(&monitor) };
+        self.set_hotkey();
+        self.show_hotkey();
+    }
+
+    /// The title of the button that records.
+    fn show_hotkey(&self) {
+        let Some(ui) = self.ivars().ui.get() else {
+            return;
+        };
+        let title = if self.ivars().recording.borrow().is_some() {
+            "Type keys (⌫ none, Esc cancel)".into()
+        } else {
+            hotkey::symbols(&self.hotkey()).unwrap_or_else(|| "Record Hot Key".into())
+        };
+        for field in &ui.fields {
+            if let Field::Key(button) = field {
+                button.setTitle(&NSString::from_str(&title));
+            }
         }
     }
 
@@ -619,6 +736,7 @@ impl Delegate {
     }
 
     fn select_tab(&self, tab: usize) {
+        self.stop_recording();
         let Some(ui) = self.ivars().ui.get() else {
             return;
         };
@@ -915,9 +1033,11 @@ impl Delegate {
                 } else {
                     NSControlStateValueOn
                 }),
+                Field::Key(_) => {}
             }
         }
         self.show_server(false);
+        self.show_hotkey();
     }
 
     /// Shows the full URL in an editable field, or the masked URL. An empty field is always editable.
@@ -959,6 +1079,8 @@ impl Delegate {
                     ("on".into(), key.default)
                 }
                 Field::Switch(_) => ("off".into(), key.default),
+                // It saves when it records.
+                Field::Key(_) => continue,
             };
             if let Err(e) = config::check(key.name, &value) {
                 ui.invalid.setStringValue(&NSString::from_str(&e));
@@ -1036,6 +1158,13 @@ impl Delegate {
         } else {
             ns_string!("Disconnect All and Pause")
         });
+        // The menu shows the hot key. The key does not resume.
+        let key = (!paused).then(|| self.hotkey());
+        let (key, modifiers) = key
+            .and_then(|k| hotkey::menu_key(&k))
+            .unwrap_or_else(|| (String::new(), NSEventModifierFlags::empty()));
+        ui.menu_pause.setKeyEquivalent(&NSString::from_str(&key));
+        ui.menu_pause.setKeyEquivalentModifierMask(modifiers);
         if let Some(button) = self.ivars().item.get().and_then(|i| i.button(self.mtm())) {
             button.setAppearsDisabled(!viewer && tunnel != Some(TunnelState::Online));
             let mut flash = self.ivars().flash.borrow_mut();
@@ -1127,6 +1256,11 @@ impl Delegate {
                 }
                 return Field::Switch(switch);
             }
+            if key.name == "hotkey" {
+                let button = self.button(ns_string!("Record Hot Key"), sel!(recordHotkey:));
+                button.setAccessibilityLabel(Some(&name));
+                return Field::Key(button);
+            }
             let field = NSTextField::new(mtm);
             field.setAccessibilityLabel(Some(&name));
             field.setPlaceholderString(Some(&NSString::from_str(key.default)));
@@ -1146,7 +1280,7 @@ impl Delegate {
             if key.name.ends_with("url") || i == SERVER {
                 stretch(&field, FIELD - 70.0);
             } else {
-                set_width(&field, if key.name == "hotkey" { 160.0 } else { 90.0 });
+                set_width(&field, 90.0);
             }
             Field::Text(field)
         };
@@ -1224,6 +1358,7 @@ impl Delegate {
             match &fields[i] {
                 Field::Text(field) => field.clone().into_super().into_super(),
                 Field::Switch(switch) => switch.clone().into_super().into_super(),
+                Field::Key(button) => button.clone().into_super().into_super(),
             }
         };
         let settings = |keys: std::ops::Range<usize>| {
@@ -1296,8 +1431,6 @@ impl Delegate {
         let desks_title = title(ns_string!("Virtual displays"));
         let permissions_title = title(ns_string!("Permissions"));
         let pages = [
-            page(&[&access, &clients_title, &clients_card]),
-            page(&[&map_card, &desks_title, &desks_card, &add]),
             page(&[
                 &server,
                 &limits,
@@ -1306,9 +1439,11 @@ impl Delegate {
                 &permissions_title,
                 &permissions,
             ]),
+            page(&[&access, &clients_title, &clients_card]),
+            page(&[&map_card, &desks_title, &desks_card, &add]),
         ];
-        pages[0].setCustomSpacing_afterView(16.0, &access);
-        pages[1].setCustomSpacing_afterView(16.0, &map_card);
+        pages[1].setCustomSpacing_afterView(16.0, &access);
+        pages[2].setCustomSpacing_afterView(16.0, &map_card);
         pages[0].setHidden(false);
         arrangement
             .widthAnchor()
@@ -1388,7 +1523,7 @@ impl Delegate {
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         let action = |title, action| add_item(&menu, title, Some(action), "", Some(self));
         let menu_pause = action("Disconnect All and Pause", sel!(togglePause:));
-        action("Settings…", sel!(openWindow:));
+        action("Preferences…", sel!(openWindow:));
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         add_item(&menu, "Quit", Some(sel!(terminate:)), "", None);
 

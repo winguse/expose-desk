@@ -52,7 +52,12 @@ pub const KEYS: [Key; 9] = [
         "off",
         Kind::OnOff,
     ),
-    key("hotkey", "Disconnect hot key", "none", Kind::Text),
+    key(
+        "hotkey",
+        "Disconnect hot key",
+        "ctrl+option+cmd+x",
+        Kind::Text,
+    ),
 ];
 
 /// Validated settings by key name. An empty value selects the default.
@@ -95,26 +100,40 @@ pub fn check(name: &str, value: &str) -> Result<(), String> {
     Err(format!("{} {rule}", key.name))
 }
 
+const LETTERS: [u32; 26] = [
+    0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16, 6,
+];
+const DIGITS: [u32; 10] = [29, 18, 19, 20, 21, 23, 22, 26, 28, 25];
+const FUNCTION: [u32; 12] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111];
+/// The modifiers of a hot key, as Carbon has them.
+pub const HOTKEY_MODIFIERS: [(&str, u32); 4] = [
+    ("ctrl", 0x1000),
+    ("option", 0x800),
+    ("shift", 0x200),
+    ("cmd", 0x100),
+];
+
+/// The name of a virtual key code in a hot key: `x`, `8` or `f8`.
+pub fn key_name(code: u32) -> Option<String> {
+    let find = |codes: &[u32]| codes.iter().position(|&c| c == code);
+    if let Some(i) = find(&LETTERS) {
+        return Some(char::from(b'a' + i as u8).to_string());
+    }
+    if let Some(i) = find(&DIGITS) {
+        return Some(i.to_string());
+    }
+    find(&FUNCTION).map(|i| format!("f{}", i + 1))
+}
+
 /// The modifiers as Carbon has them, and the virtual key code (the position on a US keyboard).
 pub fn parse_hotkey(text: &str) -> Option<(u32, u32)> {
-    const LETTERS: [u32; 26] = [
-        0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16,
-        6,
-    ];
-    const DIGITS: [u32; 10] = [29, 18, 19, 20, 21, 23, 22, 26, 28, 25];
-    const FUNCTION: [u32; 12] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111];
     let text = text.to_ascii_lowercase();
     let mut parts: Vec<&str> = text.split('+').map(str::trim).collect();
     let name = parts.pop()?;
     let mut modifiers = 0;
     for part in parts {
-        modifiers |= match part {
-            "cmd" => 0x100,
-            "shift" => 0x200,
-            "option" | "alt" => 0x800,
-            "ctrl" => 0x1000,
-            _ => return None,
-        };
+        let part = if part == "alt" { "option" } else { part };
+        modifiers |= HOTKEY_MODIFIERS.iter().find(|m| m.0 == part)?.1;
     }
     let function = name.strip_prefix('f').and_then(|n| n.parse::<usize>().ok());
     if let Some(n) = function {
@@ -398,6 +417,10 @@ mod tests {
             "x", "shift+x", "cmd", "cmd+", "f13", "f0", "super+a", "cmd+ab",
         ] {
             assert_eq!(parse_hotkey(bad), None, "{bad}");
+        }
+        for name in ["a", "z", "0", "9", "f1", "f12"] {
+            let code = parse_hotkey(&format!("cmd+{name}")).unwrap().1;
+            assert_eq!(key_name(code).as_deref(), Some(name));
         }
     }
 
