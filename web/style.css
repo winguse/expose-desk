@@ -299,6 +299,7 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
 }
 @media (pointer: coarse) and (max-width: 899px) and (not ((max-height: 500px) and (orientation: landscape))) {
   #app.full:not(.view) { display: grid; grid-template: auto minmax(0, 1fr) auto auto / minmax(0, 1fr); }
+  #app.full:not(.view) :is(#top, #bottom, #keys.open) { grid-column: 1; } /* or they get a column beside the picture */
   #app.full:not(.view) #top { grid-row: 1; }
   #app.full:not(.view) #stage { grid-area: 1 / 1 / 4 / 2; }
   #app.full:not(.view) #bottom { grid-row: 3; }
