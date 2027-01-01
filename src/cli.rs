@@ -34,7 +34,7 @@ Usage: expose-desk <command>
   config set <key> <value>  Change a setting. An empty value selects the default.
                             For server, - reads from standard input.
 
-Keys: server, public-url, fps, max-kbps, audio, files, clipboard
+Keys: server, public-url, fps, max-kbps, audio, files, clipboard, multiple, hotkey
 Environment for start: EXPOSE_DESK_SERVER
 ";
 

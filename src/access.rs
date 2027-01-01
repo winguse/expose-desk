@@ -278,7 +278,10 @@ impl State {
             life,
         });
         if self.codes.len() > MAX_CODES {
-            self.codes.remove(0);
+            // A client cannot push out the codes of the Mac with its own.
+            let own = |c: &Code| matches!(c.target, Target::Grant(_));
+            let i = self.codes.iter().position(own).unwrap_or(0);
+            self.codes.remove(i);
         }
     }
 }

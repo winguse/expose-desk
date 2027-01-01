@@ -51,6 +51,7 @@ Exit codes: 0 success, 1 failure, 2 wrong usage.
 | `files` | `on` | |
 | `clipboard` | `on` | |
 | `multiple` | `off` | A new viewer joins and the others stay connected. With `off`, it replaces them. |
+| `hotkey` | `none` | A key that works in all apps and does **Disconnect All and Pause**, such as `ctrl+option+cmd+x`: a letter or digit with `ctrl`, `option` or `cmd` (and `shift` if wanted), or `f1` to `f12`. The key is the position on a US keyboard. Only the menu or the CLI resumes. It needs no permission. A change does not restart the session. It does not work while curtain mode blocks the keyboard of the Mac: hold Esc then. |
 
 An empty value selects the default. Order: option, environment, saved value, default.
 A saved change also replaces the option for that key, and restarts the session.

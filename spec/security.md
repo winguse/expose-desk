@@ -22,7 +22,7 @@ There is no password. The Mac makes all secrets: 128 random bits, base64url.
 - The window and the CLI list the clients. The user can rename or revoke one, or change its right to control. This applies to a connected client in 1 second. A client that gets the right also gets the control.
 - Only one viewer controls the Mac at a time: the last one with the right that connected or took the control. The Mac ignores changes from the others. See "View mode" in [protocol.md](protocol.md).
 - A viewer in view mode cannot make or select a display. The Mac does that: by default, a copy of the main display, so a view only client sees what is on it. A controller can add, remove and resize virtual displays. A virtual display stays when no viewer is connected, and windows or the pointer can be on it.
-- **Disconnect All and Pause** stops the tunnel, so nobody can connect.
+- **Disconnect All and Pause** stops the tunnel, so nobody can connect. It also ends the direct connections. A hot key can do the same (setting `hotkey`). A controller can press it too, and then only the user of the Mac can resume.
 - The viewer reads the fragment, removes it from the address bar with `history.replaceState`, and keeps the secret in `sessionStorage`. For a grant with a time limit or until revoked, it is also in `localStorage`, without encryption. A failed login clears it.
 - A viewer can add a one-time code (AddCode, valid for 30 seconds). It gives the same grant, so no more rights. Picture in picture in a home screen app on iOS uses it for `x-safari-https://<host>/?pip=<display>#<code>`.
 - Without a saved secret, the page shows **Scan QR code**. It reads the QR code itself, sends no picture, and accepts only a link with its own origin.

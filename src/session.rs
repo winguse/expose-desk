@@ -152,6 +152,22 @@ fn give_control(viewers: &[Connected], key: Option<u64>) {
     }
 }
 
+/// A viewer asks for the control, or gives it away. Without the right, it changes nothing.
+fn take_control(viewers: &[Connected], key: u64, on: bool) {
+    let Some(role) = viewers
+        .iter()
+        .find(|v| v.key == key)
+        .map(|v| *v.role.borrow())
+    else {
+        return;
+    };
+    if on && role.may_control {
+        give_control(viewers, Some(key));
+    } else if !on && role.controls {
+        give_control(viewers, None);
+    }
+}
+
 /// Applies the changes that the user of the Mac made. Returns the viewers to disconnect.
 fn apply_access(viewers: &[Connected], access: &Access) -> Vec<(u64, u16)> {
     let mut revoked = Vec::new();
@@ -215,11 +231,7 @@ async fn serve(
             Some(()) = closing.next() => {}
             Some(done) = sessions.next() => ended = Some(done),
             Some((key, on)) = take.recv() => {
-                if on {
-                    give_control(&viewers, Some(key));
-                } else if viewers.iter().any(|v| v.key == key && v.role.borrow().controls) {
-                    give_control(&viewers, None);
-                }
+                take_control(&viewers, key, on);
             }
             _ = check.tick() => end_with = apply_access(&viewers, access),
             Some(Command::DisconnectViewer) = commands.recv() => {
@@ -638,6 +650,8 @@ struct Desktop<'a> {
     mute: Option<Mute>,
     input: Option<Input>,
     files: Files,
+    /// The file that goes to the viewer now.
+    downloading: Option<u32>,
     /// Same channel as `files`, for results from blocking tasks.
     late: mpsc::Sender<HostMsg>,
     /// The viewer used FitDisplay, VirtualDisplayAdd or FillWindows.
@@ -686,6 +700,7 @@ impl Desktop<'_> {
             mute: None,
             input: None,
             files: Files::new(files.clone()),
+            downloading: None,
             late: files,
             changed_displays: false,
             left: false,
@@ -715,6 +730,10 @@ impl Desktop<'_> {
             self.wanted.mode.store(0, Relaxed);
             self.extras.clear();
             self.share_kbps();
+            let uploads = self.files.stop();
+            for id in uploads.into_iter().chain(self.downloading.take()) {
+                self.send(HostMsg::Common(Common::FileCancel { id }));
+            }
         }
     }
 
@@ -737,12 +756,19 @@ impl Desktop<'_> {
         }
     }
 
+    /// What view mode shows now: the main display until the selected one is there. Never a
+    /// display that the viewer selects. `None` for a controller.
+    fn view_target(&mut self) -> Option<u32> {
+        let main = |d: &Desktop| d.displays.iter().find(|d| d.main).map_or(0, |d| d.id);
+        (!self.controls).then(|| self.assigned().unwrap_or_else(|| main(self)))
+    }
+
     /// Changes the stream after the Mac selected a different display, or made one again.
     fn follow_shows(&mut self) {
         let target = if self.controls {
             self.desk.and_then(self.display_of)
         } else {
-            self.assigned()
+            self.view_target()
         };
         let Some(target) = target else {
             return;
@@ -984,6 +1010,19 @@ impl Desktop<'_> {
 
     /// The viewer answers the ping when it has the chunk. This limits the file data in flight.
     fn file_message(&mut self, message: HostMsg) {
+        match &message {
+            // It waited while the viewer lost the control.
+            HostMsg::Common(
+                Common::FileBegin { .. } | Common::FileChunk { .. } | Common::FileEnd { .. },
+            ) if !self.controls => return,
+            HostMsg::Common(Common::FileBegin { id, .. }) => self.downloading = Some(*id),
+            HostMsg::Common(Common::FileEnd { id } | Common::FileCancel { id })
+                if self.downloading == Some(*id) =>
+            {
+                self.downloading = None
+            }
+            _ => {}
+        }
         let chunk = match &message {
             HostMsg::Common(Common::FileChunk { data, .. }) => Some(data.len()),
             _ => None,
@@ -1180,7 +1219,7 @@ impl Desktop<'_> {
 
     fn start_stream(&mut self, mut request: StreamRequest) {
         self.request = Some(request.clone());
-        if let Some(display) = self.assigned() {
+        if let Some(display) = self.view_target() {
             request.display = display;
         }
         // Stop the old stream first, and drop what it made.
@@ -1570,8 +1609,12 @@ mod tests {
         desktop.grant = grant.id;
         desktop.displays = vec![display(1), display(2)];
         assert_eq!(desktop.assigned(), None, "the viewer selects");
+        assert_eq!(desktop.view_target(), None);
         desktop.controls = false;
         assert_eq!(desktop.assigned(), Some(2));
+        access.set_shows(grant.id, Shows::New(0));
+        assert_eq!(desktop.view_target(), Some(1), "not the viewer's choice");
+        access.set_shows(grant.id, Shows::Display(2));
         // A display that is gone.
         access.set_shows(grant.id, Shows::Display(9));
         assert_eq!(desktop.assigned(), Some(1));
@@ -1648,6 +1691,49 @@ mod tests {
         assert!(controls().eq([false, true, false]));
         give_control(&viewers, Some(3));
         assert!(controls().eq([false, false, false]));
+    }
+
+    #[test]
+    fn a_viewer_without_the_right_cannot_take_the_control_away() {
+        let viewer = |key, may_control| Connected {
+            key,
+            grant: 0,
+            end: None,
+            role: watch::channel(super::Role {
+                may_control,
+                controls: false,
+            })
+            .0,
+        };
+        let viewers = [viewer(1, true), viewer(2, false)];
+        let controls = || viewers.iter().map(|v| v.role.borrow().controls);
+        take_control(&viewers, 1, true);
+        take_control(&viewers, 2, true);
+        take_control(&viewers, 2, false);
+        assert!(controls().eq([true, false]));
+        take_control(&viewers, 1, false);
+        assert!(controls().eq([false, false]));
+    }
+
+    #[test]
+    fn a_lost_control_ends_the_download() {
+        let settings = settings();
+        let mut desktop = Desktop::new(&settings, mpsc::channel(1).0, Vec::new);
+        let begin = Common::FileBegin {
+            id: 9,
+            size: 1,
+            name: "a".into(),
+        };
+        desktop.file_message(HostMsg::Common(begin));
+        assert!(desktop.out.pop().is_some());
+        desktop.set_controls(false);
+        let cancel = HostMsg::Common(Common::FileCancel { id: 9 });
+        assert_eq!(desktop.out.pop(), Some(cancel));
+        desktop.file_message(HostMsg::Common(Common::FileChunk {
+            id: 9,
+            data: vec![0],
+        }));
+        assert_eq!(desktop.out.pop(), None);
     }
 
     #[test]

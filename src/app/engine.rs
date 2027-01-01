@@ -276,7 +276,9 @@ impl Engine {
         if self.paused {
             return Ok(());
         }
-        let values = self.values().unwrap_or_default();
+        let mut values = self.values().unwrap_or_default();
+        // Only the window uses it, so a change does not restart the session.
+        values.remove("hotkey");
         if self.running.as_ref().is_some_and(|r| r.values == values) {
             return Ok(());
         }

@@ -85,6 +85,13 @@ impl Files {
         }
     }
 
+    /// Ends all transfers. Returns the ids of those from the viewer.
+    pub fn stop(&mut self) -> Vec<u32> {
+        // The thread ends when its replies stop.
+        self.sending = None;
+        self.receiving.drain().map(|(id, _)| id).collect()
+    }
+
     /// Sends the files that are on the Mac clipboard.
     pub fn send_copied(&mut self) {
         self.send(|| autoreleasepool(|_| copied_files(&crate::clipboard::general())));

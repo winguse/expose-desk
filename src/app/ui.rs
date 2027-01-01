@@ -1,6 +1,7 @@
 //! Menu bar item and window. See "Window" in `spec/app.md`.
 
 mod arrangement;
+mod hotkey;
 pub mod preview;
 
 use super::engine::Snapshot;
@@ -123,6 +124,7 @@ struct Ivars {
     /// Flashes the menu bar icon while a viewer is connected.
     flash: RefCell<Option<Retained<NSTimer>>>,
     editor: OnceCell<Retained<Editor>>,
+    hotkey: OnceCell<hotkey::HotKey>,
     snapshot: RefCell<Snapshot>,
     /// Makes new QR codes while the window shows them.
     codes: RefCell<Option<Retained<NSTimer>>>,
@@ -524,6 +526,7 @@ impl Delegate {
             item: OnceCell::new(),
             flash: RefCell::new(None),
             editor: OnceCell::new(),
+            hotkey: OnceCell::new(),
             snapshot: RefCell::default(),
             codes: RefCell::new(None),
             ends: RefCell::default(),
@@ -557,6 +560,7 @@ impl Delegate {
         // Keep text that the user types now, if only the status changed.
         if old.values != self.ivars().snapshot.borrow().values {
             self.fill_fields();
+            self.set_hotkey();
         }
         // Without a server, the user must enter it first.
         let loaded = old.values.is_none() && self.ivars().snapshot.borrow().values.is_some();
@@ -583,6 +587,19 @@ impl Delegate {
             self.show_code(false);
         } else {
             self.refresh();
+        }
+    }
+
+    /// Registers the key that disconnects all and pauses.
+    fn set_hotkey(&self) {
+        let hotkey = self
+            .ivars()
+            .hotkey
+            .get_or_init(|| hotkey::HotKey::new(self.ivars().calls.clone()));
+        let wanted = config::parse_hotkey(&self.value("hotkey"));
+        if let (Err(text), Some(ui)) = (hotkey.set(wanted), self.ivars().ui.get()) {
+            ui.invalid.setStringValue(&NSString::from_str(&text));
+            ui.invalid.setHidden(false);
         }
     }
 
@@ -1129,7 +1146,7 @@ impl Delegate {
             if key.name.ends_with("url") || i == SERVER {
                 stretch(&field, FIELD - 70.0);
             } else {
-                set_width(&field, 90.0);
+                set_width(&field, if key.name == "hotkey" { 160.0 } else { 90.0 });
             }
             Field::Text(field)
         };

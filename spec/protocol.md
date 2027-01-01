@@ -68,7 +68,7 @@ Plaintext = `type u8` + body.
 | `0x5A` | PlaceWindow | `window u32`, `display u32` (0 = keep its display), `half u8` (0 = move only, 1 = left, 2 = right, 3 = top, 4 = bottom). The host answers as for ActivateWindow. |
 | `0x5B` | EndWindow | `window u32`, `end u8` (1 = close, 2 = hide the app, 3 = quit the app). For 1 and 3, the host answers as for ActivateWindow. |
 | `0x58` | ArrangeDisplays | for each display: `id u32`, `x i32`, `y i32` |
-| `0x65` | SetControl | `on u8`. 1 takes the control, 0 goes to view mode. Ignored without the right to control. |
+| `0x65` | SetControl | `on u8`. 1 takes the control, 0 goes to view mode. Ignored without the right to control: it also does not take the control from others. |
 | `0x66` | ScreenSize | `w u16`, `h u16`, `fps u8`: the screen of the viewer in points. The Mac uses it if it makes a display for this viewer. Sent after each login, and in view mode after a change of the screen, the zoom or the frame rate. |
 | `0x62` | RtcOffer | `stun_len u8`, `stun`, then the SDP offer. `stun` has the STUN servers for the Mac as `host:port`, with a space between them. The Mac uses the first one that answers. A TURN server can be in the list, because it also answers STUN. If it is empty, the Mac asks no server. |
 | `0x52` | FitDisplay | `display u32`, `w u16`, `h u16`, `fps u8`, `all u8`. `w` = 0 removes it. |
@@ -139,9 +139,9 @@ Plaintext = `type u8` + body.
 
 ## View mode
 
-A viewer without the control is in view mode. The host accepts from it only StreamRequest, FrameAck, KeyframeRequest, ScreenSize, AddCode, SetControl, RtcOffer, Direct, Ping and Pong. It ignores all others, and answers FileBegin with FileCancel. It sends no clipboard text to it, and does not mute the Mac for it.
+A viewer without the control is in view mode. The host accepts from it only StreamRequest, FrameAck, KeyframeRequest, ScreenSize, AddCode, SetControl, RtcOffer, Direct, Ping and Pong. It ignores all others, and answers FileBegin with FileCancel. It sends no clipboard text to it, and does not mute the Mac for it. A viewer that loses the control gets FileCancel for its transfers.
 
-In view mode the host selects the display, and ignores `display` in StreamRequest, also for a viewer with the right to control. The user of the Mac selects for each client: a new virtual display (right, left, above or below the main display), a virtual display that exists, or a copy of a Mac display. Several viewers can show the same one. The default is a copy of the main display. The host makes a new display only if the user of the Mac selected it. A change applies in 0.5 s. macOS does not show a small virtual display well, so the host scales a smaller size up, with the same shape, to at least 800 × 600 points. A new display stays until the user of the Mac or a controller removes it. It is HiDPI, and follows the screen of one client: each ScreenSize of that client changes its size. The user of the Mac can select the client, or a size that stays. If a client needs a new display, the host first uses the one that already follows it, or one whose client is gone.
+In view mode the host selects the display, and ignores `display` in StreamRequest, also for a viewer with the right to control. While the selected display is not there, it shows the main display. The user of the Mac selects for each client: a new virtual display (right, left, above or below the main display), a virtual display that exists, or a copy of a Mac display. Several viewers can show the same one. The default is a copy of the main display. The host makes a new display only if the user of the Mac selected it. A change applies in 0.5 s. macOS does not show a small virtual display well, so the host scales a smaller size up, with the same shape, to at least 800 × 600 points. A new display stays until the user of the Mac or a controller removes it. It is HiDPI, and follows the screen of one client: each ScreenSize of that client changes its size. The user of the Mac can select the client, or a size that stays. If a client needs a new display, the host first uses the one that already follows it, or one whose client is gone.
 
 ## Direct connection
 

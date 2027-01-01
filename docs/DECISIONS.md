@@ -98,6 +98,7 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 92 | The user of the Mac can change when the access of a client ends | Owner request. *(technical)* "Until revoked" stays as a third choice. |
 | 93 | The window has three tabs, can change its size, and a picture of the displays to drag | Owner request |
 | 94 | The window looks as other settings windows of macOS, and has no Save button. The user can rename a virtual display. | Owner request. *(technical)* A change of a setting restarts the session, as before. |
+| 95 | A configurable hot key does "Disconnect All and Pause". It is off by default. Only the menu or the CLI resumes. | Owner request. *(technical)* Carbon `RegisterEventHotKey` needs no permission. Off by default, so that the app takes no key that the user did not choose. |
 
 ## Known risks
 

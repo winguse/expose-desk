@@ -38,7 +38,7 @@ const fn key(name: &'static str, label: &'static str, default: &'static str, kin
     }
 }
 
-pub const KEYS: [Key; 8] = [
+pub const KEYS: [Key; 9] = [
     key("server", "Server URL", "not set", Kind::Secret),
     key("public-url", "Public URL", "from server", Kind::Text),
     key("fps", "Maximum fps", "60", Kind::Text),
@@ -52,6 +52,7 @@ pub const KEYS: [Key; 8] = [
         "off",
         Kind::OnOff,
     ),
+    key("hotkey", "Disconnect hot key", "none", Kind::Text),
 ];
 
 /// Validated settings by key name. An empty value selects the default.
@@ -75,6 +76,7 @@ pub fn check(name: &str, value: &str) -> Result<(), String> {
             "public-url" => public_origin(value).is_some(),
             "fps" => value.parse().is_ok_and(|v: u8| (1..=120).contains(&v)),
             "max-kbps" => value.parse().is_ok_and(|v: u32| v > 0),
+            "hotkey" => value == "none" || parse_hotkey(value).is_some(),
             _ => value == "on" || value == "off",
         };
     if valid {
@@ -85,9 +87,49 @@ pub fn check(name: &str, value: &str) -> Result<(), String> {
         "public-url" => "must be https://host",
         "fps" => "must be a number from 1 to 120",
         "max-kbps" => "must be a number above 0",
+        "hotkey" => {
+            "must be as ctrl+option+cmd+x: a letter, digit or F1 to F12, and ctrl, option or cmd"
+        }
         _ => "must be on or off",
     };
     Err(format!("{} {rule}", key.name))
+}
+
+/// The modifiers as Carbon has them, and the virtual key code (the position on a US keyboard).
+pub fn parse_hotkey(text: &str) -> Option<(u32, u32)> {
+    const LETTERS: [u32; 26] = [
+        0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16,
+        6,
+    ];
+    const DIGITS: [u32; 10] = [29, 18, 19, 20, 21, 23, 22, 26, 28, 25];
+    const FUNCTION: [u32; 12] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111];
+    let text = text.to_ascii_lowercase();
+    let mut parts: Vec<&str> = text.split('+').map(str::trim).collect();
+    let name = parts.pop()?;
+    let mut modifiers = 0;
+    for part in parts {
+        modifiers |= match part {
+            "cmd" => 0x100,
+            "shift" => 0x200,
+            "option" | "alt" => 0x800,
+            "ctrl" => 0x1000,
+            _ => return None,
+        };
+    }
+    let function = name.strip_prefix('f').and_then(|n| n.parse::<usize>().ok());
+    if let Some(n) = function {
+        return Some((modifiers, *FUNCTION.get(n.checked_sub(1)?)?));
+    }
+    // Without one of these, the key could not be typed any more.
+    if modifiers & !0x200 == 0 {
+        return None;
+    }
+    let code = match name.as_bytes() {
+        [c @ b'a'..=b'z'] => LETTERS[usize::from(c - b'a')],
+        [c @ b'0'..=b'9'] => DIGITS[usize::from(c - b'0')],
+        _ => return None,
+    };
+    Some((modifiers, code))
 }
 
 /// Parses and validates `key=value`.
@@ -346,6 +388,17 @@ mod tests {
 
     fn values(list: &[(&'static str, &str)]) -> Values {
         list.iter().map(|(k, v)| (*k, v.to_string())).collect()
+    }
+
+    #[test]
+    fn a_hot_key_needs_a_modifier() {
+        assert_eq!(parse_hotkey("Ctrl+Option+Cmd+X"), Some((0x1900, 7)));
+        assert_eq!(parse_hotkey("f12"), Some((0, 111)));
+        for bad in [
+            "x", "shift+x", "cmd", "cmd+", "f13", "f0", "super+a", "cmd+ab",
+        ] {
+            assert_eq!(parse_hotkey(bad), None, "{bad}");
+        }
     }
 
     #[test]
