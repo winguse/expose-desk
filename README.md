@@ -21,7 +21,14 @@ Control your Mac from any browser, through your own [expose-rs](https://github.c
 
 ## Install
 
-Download the zip from the GitHub releases (Apple Silicon only), and move `expose-desk.app` to Applications.
+With Homebrew (Apple Silicon only):
+
+```sh
+brew tap winguse/expose-desk https://github.com/winguse/expose-desk
+brew install --cask expose-desk
+```
+
+Or download the zip from the GitHub releases (Apple Silicon only), and move `Expose Desk.app` to Applications.
 The app has no Apple notarization, so macOS blocks the first start. Allow it in
 System Settings > Privacy & Security > Open Anyway.
 Then enter the URL of your expose-rs server in the Settings of the app, and select Save.

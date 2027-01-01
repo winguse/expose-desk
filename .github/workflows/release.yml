@@ -42,9 +42,27 @@ jobs:
           rustup update stable --no-self-update
           rustup default stable
           make bundle
-          ditto -c -k --keepParent dist/expose-desk.app expose-desk-macos-arm64.zip
+          mv dist/expose-desk.app "dist/Expose Desk.app"
+          ditto -c -k --keepParent "dist/Expose Desk.app" expose-desk-macos-arm64.zip
 
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" expose-desk-macos-arm64.zip --verify-tag --generate-notes
+
+      - name: Update Homebrew cask
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          sha256=$(shasum -a 256 expose-desk-macos-arm64.zip | awk '{print $1}')
+          git checkout -- Cargo.toml
+          git fetch origin main
+          git checkout main
+          sed -i '' "s/^  version .*/  version \"$version\"/" Casks/expose-desk.rb
+          sed -i '' "s/^  sha256 .*/  sha256 \"$sha256\"/" Casks/expose-desk.rb
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/expose-desk.rb
+          if ! git diff --cached --quiet; then
+            git commit -m "Update Homebrew cask to v$version"
+            git push origin main
+          fi
