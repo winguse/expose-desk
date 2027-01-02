@@ -1300,6 +1300,16 @@ impl Desktop<'_> {
         self.out.clear_media();
         self.gate = Arc::default();
 
+        // Screen-off trackpad/keyboard mode: controller requested no video stream.
+        if self.controls && request.fps == 0 && request.max_w == 0 && request.max_h == 0 {
+            if self.streaming == 0 {
+                if let Some(main) = self.displays.iter().find(|d| d.main) {
+                    self.streaming = main.id;
+                }
+            }
+            return;
+        }
+
         let wanted = |d: &&Display| d.id == request.display;
         let main = || self.displays.iter().find(|d| d.main);
         let Some(display) = self.displays.iter().find(wanted).or_else(main) else {

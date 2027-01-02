@@ -74,6 +74,7 @@ Plaintext = `type u8` + body.
 | `0x52` | FitDisplay | `display u32`, `w u16`, `h u16`, `fps u8`, `all u8`. `w` = 0 removes it. |
 
 - `x` and `y`: 0 to 65535 across the streamed display.
+- `StreamRequest` with `fps = 0`, `max_w = 0`, `max_h = 0` (controller only) stops video capture and streaming while keeping mouse, trackpad, scroll, keyboard, text, and clipboard input active (screen-off trackpad & keyboard mode).
 - Pen: pressure and tilt of a stylus. It applies to the next PointerMove and PointerButton messages, until the left button goes up. `pressure`: 0 to 65535. `tilt_x` and `tilt_y`: 32767 is 90 degrees, to the right and to the user.
 - Caps Lock: send the state after login, after each change, and after ReleaseAll.
 - Mac browsers do not report `keyup` for a key that is released while Command is down. The viewer sends these releases itself when Command goes up.
