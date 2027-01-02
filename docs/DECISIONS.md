@@ -105,6 +105,7 @@ Owner decisions unless marked *(technical)*. Technical decisions can change if t
 | 99 | Optional mTLS (default `off`) on LAN HTTPS modes rejects connections without a trusted client certificate at the TLS handshake layer. Per-client encrypted `.p12` certificates (or combined CA + encrypted `.p12` `.mobileconfig` profiles) are generated once from the Clients tab; client private keys are never stored. | Owner request |
 | 100 | *(technical)* `tokio-rustls` (`ring`, `tls12`) and `rcgen` (`ring`, `pem`) for local TLS, ephemeral Name-Constrained CA + leaf generation, and mTLS. Reuses `ring` (no `aws-lc-rs`). Uses macOS's built-in `/usr/bin/openssl` for PKCS#12 (`.p12`) export and certificate metadata parsing. | Small footprint; avoids pulling in another ASN.1/PKCS#12 crate. |
 | 101 | The Preferences window has four tabs: **General**, **Connection**, **Clients** and **Displays**. Replaces the tab count in decision 93. | Owner request: keeps network, viewer source, TLS and mTLS settings clear and separated from general media settings. |
+| 102 | In control mode, the viewer can turn off the video stream (**Screen off** button) to act as a wireless trackpad and keyboard while hiding conflicting display/curtain buttons. Uses `StreamRequest` with `fps = 0`, `max_w = 0`, `max_h = 0`. | Owner request: saves battery and bandwidth when controlling a Mac in front of you. |
 
 ## Known risks
 

@@ -279,7 +279,23 @@ button[aria-pressed=true], details[open] > summary { background: var(--accent); 
 #stage.drop { outline: 3px dashed var(--accent); outline-offset: -6px; }
 
 /* View mode: one row at the top, with only the buttons that change nothing on the Mac. The Mac selects the display. */
-#app.view :is(#bottom, #mode, #keyboard, #fit, #fill, #privacy, #clipboard-sync, #files-panel, #keys, #map-button, #pointer, #settings fieldset, #settings label:has(#swap), #settings label:has(#swap) + small, #settings label:has(#display)) { display: none !important; }
+#app.view :is(#bottom, #mode, #keyboard, #fit, #fill, #privacy, #screen-off, #clipboard-sync, #files-panel, #keys, #map-button, #pointer, #settings fieldset, #settings label:has(#swap), #settings label:has(#swap) + small, #settings label:has(#display)) { display: none !important; }
+
+/* Screen-off mode: turn the viewer into a wireless trackpad & keyboard with zero video traffic. */
+#app.trackpad-only :is(#privacy, #fit, #fill, #pip, #map-button, #stats, #apps, #display-row, #screen, #hdr, #small) { display: none !important; }
+#app.trackpad-only #stage {
+  background: radial-gradient(circle at 50% 45%, #1d222c, #0f1218 75%);
+  display: flex; align-items: center; justify-content: center;
+}
+#app.trackpad-only #stage::after {
+  content: 'Trackpad & Keyboard';
+  color: rgba(255, 255, 255, 0.28);
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+  user-select: none;
+}
 #app.view { display: flex; flex-direction: column; padding-bottom: env(safe-area-inset-bottom); }
 #app.view #top { flex: none; flex-direction: row; justify-content: flex-end; padding: 0 8px; overflow: visible; -webkit-mask-image: none; mask-image: none; }
 #app.view #top > * { flex: none; }

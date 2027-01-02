@@ -47,6 +47,7 @@ let audioOn = audioSupported() && localStorage.getItem(AUDIO) !== 'false';
 let fitted = false; // the user wants a Mac display with the shape of this screen
 let fitSource = 0; // the display that it replaces
 let fitAll = false; // it replaces all displays
+let screenOff = false; // trackpad & keyboard only (no video stream)
 
 const ready = () => !!current?.session?.ready;
 const isDirect = () => !!current?.direct?.on;
@@ -306,6 +307,9 @@ function stop(c, code) {
   toggleKeys(false);
   closePanels();
   $('app').classList.remove('live');
+  screenOff = false;
+  $('app').classList.remove('trackpad-only');
+  $('screen-off').setAttribute('aria-pressed', 'false');
   showPrivacy(false); // the Mac sends the state again if it is on
   $('stats').hidden = $('pop').hidden = true;
   wakeLock?.release();
@@ -552,6 +556,10 @@ function streamValues() {
   return { max_kbps, limit, fps: Number($('fps').value), codecs: hdrScreen.matches ? codecs : codecs & ~HDR };
 }
 function requestStream() {
+  if (screenOff && controls) {
+    send('StreamRequest', { display, max_w: 0, max_h: 0, fps: 0, codecs: 0, max_kbps: 0, audio: false });
+    return;
+  }
   const { limit, ...values } = streamValues();
   // The same limit for both sides, so a phone can rotate without a new stream.
   const side = limit || Math.min(65535, Math.round(Math.max(screen.width, screen.height) * devicePixelRatio));
@@ -1260,6 +1268,14 @@ $('privacy').addEventListener('click', () => {
   wantPrivacy = !privacy;
   localStorage.setItem(PRIVACY, wantPrivacy);
   send('SetPrivacy', { on: wantPrivacy });
+});
+$('screen-off').addEventListener('click', () => {
+  if (!controls) return;
+  screenOff = !screenOff;
+  $('app').classList.toggle('trackpad-only', screenOff);
+  $('screen-off').setAttribute('aria-pressed', screenOff);
+  if (screenOff) video.reset();
+  requestStream();
 });
 
 const showsFit = () => displays.some((d) => d.fit && d.id === shown);

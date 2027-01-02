@@ -8,8 +8,21 @@ Control your Mac from any browser, through your own [expose-rs](https://github.c
 - No password. You scan a QR code, or open a one-time link. You give view or control rights, and can revoke them.
 - After the login, a direct UDP connection (WebRTC) if the networks permit it. If not, the tunnel carries all traffic.
 - End-to-end encrypted. The secret is in the link, after `#`. Browsers do not send that part to the server.
+- Zero telemetry, zero analytics, zero tracking. No account required.
 - One small Rust binary: a macOS app and a CLI.
 - No viewer app. Use a browser with WebCodecs.
+
+## Special uses
+
+- **Remote trackpad & keyboard**: in control mode, click **Turn screen off** in the top bar to stop video streaming and turn your phone into a wireless trackpad and keyboard (conflicting buttons such as Curtain mode are hidden).
+- **Sidecar without Apple ID**: assign a virtual display to a view-only client to turn any phone, tablet, or other computer into a second Mac display — no shared Apple ID required.
+
+## Connection modes
+
+By default, neither the **expose-rs tunnel** nor the **local server** is enabled. Under **Connection**, choose:
+- **Expose Tunnel**: outgoing connection to your `expose-rs` server (no open ports).
+- **Local Server**: `127.0.0.1` HTTP (for reverse proxies or `ssh -L`), LAN HTTPS with an ephemeral Name-Constrained root CA (private key discarded immediately after signing), or LAN HTTPS with your own cert/key imported into Keychain. Optional **mTLS** authenticates devices at the TLS handshake layer with one-time encrypted `.p12` / `.mobileconfig` certificates.
+- **Viewer Page**: defaults to **Built-in** (self-hosted). Optionally switch to the static GitHub Pages viewer (`https://wingu.se/expose-desk/viewer/`) or a custom URL to protect against a compromised tunnel server modifying JS.
 
 ## Requirements
 

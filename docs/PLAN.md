@@ -13,6 +13,8 @@ Update the status in the same commit as the work. "Done" means that the check pa
 | M6 | HEVC, 120 fps, virtual display | Works, with H.264 fallback | Built |
 | M7 | HDR | A test picture with known brightness has the same values in the browser. | Built. The values are correct in Chrome and WebKit on a Mac. A real session and a phone: not tested |
 | M9 | Direct connection and adaptive quality | The dot flashes, and the delay is lower than through the tunnel. A failed direct connection goes back to the tunnel. | Built |
+| M10 | Local HTTP/HTTPS/mTLS, external static viewer, GitHub Pages site | Local `127.0.0.1` HTTP, LAN HTTPS with ephemeral Name-Constrained CA + discarded key, optional mTLS (`.p12` / `.mobileconfig`), `#ws=` fragment viewer, 4-tab window, CI orphan `gh-pages` | Done (live iOS trust tested; mTLS & GitHub Pages deployment pending release) |
+| M11 | Screen-off trackpad mode & Sidecar workflow | Turn video off in control mode; view-only virtual display as cross-device Sidecar without Apple ID | Built |
 | M8 | Release: signing, notarization, size and resource report | Clean install on a second Mac | Not started |
 
 ## Work split
@@ -21,7 +23,7 @@ Update the status in the same commit as the work. "Done" means that the check pa
 
 | Part | Files |
 |---|---|
-| Network | `src/tunnel.rs`, `src/direct.rs`, `src/http.rs`, `src/crypto.rs`, `src/session.rs` |
+| Network | `src/tunnel.rs`, `src/direct.rs`, `src/local.rs`, `src/http.rs`, `src/crypto.rs`, `src/session.rs` |
 | Media | `src/media/`, `src/display.rs` |
 | Input and data | `src/input.rs`, `src/clipboard.rs`, `src/files.rs`, `src/power.rs` |
 | Viewer | `web/` |
