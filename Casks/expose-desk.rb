@@ -1,6 +1,6 @@
 cask "expose-desk" do
-  version "0.1.0"
-  sha256 :no_check
+  version "0.0.1-rc"
+  sha256 "41dd3c48c6d15c41e5ee9c818b793147550a9e430cf77ca5fbb2e554a97336b8"
 
   url "https://github.com/winguse/expose-desk/releases/download/v#{version}/expose-desk-macos-arm64.zip"
   name "expose-desk"
