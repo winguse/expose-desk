@@ -42,6 +42,10 @@ pub enum Request {
     /// A change of the virtual displays.
     Desk(DeskEdit),
     Disconnect,
+    /// Restarts the running session (for example after rotating TLS or mTLS certificates).
+    Restart,
+    /// Ensures a persistent grant exists for a newly created mTLS client certificate.
+    EnsureMtls(String),
     /// Disconnects all viewers and stops the tunnel.
     Pause,
     Resume,
@@ -95,6 +99,11 @@ impl Request {
                 (format!("desk {edit}"), None)
             }
             Request::Disconnect => ("disconnect".into(), None),
+            Request::Restart => ("restart".into(), None),
+            Request::EnsureMtls(label) => (
+                format!("ensure-mtls {}", label.replace(['\r', '\n'], " ")),
+                None,
+            ),
             Request::Pause => ("pause".into(), None),
             Request::Resume => ("resume".into(), None),
             Request::Stop => ("stop".into(), None),
@@ -120,6 +129,12 @@ impl Request {
         // A name can have spaces.
         if let Some((n, text)) = name.strip_prefix("rename ").and_then(|r| r.split_once(' ')) {
             return Ok(Request::Rename(id(n)?, text.into()));
+        }
+        if let Some(label) = name.strip_prefix("ensure-mtls ") {
+            if label.is_empty() || label.chars().any(char::is_control) {
+                return Err("Invalid mTLS client label".into());
+            }
+            return Ok(Request::EnsureMtls(label.into()));
         }
         if let Some(rest) = name.strip_prefix("name-display ") {
             let (serial, text) = rest.split_once(' ').unwrap_or((rest, ""));
@@ -150,6 +165,7 @@ impl Request {
                 Request::Move(id(d)?, point(x)?, point(y)?)
             }
             ["disconnect"] => Request::Disconnect,
+            ["restart"] => Request::Restart,
             ["pause"] => Request::Pause,
             ["resume"] => Request::Resume,
             ["stop"] => Request::Stop,

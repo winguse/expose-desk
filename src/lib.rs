@@ -11,6 +11,7 @@ pub mod display;
 pub mod files;
 pub mod http;
 pub mod input;
+pub mod local;
 pub mod media;
 pub mod monitor;
 pub mod power;

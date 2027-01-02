@@ -17,7 +17,8 @@ One process, one binary, one crate. The QR code reader of the viewer is a separa
 |---|---|
 | `src/main.rs` | Select app or CLI mode |
 | `src/tunnel.rs` | expose-client protocol, reconnect, one in-memory stream per `conn_id` |
-| `src/http.rs` | Minimal HTTP/1.1: embedded static files and upgrade of `/ws` |
+| `src/http.rs` | Minimal HTTP/1.1: embedded static files and upgrade of `/ws` (with configurable viewer `Origin`) |
+| `src/local.rs` | Optional local HTTP/HTTPS/mTLS listener, ephemeral Name-Constrained CA + leaf cert generation, `.crt`/`.mobileconfig` export, per-client encrypted `.p12` cert store |
 | `src/direct.rs` | Direct connection: UDP sockets, STUN, WebRTC data channels (`str0m`) |
 | `src/crypto.rs` | Handshake, key derivation, record encryption |
 | `src/proto.rs` | Message encode and decode. No I/O. |

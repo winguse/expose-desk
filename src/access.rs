@@ -180,6 +180,8 @@ pub struct Grant {
     /// Unix time in seconds.
     pub expires: Option<u64>,
     pub shows: Shows,
+    /// Immutable SHA-256 fingerprint of the client certificate for mTLS grants.
+    pub mtls_fingerprint: Option<String>,
 }
 
 /// A client, for the window and the CLI. It has no secret.
@@ -193,6 +195,7 @@ pub struct Client {
     pub expires: Option<u64>,
     pub shows: Shows,
     pub connected: bool,
+    pub mtls_fingerprint: Option<String>,
 }
 
 enum Target {
@@ -383,12 +386,39 @@ impl Access {
                         Life::For(seconds) => Some(now() + seconds),
                         Life::Long => None,
                     },
+                    mtls_fingerprint: None,
                 };
                 state.grants.push(grant.clone());
                 grant
             }
         };
         Some((grant, code.secret))
+    }
+
+    /// Finds or creates a persistent grant bound strictly to an immutable mTLS cert SHA-256 fingerprint.
+    /// Starts in view-only mode; renaming the grant never breaks revocation or causes grant hijacking.
+    pub fn login_mtls(&self, label: &str, fingerprint: &str) -> Grant {
+        let mut state = self.state();
+        if let Some(grant) = state
+            .grants
+            .iter()
+            .find(|g| g.mtls_fingerprint.as_deref() == Some(fingerprint))
+        {
+            return grant.clone();
+        }
+        state.next_id += 1;
+        let grant = Grant {
+            id: state.next_id,
+            secret: random_secret(),
+            name: format!("mTLS: {label}"),
+            shows: Shows::default(),
+            control: false,
+            life: Life::Long,
+            expires: None,
+            mtls_fingerprint: Some(fingerprint.to_string()),
+        };
+        state.grants.push(grant.clone());
+        grant
     }
 
     pub fn get(&self, id: u32) -> Option<Grant> {
@@ -577,6 +607,7 @@ impl Access {
             expires: g.expires,
             shows: g.shows,
             connected: state.connected.contains(&g.id),
+            mtls_fingerprint: g.mtls_fingerprint.clone(),
         };
         state.grants.iter().map(client).collect()
     }
@@ -597,6 +628,11 @@ impl Access {
         });
         let names = state.desks.iter().filter(|d| !d.name.is_empty());
         let names = names.map(|d| format!("display-name\t{}\t{}\n", d.serial, d.name));
+        let mtls_lines = state.grants.iter().filter_map(|g| {
+            g.mtls_fingerprint
+                .as_ref()
+                .map(|fp| format!("mtls\t{}\t{fp}\n", g.id))
+        });
         lines
             .map(|g| {
                 format!(
@@ -613,6 +649,7 @@ impl Access {
             })
             .chain(desks)
             .chain(names)
+            .chain(mtls_lines)
             .collect()
     }
 
@@ -631,9 +668,21 @@ impl Access {
                 expires: Some(part()?.parse().ok()?).filter(|&at| at > 0),
                 shows: Shows::parse(part()?)?,
                 name: part()?.into(),
+                mtls_fingerprint: None,
             })
         };
-        let grants: Vec<Grant> = text.lines().filter_map(parse).collect();
+        let mut grants: Vec<Grant> = text.lines().filter_map(parse).collect();
+        for line in text.lines() {
+            if let Some(rest) = line.strip_prefix("mtls\t") {
+                if let Some((id_s, fp)) = rest.split_once('\t') {
+                    if let Ok(id) = id_s.parse::<u32>() {
+                        if let Some(g) = grants.iter_mut().find(|g| g.id == id) {
+                            g.mtls_fingerprint = Some(fp.to_string());
+                        }
+                    }
+                }
+            }
+        }
         let desk = |line: &str| {
             let mut parts = line.strip_prefix("display\t")?.split('\t');
             let mut number = || parts.next()?.parse::<i64>().ok();

@@ -87,6 +87,7 @@ pub fn render(dir: &Path) {
                         expires: Some(1_800_000_000),
                         shows: Shows::default(),
                         connected: i == 0,
+                        mtls_fingerprint: None,
                     })
                     .collect()
             } else {

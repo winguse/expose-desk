@@ -3,7 +3,7 @@
 use crate::proto::MAX_VIEWER_RECORD;
 use std::time::Duration;
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt, DuplexStream},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream},
     time::timeout,
 };
 use tokio_tungstenite::{
@@ -65,13 +65,26 @@ enum Reply {
     Upgrade(String),
 }
 
-/// Serves files. Returns the WebSocket if the visitor upgrades `/ws`.
+/// Serves files on a tunnel stream. Returns the WebSocket if the visitor upgrades `/ws`.
 pub async fn serve(stream: DuplexStream) -> Option<WebSocketStream<DuplexStream>> {
-    timeout(TIMEOUT, respond(stream)).await.ok()?
+    serve_io(stream, None).await
+}
+
+/// Serves files on any async stream. `allowed_origin` permits an external static viewer (for example GitHub Pages).
+pub async fn serve_io<S>(stream: S, allowed_origin: Option<&str>) -> Option<WebSocketStream<S>>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    timeout(TIMEOUT, respond(stream, allowed_origin))
+        .await
+        .ok()?
 }
 
 /// One request for each connection: a server in multi-domain mode always closes it anyway.
-async fn respond(mut stream: DuplexStream) -> Option<WebSocketStream<DuplexStream>> {
+async fn respond<S>(mut stream: S, allowed_origin: Option<&str>) -> Option<WebSocketStream<S>>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     let mut buf = Vec::new();
     let end = loop {
         if stream.read_buf(&mut buf).await.ok()? == 0 {
@@ -85,7 +98,7 @@ async fn respond(mut stream: DuplexStream) -> Option<WebSocketStream<DuplexStrea
         }
     };
 
-    let (status, kind, body) = match route(&String::from_utf8_lossy(&buf[..end])) {
+    let (status, kind, body) = match route(&String::from_utf8_lossy(&buf[..end]), allowed_origin) {
         Reply::Upgrade(accept) => {
             let head = format!(
                 "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
@@ -113,7 +126,7 @@ async fn respond(mut stream: DuplexStream) -> Option<WebSocketStream<DuplexStrea
     None
 }
 
-fn route(head: &str) -> Reply {
+fn route(head: &str, allowed_origin: Option<&str>) -> Reply {
     let mut lines = head.split("\r\n");
     let mut request = lines.next().unwrap_or("").split(' ');
     let (method, target) = (request.next(), request.next().unwrap_or(""));
@@ -135,12 +148,20 @@ fn route(head: &str) -> Reply {
             .find(|(n, _)| n.eq_ignore_ascii_case(name))
             .map(|(_, value)| value.trim())
     };
-    let origin = header("origin")
+    let origin_full = header("origin");
+    let origin_host = origin_full
         .and_then(|o| o.split_once("://"))
         .map(|(_, host)| host);
-    match (origin, header("host")) {
-        (Some(origin), Some(host)) if origin.eq_ignore_ascii_case(host) => {}
-        _ => return Reply::Error("403 Forbidden"),
+    let same_origin = matches!(
+        (origin_host, header("host")),
+        (Some(origin), Some(host)) if origin.eq_ignore_ascii_case(host)
+    );
+    let external_ok = matches!(
+        (origin_full, allowed_origin),
+        (Some(origin), Some(allowed)) if origin.trim_end_matches('/').eq_ignore_ascii_case(allowed.trim_end_matches('/'))
+    );
+    if !same_origin && !external_ok {
+        return Reply::Error("403 Forbidden");
     }
     match (
         header("upgrade"),
@@ -159,10 +180,17 @@ mod tests {
     use super::*;
 
     fn upgrade(origin: &str) -> Reply {
-        route(&format!(
-            "GET /ws HTTP/1.1\r\nHost: mac.example.com\r\n{origin}Upgrade: WebSocket\r\nConnection: Upgrade\r\n\
-             Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
-        ))
+        upgrade_with(origin, None)
+    }
+
+    fn upgrade_with(origin: &str, allowed: Option<&str>) -> Reply {
+        route(
+            &format!(
+                "GET /ws HTTP/1.1\r\nHost: mac.example.com\r\n{origin}Upgrade: WebSocket\r\nConnection: Upgrade\r\n\
+                 Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+            ),
+            allowed,
+        )
     }
 
     #[test]
@@ -171,6 +199,17 @@ mod tests {
         assert!(matches!(
             upgrade("Origin: https://mac.example.com\r\n"),
             Reply::Upgrade(accept) if accept == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+        ));
+        assert!(matches!(
+            upgrade_with("Origin: https://wingu.se\r\n", Some("https://wingu.se")),
+            Reply::Upgrade(_)
+        ));
+        assert!(matches!(
+            upgrade_with(
+                "Origin: https://evil.example.com\r\n",
+                Some("https://wingu.se")
+            ),
+            Reply::Error("403 Forbidden")
         ));
         for bad in [
             "",
@@ -185,17 +224,20 @@ mod tests {
 
     #[test]
     fn serves_only_known_paths() {
-        assert!(matches!(route("GET / HTTP/1.1\r\n\r\n"), Reply::File(..)));
         assert!(matches!(
-            route("GET /app.js?v=1 HTTP/1.1\r\n\r\n"),
+            route("GET / HTTP/1.1\r\n\r\n", None),
             Reply::File(..)
         ));
         assert!(matches!(
-            route("GET /../Cargo.toml HTTP/1.1\r\n\r\n"),
+            route("GET /app.js?v=1 HTTP/1.1\r\n\r\n", None),
+            Reply::File(..)
+        ));
+        assert!(matches!(
+            route("GET /../Cargo.toml HTTP/1.1\r\n\r\n", None),
             Reply::Error("404 Not Found")
         ));
         assert!(matches!(
-            route("POST / HTTP/1.1\r\n\r\n"),
+            route("POST / HTTP/1.1\r\n\r\n", None),
             Reply::Error("405 Method Not Allowed")
         ));
     }

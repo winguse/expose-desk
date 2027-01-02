@@ -75,6 +75,12 @@ const MAX_AUDIO_QUEUE: usize = 50;
 #[derive(Clone)]
 pub struct Settings {
     pub server_url: String,
+    /// Optional external static viewer origin (e.g. `https://wingu.se`) allowed by `/ws`.
+    pub viewer_origin: Option<String>,
+    /// Optional local listener mode (`off`, `http`, `self-signed`, `custom`).
+    pub local_mode: crate::local::Mode,
+    pub local_port: u16,
+    pub local_mtls: bool,
     pub fps: u8,
     pub max_kbps: u32,
     pub audio: bool,
@@ -123,13 +129,64 @@ pub async fn run_with(
     commands: mpsc::Receiver<Command>,
     viewer: impl AsyncFn(&mut Channel, &Settings) -> u16,
 ) {
-    let (streams_tx, streams) = mpsc::channel(16);
+    let (streams_tx, mut streams_rx) = mpsc::channel(16);
+    let (incoming_tx, incoming_rx) = mpsc::channel(16);
     let set_tunnel = |tunnel| {
         status.send_modify(|s| s.tunnel = tunnel);
     };
+    let tunnel_tx = streams_tx;
+    let forward_tx = incoming_tx.clone();
+    let tunnel_fut = async {
+        if settings.server_url.is_empty() {
+            std::future::pending::<()>().await;
+        } else {
+            let forward = async {
+                while let Some(stream) = streams_rx.recv().await {
+                    if forward_tx.send((stream, None)).await.is_err() {
+                        break;
+                    }
+                }
+            };
+            tokio::select! {
+                _ = tunnel::run(settings.server_url.clone(), tunnel_tx, set_tunnel) => {}
+                _ = forward => {}
+            }
+        }
+    };
+    let local_fut = async {
+        if settings.local_mode == crate::local::Mode::Off {
+            std::future::pending::<()>().await;
+            return;
+        }
+        let listener = match crate::local::bind(settings.local_mode, settings.local_port).await {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("expose-desk: local listener failed to bind: {e}");
+                std::future::pending::<()>().await;
+                return;
+            }
+        };
+        let acceptor = if settings.local_mode.is_https() {
+            match crate::local::build_tls_acceptor(settings.local_mode, settings.local_mtls) {
+                Ok(a) => Some(a),
+                Err(e) => {
+                    eprintln!("expose-desk: local TLS setup failed: {e}");
+                    std::future::pending::<()>().await;
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        if settings.server_url.is_empty() {
+            status.send_modify(|s| s.tunnel = TunnelState::Online);
+        }
+        crate::local::accept_loop(listener, acceptor, incoming_tx).await;
+    };
     tokio::select! {
-        _ = tunnel::run(settings.server_url.clone(), streams_tx, set_tunnel) => {}
-        _ = serve(&settings, streams, &status, commands, viewer) => {}
+        _ = tunnel_fut => {}
+        _ = local_fut => {}
+        _ = serve(&settings, incoming_rx, &status, commands, viewer) => {}
     }
 }
 
@@ -197,7 +254,7 @@ fn apply_access(viewers: &[Connected], access: &Access) -> Vec<(u64, u16)> {
 
 async fn serve(
     settings: &Settings,
-    mut streams: mpsc::Receiver<DuplexStream>,
+    mut streams: mpsc::Receiver<(DuplexStream, Option<String>)>,
     status: &watch::Sender<Status>,
     mut commands: mpsc::Receiver<Command>,
     viewer: impl AsyncFn(&mut Channel, &Settings) -> u16,
@@ -221,7 +278,9 @@ async fn serve(
         let mut next = None;
         let mut ended = None;
         tokio::select! {
-            Some(stream) = streams.recv() => visitors.push(visit(stream, settings, &limits)),
+            Some((stream, mtls_fp)) = streams.recv() => {
+                visitors.push(visit(stream, mtls_fp, settings, &limits))
+            }
             Some(login) = visitors.next() => if let Some((login, grant)) = login {
                 // The same client again always replaces its old session.
                 let old = viewers.iter().filter(|v| !settings.multiple || v.grant == grant.id);
@@ -413,12 +472,13 @@ type WsResult = Result<Message, tokio_tungstenite::tungstenite::Error>;
 /// Serves one connection. Returns it with its grant if the login worked.
 async fn visit(
     stream: DuplexStream,
+    mtls_fp: Option<String>,
     settings: &Settings,
     limits: &Limits,
 ) -> Option<(Login, Grant)> {
-    let mut ws = http::serve(stream).await?;
+    let mut ws = http::serve_io(stream, settings.viewer_origin.as_deref()).await?;
     let result = match limits.logins.try_acquire() {
-        Ok(_slot) => login(&mut ws, settings, limits).await,
+        Ok(_slot) => login(&mut ws, mtls_fp, settings, limits).await,
         Err(_) => Err(CLOSE_TRY_LATER),
     };
     match result {
@@ -439,6 +499,7 @@ async fn visit(
 
 async fn login(
     ws: &mut Ws,
+    mtls_fp: Option<String>,
     settings: &Settings,
     limits: &Limits,
 ) -> Result<(Cipher, Cipher, Grant), u16> {
@@ -453,16 +514,28 @@ async fn login(
     .await
     .unwrap_or(Err(CLOSE_PROTOCOL))?;
 
-    {
-        let mut next_proof = limits.next_proof.lock().await;
-        sleep_until(*next_proof).await;
-        *next_proof = Instant::now() + PROOF_INTERVAL;
-    }
     let th = handshake.th;
-    let (grant, secret) = settings
-        .access
-        .login(|secret| crypto::check_viewer(secret, &th, &proof))
-        .ok_or(CLOSE_PASSWORD)?;
+    // mTLS-authenticated clients already proved possession of a trusted device certificate
+    // during the TLS handshake; skip the QR/password check and bind directly to that device.
+    let (grant, secret) = if let Some(fp) = mtls_fp {
+        let cert = crate::local::load_client_certs()
+            .ok()
+            .and_then(|certs| certs.into_iter().find(|c| c.fingerprint == fp))
+            .ok_or(CLOSE_REVOKED)?;
+        let grant = settings.access.login_mtls(&cert.label, &fp);
+        // Must match web/crypto.js placeholder when no secret is present (WebCrypto rejects empty HMAC keys).
+        (grant, "mtls".to_string())
+    } else {
+        {
+            let mut next_proof = limits.next_proof.lock().await;
+            sleep_until(*next_proof).await;
+            *next_proof = Instant::now() + PROOF_INTERVAL;
+        }
+        settings
+            .access
+            .login(|secret| crypto::check_viewer(secret, &th, &proof))
+            .ok_or(CLOSE_PASSWORD)?
+    };
     let record = handshake.to_viewer.seal(crypto::host_proof(&secret, &th));
     let sent = ws.send(Message::Binary(record.into())).await;
     sent.map_err(|_| CLOSE_NORMAL)?;
@@ -1529,6 +1602,10 @@ mod tests {
     fn settings() -> Settings {
         Settings {
             server_url: String::new(),
+            viewer_origin: None,
+            local_mode: crate::local::Mode::Off,
+            local_port: 8443,
+            local_mtls: false,
             fps: 60,
             max_kbps: 4000,
             audio: false,
@@ -1926,7 +2003,7 @@ mod tests {
                 other => panic!("unexpected {other:?}"),
             }
         };
-        let (channel, ()) = tokio::join!(visit(host, &settings, &limits), silent);
+        let (channel, ()) = tokio::join!(visit(host, None, &settings, &limits), silent);
         assert!(channel.is_none());
     }
 

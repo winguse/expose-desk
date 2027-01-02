@@ -43,8 +43,13 @@ Exit codes: 0 success, 1 failure, 2 wrong usage.
 
 | Key | Default | Note |
 |---|---|---|
-| `server` | none, required | `wss://host/token` or `wss://host/token/domain`. Keychain. |
+| `expose-enabled` | `off` | Enable the expose-rs tunnel. By default, neither the tunnel nor the local server is enabled. |
+| `server` | none | `wss://host/token` or `wss://host/token/domain`. Keychain. Required when `expose-enabled` is `on`. |
 | `public-url` | from `server` | `wss://host/token` → `https://host/`; `wss://host/token/domain` → `https://domain/`. A port in `server` stays. |
+| `viewer-url` | empty (built-in) | Optional external static viewer URL, e.g. `https://wingu.se/expose-desk/viewer/`. Must be `https://` (or `http://localhost`). Empty uses the built-in self-hosted viewer. |
+| `local-mode` | `off` | Local listener: `off`, `http` (`127.0.0.1` only), `self-signed` (LAN HTTPS with ephemeral Name-Constrained root CA + `CA:FALSE` leaf cert; CA private key discarded), or `custom` (LAN HTTPS with cert/key imported into Keychain). |
+| `local-port` | `8443` | TCP port for the local listener (1–65535). |
+| `local-mtls` | `off` | Require a client certificate on LAN HTTPS modes (`self-signed` or `custom`). |
 | `fps` | 60 | Maximum, 1 to 120 |
 | `max-kbps` | 20000 | Maximum video bitrate |
 | `audio` | `on` | |
@@ -59,9 +64,22 @@ A saved change also replaces the option for that key, and restarts the session.
 
 ## Window
 
-As other settings windows of macOS: a toolbar with three tabs, **General**, **Clients** and **Displays**, and the title is the name of the tab. The user can change its size: the content stays at the top and follows the width, and it scrolls if the window is not high enough. A change of the tab gives the window the height of the tab. All text is available to VoiceOver. At the top of each tab is the state (number of viewers, online, paused, or the problem). Without a server, the window opens the **General** tab.
+As other settings windows of macOS: a toolbar with four tabs, **General**, **Connection**, **Clients** and **Displays**, and the title is the name of the tab. The user can change its size: the content stays at the top and follows the width, and it scrolls if the window is not high enough. A change of the tab gives the window the height of the tab. All text is available to VoiceOver. At the top of each tab is the state (number of viewers, online, paused, or the problem). Without any enabled connection, the window opens the **Connection** tab.
 
 There is no **Save** button: a switch applies at once, a text field when the user presses Return or leaves it.
+
+**Connection**
+
+- **Viewer Page**: dropdown to choose where the browser loads the viewer JS/HTML from:
+  - **Built-in** (default): shows the resolved same-origin address.
+  - **GitHub Pages**: shows `https://wingu.se/expose-desk/viewer/`.
+  - **Custom**: reveals an input box for a user-supplied `https://` viewer URL.
+  When using an external viewer, links pass `#ws=<url>&code=<code>` in the fragment so nothing is sent to the static host.
+- **Expose Tunnel**: **Enable** switch (default `off`), Server URL (masked with **Show** / **Hide**), and **Public URL** dropdown (**From server** with derived URL preview, or **Custom** input box).
+- **Local Server**: mode dropdown (**Off** default, **Localhost HTTP (127.0.0.1)**, **LAN HTTPS (Self-signed)**, **LAN HTTPS (Custom cert)**), resolved listen URL preview, **Port**, and **Require Client Certificate (mTLS)** toggle (LAN HTTPS modes only).
+  - In **Self-signed** mode: shows SAN (`<hostname>.local` + LAN IP), SHA-256 fingerprint, **Export .crt**, **Export .mobileconfig**, and **Regenerate**.
+  - In **Custom cert** mode: fields/buttons to import `cert.pem` and `key.pem` into Keychain.
+  - **Require Client Certificate (mTLS)**: toggle available in LAN HTTPS modes.
 
 **Clients**
 

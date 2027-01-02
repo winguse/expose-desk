@@ -65,15 +65,32 @@ A viewer with the control turns it on after each login. If the user turns it off
 
 | Data | Location |
 |---|---|
-| Server URL (contains the tunnel token), grants with their secrets, virtual displays | Keychain |
+| Server URL (contains the tunnel token), grants with their secrets, virtual displays, local TLS leaf/custom/client cert materials | Keychain |
 | Other settings | `~/Library/Application Support/expose-desk/config` |
 | Control socket | Same folder, `control.sock`, mode `0600`, folder mode `0700` |
 
 The window masks the tunnel token in the server URL until the user selects Show.
 Text copied from the window has the marker `org.nspasteboard.ConcealedType`.
 
+## External viewer page
+
+- By default, the Mac serves the built-in viewer on the same origin (`https://<host>/#<code>`).
+- If the user configures an external viewer URL (such as the GitHub Pages preset `https://wingu.se/expose-desk/viewer/` or a custom HTTPS URL), the generated link puts both the WebSocket endpoint and the secret in the fragment: `#ws=<url>&code=<code>`. Browsers never send the fragment to the static host.
+- This protects against a compromised `expose-rs` server altering the JavaScript, assuming the user trusts the external viewer origin.
+- `/ws` accepts an `Origin` matching `Host`, or matching the configured external viewer origin.
+
+## Local server
+
+Off by default (no listening socket). When enabled in **Connection**:
+
+- **Localhost HTTP (`127.0.0.1`)**: plain HTTP bound strictly to the loopback interface for a local reverse proxy or `ssh -L`. Loopback is a Secure Context in browsers.
+- **LAN HTTPS (Self-signed)**: generates an ephemeral root CA (`CA:TRUE`, `pathlen:0`, X.509 `Name Constraints` locked to the user's listed domains/IPs) to sign the `CA:FALSE` server leaf certificate (`serverAuth`, `digitalSignature`, `keyEncipherment`, ≤ 365 days), then **immediately discards the CA private key** (never stored or exported). Exports the public CA certificate (`.crt`) and iOS `.mobileconfig` (stable per-server IDs, `com.apple.security.root`).
+- **LAN HTTPS (Custom cert)**: imports the user-provided `cert.pem` and `key.pem` into Keychain.
+- **Optional mTLS**: available only in LAN HTTPS modes. Requires a client certificate trusted by the Mac at the TLS handshake layer, before HTTP or `/ws` parsing. Each client gets its own revocable certificate exported once as an encrypted `.p12` or combined CA + encrypted `.p12` `.mobileconfig` (client private keys are never saved). mTLS-authenticated sessions use the constant inner HMAC placeholder `"mtls"` (relying on the TLS layer for client authentication).
+- External static viewers (such as GitHub Pages) prompt the user to confirm the target WebSocket host before connecting.
+
 ## HTTP headers
 
 `Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'`,
 `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`.
-`/ws` rejects a request if the `Origin` host is not equal to `Host`.
+`/ws` rejects a request if the `Origin` host is not equal to `Host`, unless it matches the configured external viewer origin.

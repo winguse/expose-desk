@@ -38,17 +38,25 @@ use tokio::sync::oneshot;
 
 /// The smallest width of the window.
 const WIDTH: f64 = 600.0;
-const TABS: [&str; 3] = ["General", "Clients", "Displays"];
-const ICONS: [&str; 3] = ["gearshape", "person.2", "display.2"];
-const SETTINGS_TAB: usize = 0;
+const TABS: [&str; 4] = ["General", "Connection", "Clients", "Displays"];
+const ICONS: [&str; 4] = ["gearshape", "network", "person.2", "display.2"];
+const SETTINGS_TAB: usize = 1;
 /// Height of the picture of the displays.
 const ARRANGEMENT: f64 = 180.0;
 /// Width of the text fields.
 const FIELD: f64 = 320.0;
 /// Width and height of the QR code.
 const QR: f64 = 168.0;
-/// Index of the server in `KEYS`. This field shows a masked value.
-const SERVER: usize = 0;
+/// Indices into `KEYS`.
+const EXPOSE_ENABLED: usize = 0;
+const SERVER: usize = 1;
+const PUBLIC_URL: usize = 2;
+const VIEWER_URL: usize = 3;
+const LOCAL_MODE: usize = 4;
+const LOCAL_PORT: usize = 5;
+const LOCAL_MTLS: usize = 6;
+const LIMITS_RANGE: std::ops::Range<usize> = 7..9;
+const ALLOW_START: usize = 9;
 const STOPPED: &str = "exclamationmark.triangle";
 /// Seconds between the changes of the menu bar icon while a viewer is connected.
 const FLASH: f64 = 0.8;
@@ -68,7 +76,7 @@ struct Ui {
     toolbar: Retained<NSToolbar>,
     /// The view that scrolls, with all pages.
     content: Retained<NSStackView>,
-    pages: [Retained<NSStackView>; 3],
+    pages: [Retained<NSStackView>; 4],
     arrangement: Retained<Arrangement>,
     /// The rights of the next client: control and the time limit.
     invite_control: Retained<NSButton>,
@@ -78,6 +86,22 @@ struct Ui {
     /// Same order as `KEYS`. On/off settings are check boxes.
     fields: Vec<Field>,
     show_server: Retained<NSButton>,
+    viewer_kind: Retained<NSPopUpButton>,
+    viewer_preview: Retained<NSTextField>,
+    public_kind: Retained<NSPopUpButton>,
+    public_preview: Retained<NSTextField>,
+    local_kind: Retained<NSPopUpButton>,
+    local_preview: Retained<NSTextField>,
+    expose_server_row: Retained<NSStackView>,
+    expose_public_row: Retained<NSStackView>,
+    local_port_row: Retained<NSStackView>,
+    local_mtls_row: Retained<NSStackView>,
+    local_self_row: Retained<NSStackView>,
+    local_san_input: Retained<NSTextView>,
+    local_cert_info: Retained<NSTextField>,
+    local_custom_row: Retained<NSStackView>,
+    local_custom_info: Retained<NSTextField>,
+    local_mtls_certs_row: Retained<NSStackView>,
     /// Why the last Save was rejected.
     invalid: Retained<NSTextField>,
     screen: Permission,
@@ -136,6 +160,7 @@ struct Ivars {
     /// The end of access of each client: the time, and the button that sets it.
     ends: RefCell<Vec<End>>,
     server_shown: Cell<bool>,
+    public_is_custom: Cell<bool>,
     background: bool,
 }
 
@@ -395,9 +420,17 @@ define_class!(
             self.show_code(hidden);
         }
 
-        /// Copies a link with a new one-time code.
+        /// Copies a link with a new one-time code, or a passwordless URL in mTLS-only mode.
         #[unsafe(method(copyLink:))]
         fn copy_link_action(&self, _: Option<&AnyObject>) {
+            if self.mtls_only() {
+                if let Some(origin) = self.ivars().snapshot.borrow().link.clone() {
+                    let viewer = self.value("viewer-url");
+                    let url = self.plain_link(&origin, &viewer);
+                    copy(&url);
+                }
+                return;
+            }
             let (reply, link) = oneshot::channel();
             let request = Request::Link(self.invite());
             let _ = self.ivars().calls.send((request, Some(reply)));
@@ -435,7 +468,150 @@ define_class!(
 
         #[unsafe(method(saveSettings:))]
         fn save_action(&self, _: Option<&AnyObject>) {
+            self.sync_connection_controls();
             self.save();
+        }
+
+        #[unsafe(method(connectionChanged:))]
+        fn connection_changed_action(&self, _: Option<&AnyObject>) {
+            self.apply_connection_dropdowns();
+            self.sync_connection_controls();
+            self.save();
+            self.fit_window();
+        }
+
+        #[unsafe(method(exportLeafCrt:))]
+        fn export_leaf_crt_action(&self, _: Option<&AnyObject>) {
+            let (cert_pem, _info) = match crate::local::load_export_cert_pem() {
+                Ok(v) => v,
+                Err(e) => return self.show_error(&e),
+            };
+            let Some(path) =
+                self.pick_save_path(&format!("{}.crt", crate::local::local_hostname()))
+            else {
+                return;
+            };
+            if let Err(e) = std::fs::write(&path, cert_pem) {
+                self.show_error(&format!("Cannot save certificate: {e}"));
+            }
+            self.sync_connection_controls();
+        }
+
+        #[unsafe(method(exportMobileconfig:))]
+        fn export_mobileconfig_action(&self, _: Option<&AnyObject>) {
+            let (cert_pem, info) = match crate::local::load_export_cert_pem() {
+                Ok(v) => v,
+                Err(e) => return self.show_error(&e),
+            };
+            let xml = match crate::local::export_mobileconfig(&cert_pem, &info.hostname) {
+                Ok(v) => v,
+                Err(e) => return self.show_error(&e),
+            };
+            let Some(path) =
+                self.pick_save_path(&format!("{}.mobileconfig", crate::local::local_hostname()))
+            else {
+                return;
+            };
+            if let Err(e) = std::fs::write(&path, xml) {
+                self.show_error(&format!("Cannot save .mobileconfig: {e}"));
+            }
+            self.sync_connection_controls();
+        }
+
+        #[unsafe(method(regenerateLeaf:))]
+        fn regenerate_leaf_action(&self, _: Option<&AnyObject>) {
+            let Some(ui) = self.ivars().ui.get() else {
+                return;
+            };
+            let text = ui.local_san_input.string().to_string();
+            let entries = crate::local::parse_san_entries(&text);
+            if let Err(e) = crate::local::regenerate_leaf_with_sans(&entries) {
+                self.show_error(&e);
+            } else {
+                self.clear_error();
+                self.send(Request::Restart);
+            }
+            self.sync_connection_controls();
+            self.fit_window();
+        }
+
+        #[unsafe(method(importCustomCert:))]
+        fn import_custom_cert_action(&self, _: Option<&AnyObject>) {
+            let Some(cert_path) = self.pick_open_path("Choose certificate PEM (cert.pem)") else {
+                return;
+            };
+            let Some(key_path) = self.pick_open_path("Choose private key PEM (key.pem)") else {
+                return;
+            };
+            if let Err(e) = crate::local::import_custom_cert(&cert_path, &key_path) {
+                self.show_error(&e);
+            } else {
+                self.clear_error();
+                self.send(Request::Restart);
+            }
+            self.sync_connection_controls();
+            self.fit_window();
+        }
+
+        #[unsafe(method(exportClientP12:))]
+        fn export_client_p12_action(&self, _: Option<&AnyObject>) {
+            let Some((label, password, validity_days, as_mobileconfig)) = self.prompt_client_cert()
+            else {
+                return;
+            };
+            let (entry, key_pem) = match crate::local::create_client_cert(&label, validity_days) {
+                Ok(v) => v,
+                Err(e) => return self.show_error(&e),
+            };
+            let safe_name = label.replace(['/', '\\', ' '], "_");
+            let default_name = if as_mobileconfig {
+                format!("{safe_name}.mobileconfig")
+            } else {
+                format!("{safe_name}.p12")
+            };
+            let Some(path) = self.pick_save_path(&default_name) else {
+                let _ = crate::local::revoke_client_cert(&entry.id);
+                return;
+            };
+            let export_res = if as_mobileconfig {
+                crate::local::export_pkcs12_bytes(&entry.cert_pem, &key_pem, &entry.label, &password)
+                    .and_then(|p12_bytes| {
+                        let ca_pem = crate::local::load_export_cert_pem()
+                            .ok()
+                            .map(|(pem, _)| pem);
+                        let host = crate::local::local_hostname();
+                        crate::local::export_client_mobileconfig(
+                            ca_pem.as_deref(),
+                            &p12_bytes,
+                            &entry.label,
+                            &host,
+                        )
+                    })
+                    .and_then(|xml| {
+                        std::fs::write(&path, xml)
+                            .map_err(|e| format!("Cannot save .mobileconfig: {e}"))
+                    })
+            } else {
+                crate::local::export_pkcs12(
+                    &entry.cert_pem,
+                    &key_pem,
+                    &entry.label,
+                    &password,
+                    &path,
+                )
+            };
+            // `key_pem` is dropped here and never stored anywhere, so the .p12 cannot be re-exported.
+            drop(key_pem);
+            if let Err(e) = export_res {
+                let _ = crate::local::revoke_client_cert(&entry.id);
+                self.show_error(&e);
+            } else {
+                self.clear_error();
+                self.send(Request::EnsureMtls(entry.label));
+                self.send(Request::Restart);
+            }
+            self.sync_connection_controls();
+            self.fit_window();
         }
 
         #[unsafe(method(recordHotkey:))]
@@ -548,6 +724,7 @@ impl Delegate {
             codes: RefCell::new(None),
             ends: RefCell::default(),
             server_shown: Cell::new(false),
+            public_is_custom: Cell::new(false),
             background,
         });
         // SAFETY: this is the correct signature of `init`.
@@ -879,6 +1056,7 @@ impl Delegate {
             let none = secondary(ns_string!("No client has access."), mtm);
             add_row(&ui.clients, &row(&[&none], mtm), mtm);
         }
+        let mtls_certs = crate::local::load_client_certs().unwrap_or_default();
         for client in clients {
             let name = self.name_field(&client.name, client.id, sel!(renameClient:));
             name.setAccessibilityLabel(Some(ns_string!("Name of the client")));
@@ -887,9 +1065,18 @@ impl Delegate {
             } else {
                 "Not connected"
             };
-            let end = match client.expires {
-                Some(at) => format!(", until {}", time_text(at)),
-                None => String::new(),
+            let mtls_cert = client
+                .mtls_fingerprint
+                .as_deref()
+                .and_then(|fp| mtls_certs.iter().find(|c| c.fingerprint == fp));
+            let end = if let Some(cert) = mtls_cert {
+                let short = &cert.fingerprint[..cert.fingerprint.len().min(11)];
+                format!(", cert {short}…, expires {}", cert.expires)
+            } else {
+                match client.expires {
+                    Some(at) => format!(", until {}", time_text(at)),
+                    None => String::new(),
+                }
             };
             let info = secondary(&NSString::from_str(&format!("{state}{end}")), mtm);
             // SAFETY: as in `shows_popup`.
@@ -912,10 +1099,17 @@ impl Delegate {
             }
             let title = row(&[&name, &info, &revoke], mtm);
             title.setDistribution(NSStackViewDistribution::Fill);
-            let rights = row(&[&self.shows_popup(client, desks), &control], mtm);
-            let ends = NSTextField::labelWithString(ns_string!("Access"), mtm);
-            let end = self.end_row(client);
-            let line = column(&[&title, &rights, &row(&[&ends, &end], mtm)], 6.0, mtm);
+            let rights = if mtls_cert.is_some() {
+                row(&[&self.shows_popup(client, desks), &control], mtm)
+            } else {
+                let ends = NSTextField::labelWithString(ns_string!("Access"), mtm);
+                let end = self.end_row(client);
+                row(
+                    &[&self.shows_popup(client, desks), &control, &ends, &end],
+                    mtm,
+                )
+            };
+            let line = column(&[&title, &rights], 6.0, mtm);
             add_row(&ui.clients, &line, mtm);
             for view in [&title, &rights] {
                 view.widthAnchor()
@@ -1009,6 +1203,47 @@ impl Delegate {
         self.refresh();
     }
 
+    /// True when the currently selected QR link hits the local HTTPS mTLS listener (no password/code used).
+    fn mtls_only(&self) -> bool {
+        let local_mode = crate::local::Mode::parse(&self.value("local-mode"));
+        let mtls_on = self.value("local-mtls") == "on";
+        if !(local_mode.is_https() && mtls_on) {
+            return false;
+        }
+        let expose_on = self.value("expose-enabled") == "on";
+        if !expose_on {
+            return true;
+        }
+        let expose_url = config::derive_public_url(&self.value("server"));
+        let current_public = self.value("public-url");
+        if current_public.is_empty() {
+            return false;
+        }
+        !expose_url.is_some_and(|u| u.trim_end_matches('/') == current_public.trim_end_matches('/'))
+    }
+
+    /// Link without any one-time code or password (used when mTLS authenticates the device).
+    fn plain_link(&self, origin: &str, viewer_url: &str) -> String {
+        if viewer_url.is_empty() {
+            return origin.to_string();
+        }
+        let ws_base = origin
+            .trim_end_matches('/')
+            .replacen("https://", "wss://", 1)
+            .replacen("http://", "ws://", 1);
+        let ws = format!("{ws_base}/ws");
+        let mut encoded = String::with_capacity(ws.len() * 3);
+        for b in ws.bytes() {
+            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+                encoded.push(b as char);
+            } else {
+                encoded.push_str(&format!("%{b:02X}"));
+            }
+        }
+        let base = viewer_url.split('#').next().unwrap_or(viewer_url);
+        format!("{base}#ws={encoded}")
+    }
+
     fn value(&self, key: &str) -> String {
         let snapshot = self.ivars().snapshot.borrow();
         let values = snapshot.values.as_ref();
@@ -1037,7 +1272,353 @@ impl Delegate {
             }
         }
         self.show_server(false);
+        self.load_connection_dropdowns();
+        self.sync_connection_controls();
         self.show_hotkey();
+    }
+
+    fn load_connection_dropdowns(&self) {
+        let Some(ui) = self.ivars().ui.get() else {
+            return;
+        };
+        let viewer_val = self.value("viewer-url");
+        let viewer_idx = if viewer_val.is_empty() {
+            0
+        } else if viewer_val == config::DEFAULT_VIEWER_URL {
+            1
+        } else {
+            2
+        };
+        ui.viewer_kind.selectItemAtIndex(viewer_idx);
+
+        let public_val = self.value("public-url");
+        ui.public_kind
+            .selectItemAtIndex(if public_val.is_empty() { 0 } else { 1 });
+
+        let local_idx = match self.value("local-mode").as_str() {
+            "http" => 1,
+            "self-signed" => 2,
+            "custom" => 3,
+            _ => 0,
+        };
+        ui.local_kind.selectItemAtIndex(local_idx);
+    }
+
+    fn link_choices(&self) -> Vec<(String, String)> {
+        let mut choices = Vec::new();
+        let expose_on = self.value("expose-enabled") == "on";
+        if expose_on {
+            if let Some(url) = config::derive_public_url(&self.value("server")) {
+                choices.push((format!("expose-rs ({url})"), url));
+            }
+        }
+        let local_mode = crate::local::Mode::parse(&self.value("local-mode"));
+        let port = self.value("local-port").parse::<u16>().unwrap_or(8443);
+        match local_mode {
+            crate::local::Mode::Http => {
+                let url = format!("http://127.0.0.1:{port}/");
+                choices.push((format!("Local HTTP ({url})"), url));
+            }
+            crate::local::Mode::SelfSigned => {
+                let sans = crate::local::load_or_create_leaf()
+                    .map(|(_, _, info)| info.sans)
+                    .unwrap_or_else(|_| crate::local::default_san_entries());
+                for san in sans {
+                    let url = if san.contains(':') {
+                        format!("https://[{san}]:{port}/")
+                    } else {
+                        format!("https://{san}:{port}/")
+                    };
+                    if !choices.iter().any(|(_, u)| u == &url) {
+                        choices.push((san, url));
+                    }
+                }
+            }
+            crate::local::Mode::Custom => {
+                let sans = crate::local::load_custom_cert()
+                    .ok()
+                    .flatten()
+                    .map(|(pem, _, _)| crate::local::cert_sans(&pem))
+                    .unwrap_or_else(crate::local::default_san_entries);
+                for san in sans {
+                    let url = if san.contains(':') {
+                        format!("https://[{san}]:{port}/")
+                    } else {
+                        format!("https://{san}:{port}/")
+                    };
+                    if !choices.iter().any(|(_, u)| u == &url) {
+                        choices.push((san, url));
+                    }
+                }
+            }
+            crate::local::Mode::Off => {}
+        }
+        choices.push(("Custom".to_string(), String::new()));
+        choices
+    }
+
+    fn apply_connection_dropdowns(&self) {
+        let Some(ui) = self.ivars().ui.get() else {
+            return;
+        };
+        if let Field::Text(field) = &ui.fields[VIEWER_URL] {
+            match ui.viewer_kind.indexOfSelectedItem() {
+                0 => field.setStringValue(ns_string!("")),
+                1 => field.setStringValue(&NSString::from_str(config::DEFAULT_VIEWER_URL)),
+                _ => {}
+            }
+        }
+        let choices = self.link_choices();
+        let pub_idx = ui.public_kind.indexOfSelectedItem();
+        let is_custom = pub_idx as usize + 1 == choices.len();
+        self.ivars().public_is_custom.set(is_custom);
+        if let Field::Text(field) = &ui.fields[PUBLIC_URL] {
+            if !is_custom {
+                if let Some((_, url)) = choices.get(pub_idx as usize) {
+                    let value = if pub_idx == 0 && self.value("expose-enabled") == "on" {
+                        ""
+                    } else {
+                        url.as_str()
+                    };
+                    field.setStringValue(&NSString::from_str(value));
+                }
+            }
+        }
+        if let Field::Text(field) = &ui.fields[LOCAL_MODE] {
+            let mode = match ui.local_kind.indexOfSelectedItem() {
+                1 => "http",
+                2 => "self-signed",
+                3 => "custom",
+                _ => "off",
+            };
+            field.setStringValue(&NSString::from_str(mode));
+        }
+    }
+
+    fn sync_connection_controls(&self) {
+        let Some(ui) = self.ivars().ui.get() else {
+            return;
+        };
+        let expose_on = matches!(
+            &ui.fields[EXPOSE_ENABLED],
+            Field::Switch(s) if s.state() == NSControlStateValueOn
+        );
+        ui.expose_server_row.setHidden(!expose_on);
+        ui.expose_public_row.setHidden(false);
+
+        let choices = self.link_choices();
+        let current_public = self.value("public-url");
+        ui.public_kind.removeAllItems();
+        for (label, _) in &choices {
+            ui.public_kind.addItemWithTitle(&NSString::from_str(label));
+        }
+        let custom_idx = choices.len().saturating_sub(1);
+        let selected = if self.ivars().public_is_custom.get() {
+            custom_idx
+        } else if current_public.is_empty() {
+            0
+        } else {
+            choices
+                .iter()
+                .position(|(_, u)| {
+                    !u.is_empty() && u.trim_end_matches('/') == current_public.trim_end_matches('/')
+                })
+                .unwrap_or(custom_idx)
+        };
+        ui.public_kind.selectItemAtIndex(selected as isize);
+        let public_custom = selected == custom_idx;
+        if let Field::Text(field) = &ui.fields[PUBLIC_URL] {
+            field.setHidden(!public_custom);
+            if public_custom {
+                field.setPlaceholderString(Some(ns_string!("https://example.com/")));
+            }
+        }
+        ui.public_preview.setHidden(public_custom);
+        let preview_url = choices
+            .get(selected)
+            .map(|(_, u)| u.as_str())
+            .filter(|u| !u.is_empty())
+            .unwrap_or("Enable a connection under Connection first");
+        ui.public_preview
+            .setStringValue(&NSString::from_str(preview_url));
+
+        let viewer_idx = ui.viewer_kind.indexOfSelectedItem();
+        let viewer_custom = viewer_idx == 2;
+        if let Field::Text(field) = &ui.fields[VIEWER_URL] {
+            field.setHidden(!viewer_custom);
+        }
+        ui.viewer_preview.setHidden(viewer_custom);
+        let viewer_text = if viewer_idx == 1 {
+            config::DEFAULT_VIEWER_URL
+        } else {
+            "Same origin as connection"
+        };
+        ui.viewer_preview
+            .setStringValue(&NSString::from_str(viewer_text));
+
+        let local_idx = ui.local_kind.indexOfSelectedItem();
+        let local_mode = match local_idx {
+            1 => crate::local::Mode::Http,
+            2 => crate::local::Mode::SelfSigned,
+            3 => crate::local::Mode::Custom,
+            _ => crate::local::Mode::Off,
+        };
+        let port = match &ui.fields[LOCAL_PORT] {
+            Field::Text(f) => f.stringValue().to_string().parse().unwrap_or(8443),
+            _ => 8443,
+        };
+        ui.local_port_row
+            .setHidden(local_mode == crate::local::Mode::Off);
+        ui.local_mtls_row.setHidden(!local_mode.is_https());
+        ui.local_self_row
+            .setHidden(local_mode != crate::local::Mode::SelfSigned);
+        ui.local_custom_row
+            .setHidden(local_mode != crate::local::Mode::Custom);
+        let mtls_on = local_mode.is_https()
+            && matches!(
+                &ui.fields[LOCAL_MTLS],
+                Field::Switch(s) if s.state() == NSControlStateValueOn
+            );
+        ui.local_mtls_certs_row.setHidden(!mtls_on);
+
+        if local_mode == crate::local::Mode::SelfSigned {
+            let text = match crate::local::load_or_create_leaf() {
+                Ok((_, _, info)) => {
+                    if ui.local_san_input.string().is_empty() {
+                        ui.local_san_input
+                            .setString(&NSString::from_str(&info.sans.join("\n")));
+                    }
+                    format!(
+                        "SAN: {}\nSHA-256: {}",
+                        info.sans.join(", "),
+                        info.fingerprint
+                    )
+                }
+                Err(e) => {
+                    if ui.local_san_input.string().is_empty() {
+                        let defaults = crate::local::default_san_entries().join("\n");
+                        ui.local_san_input.setString(&NSString::from_str(&defaults));
+                    }
+                    format!("Certificate error: {e}")
+                }
+            };
+            ui.local_cert_info
+                .setStringValue(&NSString::from_str(&text));
+        }
+
+        if local_mode == crate::local::Mode::Custom {
+            let text = match crate::local::load_custom_cert() {
+                Ok(Some((_, _, fp))) => format!("Stored in Keychain\nSHA-256: {fp}"),
+                Ok(None) => "No custom certificate imported yet.".to_string(),
+                Err(e) => format!("Certificate error: {e}"),
+            };
+            ui.local_custom_info
+                .setStringValue(&NSString::from_str(&text));
+        }
+
+        let show_preview = !local_mode.is_https();
+        ui.local_preview.setHidden(!show_preview);
+        if show_preview {
+            let local_text = crate::local::local_origin(local_mode, port)
+                .unwrap_or_else(|| "Disabled (no listening port)".to_string());
+            ui.local_preview
+                .setStringValue(&NSString::from_str(&local_text));
+        }
+    }
+
+    fn show_error(&self, message: &str) {
+        if let Some(ui) = self.ivars().ui.get() {
+            ui.invalid.setStringValue(&NSString::from_str(message));
+            ui.invalid.setHidden(false);
+        }
+    }
+
+    fn clear_error(&self) {
+        if let Some(ui) = self.ivars().ui.get() {
+            ui.invalid.setStringValue(ns_string!(""));
+            ui.invalid.setHidden(true);
+        }
+    }
+
+    fn pick_save_path(&self, default_name: &str) -> Option<std::path::PathBuf> {
+        let mtm = self.mtm();
+        let panel = NSSavePanel::savePanel(mtm);
+        panel.setNameFieldStringValue(&NSString::from_str(default_name));
+        if panel.runModal() == NSModalResponseOK {
+            panel
+                .URL()
+                .and_then(|u| u.path())
+                .map(|p| std::path::PathBuf::from(p.to_string()))
+        } else {
+            None
+        }
+    }
+
+    fn pick_open_path(&self, prompt: &str) -> Option<std::path::PathBuf> {
+        let mtm = self.mtm();
+        let panel = NSOpenPanel::openPanel(mtm);
+        panel.setMessage(Some(&NSString::from_str(prompt)));
+        panel.setAllowsMultipleSelection(false);
+        if panel.runModal() == NSModalResponseOK {
+            panel
+                .URL()
+                .and_then(|u| u.path())
+                .map(|p| std::path::PathBuf::from(p.to_string()))
+        } else {
+            None
+        }
+    }
+
+    fn prompt_client_cert(&self) -> Option<(String, String, u32, bool)> {
+        let mtm = self.mtm();
+        let alert = NSAlert::new(mtm);
+        alert.setMessageText(ns_string!("New mTLS Client Certificate"));
+        alert.setInformativeText(ns_string!(
+            "Choose a device name, expiry (fixed after creation), and export password. The private key is not saved and cannot be exported again."
+        ));
+        alert.addButtonWithTitle(ns_string!("Export .mobileconfig (CA + .p12)…"));
+        alert.addButtonWithTitle(ns_string!("Export .p12 Only…"));
+        alert.addButtonWithTitle(ns_string!("Cancel"));
+
+        let name_field = NSTextField::new(mtm);
+        name_field.setPlaceholderString(Some(ns_string!("Device name (e.g. iPhone)")));
+        set_width(&name_field, 280.0);
+        let expiry_popup = NSPopUpButton::new(mtm);
+        let options: [(&str, u32); 5] = [
+            ("Valid for 7 days", 7),
+            ("Valid for 30 days", 30),
+            ("Valid for 90 days", 90),
+            ("Valid for 1 year", 365),
+            ("Valid for 2 years", 730),
+        ];
+        for (title, _) in options {
+            expiry_popup.addItemWithTitle(&NSString::from_str(title));
+        }
+        expiry_popup.selectItemAtIndex(3);
+        set_width(&expiry_popup, 280.0);
+        let pass_field = NSSecureTextField::new(mtm);
+        pass_field.setPlaceholderString(Some(ns_string!("Export password")));
+        set_width(&pass_field, 280.0);
+        let accessory = column(&[&name_field, &expiry_popup, &pass_field], 8.0, mtm);
+        accessory.setFrame(NSRect::new(NSPoint::ZERO, NSSize::new(280.0, 90.0)));
+        alert.setAccessoryView(Some(&accessory));
+
+        let response = alert.runModal();
+        let as_mobileconfig = if response == NSAlertFirstButtonReturn {
+            true
+        } else if response == NSAlertSecondButtonReturn {
+            false
+        } else {
+            return None;
+        };
+        let label = name_field.stringValue().to_string().trim().to_string();
+        let pass = pass_field.stringValue().to_string();
+        if label.is_empty() || pass.is_empty() {
+            self.show_error("Device name and export password are required.");
+            return None;
+        }
+        let idx = (expiry_popup.indexOfSelectedItem().max(0) as usize).min(options.len() - 1);
+        Some((label, pass, options[idx].1, as_mobileconfig))
     }
 
     /// Shows the full URL in an editable field, or the masked URL. An empty field is always editable.
@@ -1142,7 +1723,7 @@ impl Delegate {
                 STOPPED,
                 NSColor::systemRedColor(),
                 "Stopped",
-                "Check the server URL under General.",
+                "Check the server URL under Connection.",
             ),
         };
         let detail = snapshot.error.as_deref().unwrap_or(detail);
@@ -1182,23 +1763,45 @@ impl Delegate {
         }
 
         let link = snapshot.link.as_deref();
-        let shown = link.is_some() && self.ivars().codes.borrow().is_some();
-        ui.link.setStringValue(&NSString::from_str(match link {
-            Some(_) if shown => "Each code works once, for 30 seconds at most.",
-            Some(_) => "A copied link works once, for 10 minutes. Keep it secret.",
-            None if no_server => {
-                "Enter the URL of your expose-rs server under General. \
-                 The QR code comes here."
-            }
-            None => "No link. The tunnel is stopped.",
-        }));
-        let image = snapshot
-            .code
-            .as_deref()
-            .filter(|_| shown)
-            .and_then(qr_image);
+        let mtls_only = self.mtls_only();
+        ui.invite_control.setHidden(mtls_only);
+        ui.invite_life.setHidden(mtls_only);
+        ui.show.setHidden(mtls_only);
+        let (shown, image, note) = if mtls_only {
+            let viewer = self.value("viewer-url");
+            let plain = link.map(|origin| self.plain_link(origin, &viewer));
+            let img = plain.as_deref().and_then(qr_image);
+            let msg = if plain.is_some() {
+                "mTLS only: no password or one-time code in this QR. Open with a device that has a trusted .p12 certificate."
+            } else {
+                "No link. Enable the local HTTPS server under Connection."
+            };
+            (plain.is_some(), img, msg)
+        } else {
+            let shown = link.is_some() && self.ivars().codes.borrow().is_some();
+            let img = snapshot
+                .code
+                .as_deref()
+                .filter(|_| shown)
+                .and_then(qr_image);
+            let msg = match link {
+                Some(_) if shown => "Each code works once, for 30 seconds at most.",
+                Some(_) => "A copied link works once, for 10 minutes. Keep it secret.",
+                None if no_server => {
+                    "Enter the URL of your expose-rs server under Connection. \
+                     The QR code comes here."
+                }
+                None => "No link. The tunnel is stopped.",
+            };
+            (shown, img, msg)
+        };
+        ui.link.setStringValue(&NSString::from_str(note));
         ui.qr.setAccessibilityLabel(Some(if image.is_some() {
-            ns_string!("QR code with a one-time code")
+            if mtls_only {
+                ns_string!("QR code for mTLS login")
+            } else {
+                ns_string!("QR code with a one-time code")
+            }
         } else {
             ns_string!("QR code, hidden")
         }));
@@ -1382,9 +1985,215 @@ impl Delegate {
             }
             group
         };
-        let server = settings(0..2);
-        let limits = settings(2..4);
-        let allow = settings(4..KEYS.len());
+        let make_popup = |items: &[&str], label: &str| -> Retained<NSPopUpButton> {
+            let popup = NSPopUpButton::new(mtm);
+            for item in items {
+                popup.addItemWithTitle(&NSString::from_str(item));
+            }
+            popup.setAccessibilityLabel(Some(&NSString::from_str(label)));
+            // SAFETY: selector matches `connection_changed_action`.
+            unsafe {
+                popup.setTarget(Some(self));
+                popup.setAction(Some(sel!(connectionChanged:)));
+            }
+            popup
+        };
+        let preview_label = || -> Retained<NSTextField> {
+            let l = NSTextField::labelWithString(ns_string!(""), mtm);
+            l.setFont(Some(&NSFont::systemFontOfSize(12.0)));
+            l.setTextColor(Some(&NSColor::secondaryLabelColor()));
+            l.setLineBreakMode(NSLineBreakMode::ByTruncatingMiddle);
+            l
+        };
+
+        let viewer_kind = make_popup(&["Built-in", "GitHub Pages", "Custom"], "Viewer page");
+        let viewer_preview = preview_label();
+        let viewer_input = control_of(VIEWER_URL);
+        let viewer_card = column(&[], 0.0, mtm);
+        let viewer_top = row(
+            &[
+                &NSTextField::labelWithString(ns_string!("Source"), mtm),
+                &viewer_kind,
+            ],
+            mtm,
+        );
+        add_row(&viewer_card, &viewer_top, mtm);
+        add_row(
+            &viewer_card,
+            &row(&[&viewer_preview, &viewer_input], mtm),
+            mtm,
+        );
+
+        let tunnel_card = column(&[], 0.0, mtm);
+        let expose_label = NSTextField::labelWithString(ns_string!("Enable expose-rs tunnel"), mtm);
+        expose_label.setContentHuggingPriority_forOrientation(
+            1.0,
+            NSLayoutConstraintOrientation::Horizontal,
+        );
+        add_row(
+            &tunnel_card,
+            &row(&[&expose_label, &control_of(EXPOSE_ENABLED)], mtm),
+            mtm,
+        );
+        let expose_server_row = row(
+            &[
+                &NSTextField::labelWithString(ns_string!("Server URL"), mtm),
+                &control_of(SERVER),
+                &show_server,
+            ],
+            mtm,
+        );
+        add_row(&tunnel_card, &expose_server_row, mtm);
+        let link_label = NSTextField::labelWithString(ns_string!("Link address"), mtm);
+        let public_kind = make_popup(&["Custom"], "Link address");
+        let public_preview = preview_label();
+        public_preview.setContentHuggingPriority_forOrientation(
+            1.0,
+            NSLayoutConstraintOrientation::Horizontal,
+        );
+        let public_input = control_of(PUBLIC_URL);
+        let expose_public_row = row(
+            &[&link_label, &public_kind, &public_preview, &public_input],
+            mtm,
+        );
+        expose_public_row.setDistribution(NSStackViewDistribution::Fill);
+        expose_public_row.setSpacing(8.0);
+        add_row(&access, &expose_public_row, mtm);
+
+        let local_kind = make_popup(
+            &[
+                "Off",
+                "Localhost HTTP (127.0.0.1)",
+                "LAN HTTPS (Self-signed)",
+                "LAN HTTPS (Custom cert)",
+            ],
+            "Local server mode",
+        );
+        let local_preview = preview_label();
+        let local_card = column(&[], 0.0, mtm);
+        add_row(
+            &local_card,
+            &row(
+                &[
+                    &NSTextField::labelWithString(ns_string!("Mode"), mtm),
+                    &local_kind,
+                ],
+                mtm,
+            ),
+            mtm,
+        );
+        add_row(&local_card, &row(&[&local_preview], mtm), mtm);
+        let port_label = NSTextField::labelWithString(ns_string!("Local port"), mtm);
+        port_label.setContentHuggingPriority_forOrientation(
+            1.0,
+            NSLayoutConstraintOrientation::Horizontal,
+        );
+        let local_port_row = row(&[&port_label, &control_of(LOCAL_PORT)], mtm);
+        add_row(&local_card, &local_port_row, mtm);
+        let mtls_label =
+            NSTextField::labelWithString(ns_string!("Require client certificate (mTLS)"), mtm);
+        mtls_label.setContentHuggingPriority_forOrientation(
+            1.0,
+            NSLayoutConstraintOrientation::Horizontal,
+        );
+        let local_mtls_row = row(&[&mtls_label, &control_of(LOCAL_MTLS)], mtm);
+        add_row(&local_card, &local_mtls_row, mtm);
+
+        let san_label =
+            NSTextField::labelWithString(ns_string!("Domains & IPs (one per line)"), mtm);
+        san_label.setFont(Some(&NSFont::systemFontOfSize(11.0)));
+        san_label.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        let local_san_input = NSTextView::new(mtm);
+        local_san_input.setFont(Some(&NSFont::monospacedSystemFontOfSize_weight(11.0, 0.0)));
+        local_san_input.setRichText(false);
+        local_san_input.setAutomaticQuoteSubstitutionEnabled(false);
+        local_san_input.setAutomaticDashSubstitutionEnabled(false);
+        local_san_input.setString(&NSString::from_str(
+            &crate::local::default_san_entries().join("\n"),
+        ));
+        let san_scroll = NSScrollView::new(mtm);
+        san_scroll.setHasVerticalScroller(true);
+        san_scroll.setBorderType(NSBorderType::BezelBorder);
+        san_scroll.setDocumentView(Some(&local_san_input));
+        san_scroll
+            .heightAnchor()
+            .constraintEqualToConstant(76.0)
+            .setActive(true);
+        san_scroll
+            .widthAnchor()
+            .constraintGreaterThanOrEqualToConstant(360.0)
+            .setActive(true);
+        let local_cert_info = wrapping(520.0, mtm);
+        local_cert_info.setFont(Some(&NSFont::systemFontOfSize(11.0)));
+        local_cert_info.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        local_cert_info.setSelectable(true);
+        let btn_crt = self.button(ns_string!("Export .crt…"), sel!(exportLeafCrt:));
+        let btn_profile = self.button(
+            ns_string!("Export .mobileconfig…"),
+            sel!(exportMobileconfig:),
+        );
+        let btn_regen = self.button(ns_string!("Regenerate"), sel!(regenerateLeaf:));
+        let local_trust_guide = wrapping(520.0, mtm);
+        local_trust_guide.setFont(Some(&NSFont::systemFontOfSize(11.0)));
+        local_trust_guide.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        local_trust_guide.setStringValue(ns_string!(
+            "About this certificate:\n\
+             • Why a CA: Safari/iOS only trusts a CA:TRUE root anchor. This one-time CA has pathlen:0 and X.509 Name Constraints locked to the domains/IPs above, and its private key is discarded immediately after signing (never saved or exported). It cannot sign certificates for any other domain.\n\
+             • Regenerate: creates a brand-new CA each time, so every device must install and trust the new file again (delete the old profile to avoid duplicates).\n\
+             • iPhone / iPad: install the .mobileconfig in Settings → General → VPN & Device Management, then enable full trust in Settings → General → About → Certificate Trust Settings, and reopen Safari.\n\
+             • macOS (Safari & Chrome): double-click the .crt to add it to Keychain Access, double-click the certificate → expand Trust → set Secure Sockets Layer (SSL) to Always Trust, then restart Safari."
+        ));
+        let local_self_row = column(
+            &[
+                &san_label,
+                &san_scroll,
+                &local_cert_info,
+                &row(&[&btn_crt, &btn_profile, &btn_regen], mtm),
+                &local_trust_guide,
+            ],
+            10.0,
+            mtm,
+        );
+        add_row(&local_card, &local_self_row, mtm);
+
+        let local_custom_info = wrapping(520.0, mtm);
+        local_custom_info.setFont(Some(&NSFont::systemFontOfSize(11.0)));
+        local_custom_info.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        local_custom_info.setSelectable(true);
+        let btn_import = self.button(
+            ns_string!("Import cert.pem / key.pem…"),
+            sel!(importCustomCert:),
+        );
+        let local_custom_row = column(&[&local_custom_info, &row(&[&btn_import], mtm)], 6.0, mtm);
+        add_row(&local_card, &local_custom_row, mtm);
+
+        let btn_new_p12 = self.button(
+            ns_string!("New mTLS Client Cert (.p12)…"),
+            sel!(exportClientP12:),
+        );
+        let local_mtls_guide = wrapping(520.0, mtm);
+        local_mtls_guide.setFont(Some(&NSFont::systemFontOfSize(11.0)));
+        local_mtls_guide.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        local_mtls_guide.setStringValue(ns_string!(
+            "About mTLS (client certificates):\n\
+             • No QR code needed: once a device has a trusted client certificate, it authenticates during the TLS handshake and enters directly — no password or QR scan required.\n\
+             • Fixed expiry: the validity period is embedded in the certificate when generated and cannot be changed afterward.\n\
+             • iPhone / iPad: click New mTLS Client Cert (.p12)… and choose Export .mobileconfig (CA + .p12)… (or .p12 only), AirDrop it to the device, install it in Settings (enter the export password), then open your local HTTPS URL.\n\
+             • macOS: double-click the .p12 to import into Keychain Access (enter the export password), then select it when Safari or Chrome prompts.\n\
+             • Revoke: click Revoke on the row to remove the certificate, disconnect the device, and block it immediately."
+        ));
+        let local_mtls_certs_row =
+            column(&[&row(&[&btn_new_p12], mtm), &local_mtls_guide], 10.0, mtm);
+        let local_mtls_hint = wrapping(520.0, mtm);
+        local_mtls_hint.setFont(Some(&NSFont::systemFontOfSize(11.0)));
+        local_mtls_hint.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        local_mtls_hint.setStringValue(ns_string!(
+            "Manage mTLS client certificates under the Clients tab."
+        ));
+        add_row(&local_card, &row(&[&local_mtls_hint], mtm), mtm);
+
+        let limits = settings(LIMITS_RANGE);
+        let allow = settings(ALLOW_START..KEYS.len());
         let invalid = wrapping(500.0, mtm);
         invalid.setTextColor(Some(&NSColor::systemRedColor()));
         invalid.setHidden(true);
@@ -1411,10 +2220,26 @@ impl Delegate {
         let add = self.button(ns_string!("Add Display"), sel!(addDesk:));
         add.setAccessibilityLabel(Some(ns_string!("Add a virtual display")));
 
+        let clients_section = column(&[&clients, &local_mtls_certs_row], 10.0, mtm);
+        clients
+            .widthAnchor()
+            .constraintEqualToAnchor(&clients_section.widthAnchor())
+            .setActive(true);
+        local_mtls_certs_row
+            .widthAnchor()
+            .constraintEqualToAnchor_constant(&clients_section.widthAnchor(), -2.0 * ROW)
+            .setActive(true);
         let [access, clients_card, map_card, desks_card] =
-            [&access, &clients, &map, &desks].map(|content| card(content, mtm));
-        let [server, limits, allow, permissions] =
-            [&server, &limits, &allow, &permissions].map(|content| card(content, mtm));
+            [&access, &clients_section, &map, &desks].map(|content| card(content, mtm));
+        let [tunnel_card, viewer_card, local_card, limits, allow, permissions] = [
+            &tunnel_card,
+            &viewer_card,
+            &local_card,
+            &limits,
+            &allow,
+            &permissions,
+        ]
+        .map(|content| card(content, mtm));
         let page = |views: &[&NSView]| {
             let page = column(views, 8.0, mtm);
             for view in views {
@@ -1427,23 +2252,29 @@ impl Delegate {
             page.setHidden(true);
             page
         };
+        let viewer_title = title(ns_string!("Viewer Page"));
+        let tunnel_title = title(ns_string!("Expose Tunnel"));
+        let local_title = title(ns_string!("Local Server"));
         let clients_title = title(ns_string!("Clients with access"));
         let desks_title = title(ns_string!("Virtual displays"));
         let permissions_title = title(ns_string!("Permissions"));
         let pages = [
+            page(&[&limits, &allow, &permissions_title, &permissions]),
             page(&[
-                &server,
-                &limits,
-                &allow,
-                &invalid,
-                &permissions_title,
-                &permissions,
+                &viewer_title,
+                &viewer_card,
+                &tunnel_title,
+                &tunnel_card,
+                &local_title,
+                &local_card,
             ]),
             page(&[&access, &clients_title, &clients_card]),
             page(&[&map_card, &desks_title, &desks_card, &add]),
         ];
-        pages[1].setCustomSpacing_afterView(16.0, &access);
-        pages[2].setCustomSpacing_afterView(16.0, &map_card);
+        pages[1].setCustomSpacing_afterView(16.0, &viewer_card);
+        pages[1].setCustomSpacing_afterView(16.0, &tunnel_card);
+        pages[2].setCustomSpacing_afterView(16.0, &access);
+        pages[3].setCustomSpacing_afterView(16.0, &map_card);
         pages[0].setHidden(false);
         arrangement
             .widthAnchor()
@@ -1451,9 +2282,28 @@ impl Delegate {
             .setActive(true);
         map.setEdgeInsets(insets(ROW));
 
-        let content = column(&[&header, &pages[0], &pages[1], &pages[2]], 12.0, mtm);
+        let invalid_row = row(&[&invalid], mtm);
+        let content = column(
+            &[
+                &header,
+                &invalid_row,
+                &pages[0],
+                &pages[1],
+                &pages[2],
+                &pages[3],
+            ],
+            12.0,
+            mtm,
+        );
         content.setEdgeInsets(insets(20.0));
-        for view in [&header, &pages[0], &pages[1], &pages[2]] {
+        for view in [
+            &header,
+            &invalid_row,
+            &pages[0],
+            &pages[1],
+            &pages[2],
+            &pages[3],
+        ] {
             view.widthAnchor()
                 .constraintEqualToAnchor_constant(&content.widthAnchor(), -40.0)
                 .setActive(true);
@@ -1546,6 +2396,22 @@ impl Delegate {
             desks,
             fields,
             show_server,
+            viewer_kind,
+            viewer_preview,
+            public_kind,
+            public_preview,
+            local_kind,
+            local_preview,
+            expose_server_row,
+            expose_public_row,
+            local_port_row,
+            local_mtls_row,
+            local_self_row,
+            local_san_input,
+            local_cert_info,
+            local_custom_row,
+            local_custom_info,
+            local_mtls_certs_row,
             invalid,
             screen,
             control,
@@ -1662,10 +2528,14 @@ fn secondary(text: &NSString, mtm: MainThreadMarker) -> Retained<NSTextField> {
 }
 
 /// Secondary text in one or more lines.
-fn wrapping(width: f64, mtm: MainThreadMarker) -> Retained<NSTextField> {
+fn wrapping(_width: f64, mtm: MainThreadMarker) -> Retained<NSTextField> {
     let label = NSTextField::wrappingLabelWithString(ns_string!(""), mtm);
     label.setTextColor(Some(&NSColor::secondaryLabelColor()));
-    label.setPreferredMaxLayoutWidth(width);
+    label.setPreferredMaxLayoutWidth(0.0);
+    label.setContentCompressionResistancePriority_forOrientation(
+        250.0,
+        NSLayoutConstraintOrientation::Horizontal,
+    );
     label.setSelectable(false);
     label
 }

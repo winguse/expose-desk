@@ -38,9 +38,26 @@ const fn key(name: &'static str, label: &'static str, default: &'static str, kin
     }
 }
 
-pub const KEYS: [Key; 9] = [
+pub const DEFAULT_VIEWER_URL: &str = "https://wingu.se/expose-desk/viewer/";
+
+pub const KEYS: [Key; 14] = [
+    key(
+        "expose-enabled",
+        "Enable expose-rs tunnel",
+        "off",
+        Kind::OnOff,
+    ),
     key("server", "Server URL", "not set", Kind::Secret),
     key("public-url", "Public URL", "from server", Kind::Text),
+    key("viewer-url", "Viewer URL", "built-in", Kind::Text),
+    key("local-mode", "Local server", "off", Kind::Text),
+    key("local-port", "Local port", "8443", Kind::Text),
+    key(
+        "local-mtls",
+        "Require client certificate (mTLS)",
+        "off",
+        Kind::OnOff,
+    ),
     key("fps", "Maximum fps", "60", Kind::Text),
     key("max-kbps", "Maximum kbps", "20000", Kind::Text),
     key("audio", "Audio", "on", Kind::OnOff),
@@ -79,6 +96,9 @@ pub fn check(name: &str, value: &str) -> Result<(), String> {
         && match name {
             "server" => derive_public_url(value).is_some(),
             "public-url" => public_origin(value).is_some(),
+            "viewer-url" => viewer_origin(value).is_some(),
+            "local-mode" => matches!(value, "off" | "http" | "self-signed" | "custom"),
+            "local-port" => value.parse::<u16>().is_ok_and(|p| p > 0),
             "fps" => value.parse().is_ok_and(|v: u8| (1..=120).contains(&v)),
             "max-kbps" => value.parse().is_ok_and(|v: u32| v > 0),
             "hotkey" => value == "none" || parse_hotkey(value).is_some(),
@@ -90,6 +110,9 @@ pub fn check(name: &str, value: &str) -> Result<(), String> {
     let rule = match name {
         "server" => "must be wss://host/token or wss://host/token/domain",
         "public-url" => "must be https://host",
+        "viewer-url" => "must be https://host/path",
+        "local-mode" => "must be off, http, self-signed or custom",
+        "local-port" => "must be a port from 1 to 65535",
         "fps" => "must be a number from 1 to 120",
         "max-kbps" => "must be a number above 0",
         "hotkey" => {
@@ -171,7 +194,7 @@ fn split_url<'a>(url: &'a str, secure: &str, plain: &str) -> Option<(bool, &'a s
     (clean && !host.is_empty() && (tls || local)).then_some((tls, authority, path))
 }
 
-fn derive_public_url(server: &str) -> Option<String> {
+pub fn derive_public_url(server: &str) -> Option<String> {
     let (tls, authority, path) = split_url(server, "wss", "ws")?;
     let scheme = if tls { "https" } else { "http" };
     let (token, domain) = match path.split_once('/') {
@@ -198,6 +221,39 @@ pub fn mask_server(server: &str) -> String {
     format!("{scheme}//{host}/••••••{slash}{domain}")
 }
 
+/// Extracts `scheme://authority` from a valid external viewer URL (`https://...` or loopback `http://...`).
+pub fn viewer_origin(url: &str) -> Option<String> {
+    let (tls, authority, _) = split_url(url, "https", "http")?;
+    let scheme = if tls { "https" } else { "http" };
+    Some(format!("{scheme}://{authority}"))
+}
+
+/// Builds a pairing link. Uses `#code` for the built-in viewer, or `#ws=<url>&code=<code>` for an external viewer.
+pub fn viewer_link(endpoint_origin: &str, viewer_url: &str, code: &str) -> String {
+    if viewer_url.is_empty() {
+        return format!("{}{code}", ensure_hash(endpoint_origin));
+    }
+    let ws_base = endpoint_origin
+        .trim_end_matches('/')
+        .replacen("https://", "wss://", 1)
+        .replacen("http://", "ws://", 1);
+    let ws = format!("{ws_base}/ws");
+    let mut encoded = String::with_capacity(ws.len() * 3);
+    for b in ws.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            encoded.push(b as char);
+        } else {
+            encoded.push_str(&format!("%{b:02X}"));
+        }
+    }
+    let base = viewer_url.split('#').next().unwrap_or(viewer_url);
+    format!("{base}#ws={encoded}&code={code}")
+}
+
+fn ensure_hash(origin: &str) -> String {
+    format!("{}/#", origin.trim_end_matches('/'))
+}
+
 fn public_origin(url: &str) -> Option<String> {
     let (_, _, path) = split_url(url, "https", "http")?;
     path.is_empty()
@@ -208,16 +264,44 @@ fn public_origin(url: &str) -> Option<String> {
 pub fn resolve(values: &Values) -> Result<(Settings, String), String> {
     let get = |name| values.get(name).map_or("", String::as_str);
     let on = |name| get(name) != "off";
-    let server = get("server");
+    let expose_on = get("expose-enabled") == "on";
+    let server = if expose_on { get("server") } else { "" };
+    let local_mode = crate::local::Mode::parse(get("local-mode"));
+    let local_port = get("local-port").parse().unwrap_or(8443);
     let origin = match get("public-url") {
-        "" => derive_public_url(server),
-        url => public_origin(url),
+        "" => {
+            if expose_on {
+                if server.is_empty() {
+                    return Err("Set the server URL first (wss://host/token).".into());
+                }
+                derive_public_url(server)
+            } else {
+                crate::local::local_origin(local_mode, local_port)
+            }
+        }
+        url => {
+            if expose_on && server.is_empty() {
+                return Err("Set the server URL first (wss://host/token).".into());
+            }
+            if !expose_on && local_mode == crate::local::Mode::Off {
+                None
+            } else {
+                public_origin(url)
+            }
+        }
     };
-    let (false, Some(origin)) = (server.is_empty(), origin) else {
-        return Err("Set the server URL first (wss://host/token). Use: make server, or: expose-desk config set server -".into());
+    let Some(origin) = origin else {
+        return Err("Enable the expose-rs tunnel or the local server under Connection.".into());
     };
     let settings = Settings {
         server_url: server.into(),
+        viewer_origin: match get("viewer-url") {
+            "" => None,
+            url => viewer_origin(url),
+        },
+        local_mode,
+        local_port,
+        local_mtls: get("local-mtls") == "on",
         // `check` accepted all values, so a parse error can only be an empty value.
         fps: get("fps").parse().unwrap_or(60),
         max_kbps: get("max-kbps").parse().unwrap_or(20000),
@@ -355,7 +439,7 @@ pub fn keychain_has(account: &str) -> bool {
     unsafe { SecItemCopyMatching(query.as_opaque(), std::ptr::null_mut()) == errSecSuccess }
 }
 
-fn keychain_get(account: &str) -> Result<Option<String>, String> {
+pub fn keychain_get(account: &str) -> Result<Option<String>, String> {
     // SAFETY: these are framework constants. kCFBooleanTrue is never null.
     let extra = unsafe { (kSecReturnData, kCFBooleanTrue.unwrap().as_ref()) };
     let query = keychain_query(account, &[extra]);
@@ -377,7 +461,17 @@ fn keychain_get(account: &str) -> Result<Option<String>, String> {
         .map_err(|_| "Keychain returned invalid text".into())
 }
 
-fn keychain_set(account: &str, value: &str) -> Result<(), String> {
+fn keychain_check_for(account: &str, status: i32) -> Result<(), String> {
+    if status == -25244 {
+        return Err(format!(
+            "Keychain refused modifying '{account}' (-25244: item belongs to an older build signature). \
+             Open Keychain Access, delete the '{SERVICE}' entry for '{account}', and try again."
+        ));
+    }
+    keychain_check(status)
+}
+
+pub fn keychain_set(account: &str, value: &str) -> Result<(), String> {
     let query = keychain_query(account, &[]);
     if value.is_empty() {
         // SAFETY: the query has the correct types.
@@ -385,7 +479,7 @@ fn keychain_set(account: &str, value: &str) -> Result<(), String> {
         if status == errSecItemNotFound {
             return Ok(());
         }
-        return keychain_check(status);
+        return keychain_check_for(account, status);
     }
     let data = CFData::from_bytes(value.as_bytes());
     // SAFETY: this is a framework constant.
@@ -398,7 +492,8 @@ fn keychain_set(account: &str, value: &str) -> Result<(), String> {
         // SAFETY: same as above.
         status = unsafe { SecItemAdd(item.as_opaque(), std::ptr::null_mut()) };
     }
-    keychain_check(status)
+    // Never delete-and-readd on -25244: if SecItemAdd fails afterwards, the old value would be lost permanently.
+    keychain_check_for(account, status)
 }
 
 #[cfg(test)]
@@ -407,6 +502,28 @@ mod tests {
 
     fn values(list: &[(&'static str, &str)]) -> Values {
         list.iter().map(|(k, v)| (*k, v.to_string())).collect()
+    }
+
+    #[test]
+    fn builds_viewer_links_with_fragment() {
+        assert_eq!(
+            viewer_link("https://mac.example.com/", "", "abc123"),
+            "https://mac.example.com/#abc123"
+        );
+        assert_eq!(
+            viewer_link(
+                "https://mac.example.com/",
+                "https://wingu.se/expose-desk/viewer/",
+                "abc123"
+            ),
+            "https://wingu.se/expose-desk/viewer/#ws=wss%3A%2F%2Fmac.example.com%2Fws&code=abc123"
+        );
+        assert!(check("viewer-url", "https://wingu.se/expose-desk/viewer/").is_ok());
+        assert!(check("viewer-url", "http://example.com/viewer/").is_err());
+        assert!(check("local-mode", "self-signed").is_ok());
+        assert!(check("local-mode", "bogus").is_err());
+        assert!(check("local-port", "8443").is_ok());
+        assert!(check("local-port", "0").is_err());
     }
 
     #[test]
@@ -490,11 +607,19 @@ mod tests {
 
     #[test]
     fn resolves_defaults_and_values() {
-        let (s, origin) = resolve(&values(&[("server", "wss://h/t")])).unwrap();
+        // By default neither expose-rs nor local server is enabled.
+        assert!(resolve(&values(&[])).is_err());
+
+        let (s, origin) = resolve(&values(&[
+            ("expose-enabled", "on"),
+            ("server", "wss://h/t"),
+        ]))
+        .unwrap();
         assert_eq!((s.fps, s.max_kbps, s.audio), (60, 20000, true));
         assert_eq!(origin, "https://h/");
 
         let set = values(&[
+            ("expose-enabled", "on"),
             ("server", "wss://h/t"),
             ("public-url", "https://p"),
             ("fps", "30"),
@@ -504,7 +629,17 @@ mod tests {
         assert_eq!((s.fps, s.files, s.clipboard), (30, false, true));
         assert_eq!(origin, "https://p/");
 
-        assert!(resolve(&values(&[("public-url", "https://p")])).is_err());
+        // Local-only mode works without expose-rs server.
+        let (s, origin) =
+            resolve(&values(&[("local-mode", "http"), ("local-port", "8080")])).unwrap();
+        assert!(s.server_url.is_empty());
+        assert_eq!(origin, "http://127.0.0.1:8080/");
+
+        assert!(resolve(&values(&[
+            ("expose-enabled", "on"),
+            ("public-url", "https://p")
+        ]))
+        .is_err());
     }
 
     #[test]

@@ -17,11 +17,13 @@ import { Scanner, secretIn } from './scan.js';
 
 const $ = (id) => document.getElementById(id);
 const SECRET = 'expose-desk secret';
+const WS_URL = 'expose-desk ws';
 const SCAN_HINT = 'Scan the QR code on the Mac, or open a one-time link from it.';
 const coarse = matchMedia('(pointer: coarse)').matches;
 const hdrScreen = matchMedia('(dynamic-range: high)');
 
 let secret = '';
+let wsUrl = '';
 // What the Mac permits. It sends it after each login and each change.
 let mayControl = false;
 let controls = false;
@@ -53,43 +55,88 @@ const buffered = () => (isDirect() ? current.direct : current?.session)?.buffere
 
 // ---- Login and connection ----
 
-/** Reads the secret from the link and removes it from the address bar. */
+/** Accepts only wss:// or loopback ws:// endpoints from the link fragment. */
+function validWsUrl(url) {
+  if (!url) return false;
+  try {
+    const u = new URL(url);
+    return u.protocol === 'wss:' || (u.protocol === 'ws:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '[::1]'));
+  } catch {
+    return false;
+  }
+}
+
+/** Reads the secret (and optional ws URL) from the link fragment and removes it from the address bar. */
 function takeSecret() {
   const raw = location.hash.slice(1);
   if (!raw) return false;
   history.replaceState(null, '', location.pathname + location.search);
-  try {
-    secret = decodeURIComponent(raw);
-  } catch {
-    secret = raw;
+  let nextSecret = '';
+  let nextWs = '';
+  if (raw.includes('=') && (raw.startsWith('ws=') || raw.startsWith('code=') || raw.includes('&code=') || raw.includes('&ws='))) {
+    const params = new URLSearchParams(raw);
+    nextSecret = params.get('code') ?? '';
+    const candidate = params.get('ws') ?? '';
+    nextWs = validWsUrl(candidate) ? candidate : '';
+  } else {
+    try {
+      nextSecret = decodeURIComponent(raw);
+    } catch {
+      nextSecret = raw;
+    }
   }
-  sessionStorage.setItem(SECRET, secret);
+  if (!nextSecret && !nextWs) return false;
+  secret = nextSecret;
+  wsUrl = nextWs;
+  if (secret) sessionStorage.setItem(SECRET, secret);
+  else sessionStorage.removeItem(SECRET);
+  if (wsUrl) sessionStorage.setItem(WS_URL, wsUrl);
+  else sessionStorage.removeItem(WS_URL);
   return true;
 }
 
 /** This tab always keeps the secret. The device keeps it only if the Mac permits that. */
 function keepSecret(keep) {
   sessionStorage.setItem(SECRET, secret);
-  if (keep) localStorage.setItem(SECRET, secret);
-  else localStorage.removeItem(SECRET);
+  if (wsUrl) sessionStorage.setItem(WS_URL, wsUrl);
+  else sessionStorage.removeItem(WS_URL);
+  if (keep) {
+    localStorage.setItem(SECRET, secret);
+    if (wsUrl) localStorage.setItem(WS_URL, wsUrl);
+    else localStorage.removeItem(WS_URL);
+  } else {
+    localStorage.removeItem(SECRET);
+    localStorage.removeItem(WS_URL);
+  }
+}
+
+function isExternalWs(url) {
+  if (!url) return false;
+  try {
+    return new URL(url).origin !== location.origin.replace(/^http/, 'ws');
+  } catch {
+    return true;
+  }
 }
 
 function card(message, button) {
   showCamera(false);
   $('card').hidden = false;
   $('message').textContent = message;
-  $('scan').hidden = !button || !!secret || !navigator.mediaDevices;
-  $('connect').hidden = !button || !secret;
+  const canConnect = !!secret || !!wsUrl;
+  $('scan').hidden = !button || canConnect || !navigator.mediaDevices;
+  $('connect').hidden = !button || !canConnect;
   $('connect').textContent = button ?? '';
   $('cancel').hidden = !!button || !codecs;
-  if (button && secret) $('connect').focus();
+  if (button && canConnect) $('connect').focus();
 }
 
 function connect() {
   clearTimeout(retryTimer);
   retryTimer = 0;
   card('Connecting…');
-  const c = { ws: new WebSocket(location.origin.replace(/^http/, 'ws') + '/ws'), unanswered: 0 };
+  const target = wsUrl || location.origin.replace(/^http/, 'ws') + '/ws';
+  const c = { ws: new WebSocket(target), unanswered: 0 };
   current = c;
   c.timer = setTimeout(() => lost(c), 20000);
   c.ws.onclose = () => lost(c);
@@ -286,20 +333,24 @@ function ended(c, code, error) {
   }[code];
   if (code === 4004) return directLost(c);
   if (!text) return lost(c);
+  const mtlsProbe = code === 4001 && !secret;
   stop(c);
   if (code === 4001 || code === 4005 || error?.login) forget();
-  card(error?.message ?? text, 'Connect');
+  card(mtlsProbe ? SCAN_HINT : (error?.message ?? text), 'Connect');
 }
 
 function forget() {
   secret = '';
+  wsUrl = '';
   sessionStorage.removeItem(SECRET);
+  sessionStorage.removeItem(WS_URL);
   localStorage.removeItem(SECRET);
+  localStorage.removeItem(WS_URL);
 }
 
 $('card').addEventListener('submit', (e) => {
   e.preventDefault();
-  if (!secret) return;
+  if (!secret && !wsUrl) return;
   retry = 0;
   connect();
 });
@@ -1357,7 +1408,8 @@ function popInSafari() {
   const code = btoa(String.fromCharCode(...bits)).replace(/\+/g, '-').replace(/\//g, '_').slice(0, 22);
   send('AddCode', { text: code });
   const id = showsFit() ? fitSource : shown; // the fitted display ends with this session
-  location.href = `x-safari-${location.origin}/?pip=${id}#${code}`;
+  const hash = wsUrl ? `ws=${encodeURIComponent(wsUrl)}&code=${encodeURIComponent(code)}` : code;
+  location.href = `x-safari-${location.origin}${location.pathname}?pip=${id}#${hash}`;
 }
 // A browser starts picture in picture only after a tap.
 $('pop').addEventListener('click', () => {
@@ -1585,9 +1637,23 @@ if (coarse) setInterval(fit, 250);
 // ---- Start ----
 
 const fromLink = takeSecret();
-if (!fromLink) secret = sessionStorage.getItem(SECRET) ?? localStorage.getItem(SECRET) ?? '';
+if (!fromLink) {
+  secret = sessionStorage.getItem(SECRET) ?? localStorage.getItem(SECRET) ?? '';
+  const savedWs = sessionStorage.getItem(WS_URL) ?? localStorage.getItem(WS_URL) ?? '';
+  wsUrl = validWsUrl(savedWs) ? savedWs : '';
+}
 if (!isSecureContext) card('This page needs HTTPS.');
 else if (!(codecs = await supportedCodecs())) {
   card('This browser cannot show the video (WebCodecs with H.264 or HEVC). Use a current version of Chrome, Edge, Safari or Firefox.');
-} else if (secret) connect();
-else card(SCAN_HINT, 'Connect');
+} else if (wsUrl && isExternalWs(wsUrl)) {
+  // Always confirm the target host when connecting from an external static viewer (e.g. GitHub Pages).
+  const target = new URL(wsUrl).host;
+  card(`Ready to connect to ${target}. Only continue if you trust this server.`, 'Connect');
+} else if (secret) {
+  connect();
+} else if (!location.hostname.endsWith('.github.io') && location.hostname !== 'wingu.se') {
+  // On self-hosted origins, probe once for mTLS certificate login.
+  connect();
+} else {
+  card(SCAN_HINT, 'Connect');
+}

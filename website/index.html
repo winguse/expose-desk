@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>expose-desk — Control your Mac from any browser</title>
+  <meta name="description" content="A tiny Rust remote desktop host for macOS. Hardware-accelerated HDR video, end-to-end encryption, WebRTC direct connections, and zero open ports by default.">
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="nav">
+    <div class="container nav-inner">
+      <a class="brand" href="#">
+        <img src="./icon.svg" alt="expose-desk icon">
+        <span>expose-desk</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#features" data-i18n="nav.features">Features</a>
+        <a href="#security" data-i18n="nav.security">Security</a>
+        <a href="#modes" data-i18n="nav.modes">Connect Modes</a>
+        <a href="#install" data-i18n="nav.install">Install</a>
+      </nav>
+      <div class="nav-actions">
+        <a class="btn btn-ghost" href="./viewer/" data-i18n="nav.viewer">Open Viewer</a>
+        <button id="lang-toggle" class="lang-btn" type="button">中文</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container">
+        <div class="badge">
+          <span class="dot"></span>
+          <span data-i18n="hero.badge">macOS 14+ · Single ~2.8 MB Rust binary · Zero open ports by default</span>
+        </div>
+        <h1><span class="gradient-text" data-i18n="hero.title">Your Mac, in any browser. Fast, private, zero bloat.</span></h1>
+        <p class="lead" data-i18n="hero.lead">
+          Control your Mac from Chrome, Safari, Edge, or iPhone with hardware-accelerated HDR video, end-to-end encryption, and zero third-party viewer apps. Connect through your expose-rs tunnel, direct WebRTC, or an optional local HTTPS port.
+        </p>
+        <div class="hero-cta">
+          <a id="download-btn" class="btn btn-primary" href="https://github.com/winguse/expose-desk/releases/latest">
+            <span data-i18n="hero.download">Download for Apple Silicon</span>
+            <span id="release-version" style="opacity:.82;font-size:13px;">v0.1.0</span>
+          </a>
+          <a class="btn btn-secondary" href="./viewer/" data-i18n="hero.open_viewer">Launch Static Viewer</a>
+          <a class="btn btn-secondary" href="https://github.com/winguse/expose-desk" data-i18n="hero.github">View on GitHub</a>
+        </div>
+        <div class="hero-meta">
+          <span data-i18n="hero.meta1">Apple Silicon native</span>
+          <span>·</span>
+          <span data-i18n="hero.meta2">AGPL-3.0 Open Source</span>
+          <span>·</span>
+          <span data-i18n="hero.meta3">No password · One-time QR</span>
+        </div>
+
+        <div class="preview-wrap">
+          <div class="preview-bar">
+            <div class="traffic"><i></i><i></i><i></i></div>
+            <div class="addr">https://wingu.se/expose-desk/viewer/#ws=wss://mac.example.com/ws&amp;code=••••••••</div>
+          </div>
+          <div class="preview-screen">
+            <div class="stat-tile">
+              <strong data-i18n="stats.bin">~2.8 MB</strong>
+              <span data-i18n="stats.bin_desc">Single Rust binary with menu bar app &amp; CLI</span>
+            </div>
+            <div class="stat-tile">
+              <strong data-i18n="stats.enc">E2EE v2</strong>
+              <span data-i18n="stats.enc_desc">P-256 ECDH + HKDF + HMAC + AES-256-GCM</span>
+            </div>
+            <div class="stat-tile">
+              <strong data-i18n="stats.hdr">4K · 60fps · HDR</strong>
+              <span data-i18n="stats.hdr_desc">VideoToolbox + WebCodecs + WebGPU PQ</span>
+            </div>
+            <div class="stat-tile">
+              <strong data-i18n="stats.ports">0 open ports</strong>
+              <span data-i18n="stats.ports_desc">Default outgoing tunnel — opt-in local HTTPS</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <div class="container">
+        <div class="section-head">
+          <div class="eyebrow" data-i18n="feat.eyebrow">Built for speed &amp; craft</div>
+          <h2 data-i18n="feat.title">Every frame feels local.</h2>
+          <p data-i18n="feat.sub">Native macOS capture and encoding paired with modern browser decoders — no heavy electron client, no laggy JPEG loops.</p>
+        </div>
+        <div class="grid-3">
+          <article class="card">
+            <div class="icon-box">⚡</div>
+            <h3 data-i18n="feat.f1_t">Hardware Video &amp; Adaptive Rate</h3>
+            <p data-i18n="feat.f1_d">ScreenCaptureKit + VideoToolbox encode H.264/HEVC straight to WebCodecs. Smart congestion control lowers bitrate before resolution and never drops keyframes.</p>
+          </article>
+          <article class="card">
+            <div class="icon-box">🌐</div>
+            <h3 data-i18n="feat.f2_t">Direct WebRTC + Tunnel Fallback</h3>
+            <p data-i18n="feat.f2_d">When networks allow, browsers upgrade to direct UDP data channels (str0m) for lower latency. Otherwise your expose-rs tunnel seamlessly carries everything.</p>
+          </article>
+          <article class="card">
+            <div class="icon-box">✨</div>
+            <h3 data-i18n="feat.f3_t">True HDR via WebGPU</h3>
+            <p data-i18n="feat.f3_d">Automatic Display P3 + PQ 10-bit HEVC pipeline rendered through WebGPU so highlights stay crisp on HDR displays without any configuration.</p>
+          </article>
+          <article class="card">
+            <div class="icon-box">🖥️</div>
+            <h3 data-i18n="feat.f4_t">Virtual Displays &amp; Fit Screen</h3>
+            <p data-i18n="feat.f4_d">Spawn persistent HiDPI virtual displays, mirror all monitors into one desktop, or snap windows into halves straight from your phone or tablet.</p>
+          </article>
+          <article class="card">
+            <div class="icon-box">✍️</div>
+            <h3 data-i18n="feat.f5_t">Made for Touch &amp; Apple Pencil</h3>
+            <p data-i18n="feat.f5_d">Four touch modes — Trackpad, Follow finger, Touch screen (flick &amp; glide), and Pencil with pressure and tilt support on iPad.</p>
+          </article>
+          <article class="card">
+            <div class="icon-box">🕶️</div>
+            <h3 data-i18n="feat.f6_t">Curtain Mode (Privacy Screen)</h3>
+            <p data-i18n="feat.f6_d">Blacks out your Mac screens, turns off backlight or puts DDC/CI monitors to standby, and blocks local input while you work remotely. Hold Esc for 3s to hard-lock.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="security">
+      <div class="container">
+        <div class="section-head">
+          <div class="eyebrow" data-i18n="sec.eyebrow">Zero-trust by design</div>
+          <h2 data-i18n="sec.title">Security that doesn’t ask for blind faith.</h2>
+          <p data-i18n="sec.sub">Your secrets stay after #, never leave your devices, and every viewer gets its own revocable grant.</p>
+        </div>
+        <div class="flow">
+          <div class="flow-step">
+            <span class="num">01 / ACCESS</span>
+            <h4 data-i18n="sec.s1_t">No passwords to leak</h4>
+            <p data-i18n="sec.s1_d">Pair new devices with a 30-second one-time QR code or 10-minute link. Pick View Only or Control, set an expiry, and revoke any device in one click.</p>
+          </div>
+          <div class="flow-step">
+            <span class="num">02 / CRYPTO</span>
+            <h4 data-i18n="sec.s2_t">Transcript-bound E2EE</h4>
+            <p data-i18n="sec.s2_d">Every session negotiates fresh ephemeral P-256 keys bound with HMAC proofs and encrypted with AES-256-GCM. Passive relays cannot read or modify traffic.</p>
+          </div>
+          <div class="flow-step">
+            <span class="num">03 / VIEWER</span>
+            <h4 data-i18n="sec.s3_t">Decoupled Static Viewer</h4>
+            <p data-i18n="sec.s3_d">Keep the default self-hosted viewer, or switch to this static GitHub Pages viewer (#ws=...&amp;code=...). A compromised tunnel server cannot alter your JS.</p>
+          </div>
+          <div class="flow-step">
+            <span class="num">04 / LOCAL TLS</span>
+            <h4 data-i18n="sec.s4_t">Name-Constrained Ephemeral CA &amp; mTLS</h4>
+            <p data-i18n="sec.s4_d">In LAN HTTPS mode, expose-desk signs a leaf cert with a one-time Name-Constrained CA (pathlen:0) and immediately discards the CA private key. Enable optional mTLS for one-time encrypted .p12 / .mobileconfig certs.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="modes">
+      <div class="container">
+        <div class="section-head">
+          <div class="eyebrow" data-i18n="modes.eyebrow">Flexible networking</div>
+          <h2 data-i18n="modes.title">Use a tunnel, a proxy, or pure LAN.</h2>
+          <p data-i18n="modes.sub">Default behavior opens zero listening ports. Choose exactly how you want to connect in the Connection tab.</p>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th data-i18n="modes.col_mode">Mode</th>
+                <th data-i18n="modes.col_default">Default</th>
+                <th data-i18n="modes.col_best">Best for</th>
+                <th data-i18n="modes.col_sec">Security</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong data-i18n="modes.m1">Expose Tunnel</strong></td>
+                <td><span class="tag tag-blue" data-i18n="common.opt_in">Opt-in</span></td>
+                <td data-i18n="modes.m1_b">Remote access through your expose-rs server with no open ports</td>
+                <td data-i18n="modes.m1_s">E2EE v2 + optional static viewer</td>
+              </tr>
+              <tr>
+                <td><strong data-i18n="modes.m2">Localhost HTTP (127.0.0.1)</strong></td>
+                <td><span class="tag tag-blue" data-i18n="common.opt_in">Opt-in</span></td>
+                <td data-i18n="modes.m2_b">Putting Caddy, Nginx, cloudflared, or ssh -L in front</td>
+                <td data-i18n="modes.m2_s">Loopback-only Secure Context</td>
+              </tr>
+              <tr>
+                <td><strong data-i18n="modes.m3">LAN HTTPS (Self-signed)</strong></td>
+                <td><span class="tag tag-blue" data-i18n="common.opt_in">Opt-in</span></td>
+                <td data-i18n="modes.m3_b">Direct LAN use without any server or reverse proxy</td>
+                <td data-i18n="modes.m3_s">Name-Constrained ephemeral CA + leaf cert (.crt / .mobileconfig)</td>
+              </tr>
+              <tr>
+                <td><strong data-i18n="modes.m4">LAN HTTPS (Custom + mTLS)</strong></td>
+                <td><span class="tag tag-amber" data-i18n="common.opt_in">Opt-in</span></td>
+                <td data-i18n="modes.m4_b">Strict personal setups with your own cert and device certs</td>
+                <td data-i18n="modes.m4_s">Keychain-stored cert + TLS handshake client auth</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="install">
+      <div class="container">
+        <div class="section-head">
+          <div class="eyebrow" data-i18n="inst.eyebrow">Get started in 60 seconds</div>
+          <h2 data-i18n="inst.title">Install expose-desk</h2>
+        </div>
+        <div class="grid-2">
+          <div class="card">
+            <h3 data-i18n="inst.brew_t">Homebrew (Recommended)</h3>
+            <p data-i18n="inst.brew_d">Apple Silicon only. Installs Expose Desk.app into Applications.</p>
+            <div class="code-box">
+              <pre id="cmd-brew">brew tap winguse/expose-desk https://github.com/winguse/expose-desk
+brew install --cask expose-desk</pre>
+              <button class="copy-btn" type="button" data-copy="cmd-brew" data-i18n="common.copy">Copy</button>
+            </div>
+          </div>
+          <div class="card">
+            <h3 data-i18n="inst.dl_t">Direct Download</h3>
+            <p data-i18n="inst.dl_d">Grab the latest release zip and drag Expose Desk.app into Applications.</p>
+            <div style="margin-top:16px;">
+              <a id="download-btn-install" class="btn btn-primary" href="https://github.com/winguse/expose-desk/releases/latest">
+                expose-desk-macos-arm64.zip
+              </a>
+            </div>
+          </div>
+        </div>
+        <div class="callout" data-i18n="inst.note">
+          First launch note: releases are ad-hoc signed without Apple notarization. If macOS blocks the first launch, allow it in System Settings → Privacy &amp; Security → Open Anyway. Grant Screen Recording and Accessibility when prompted.
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div>
+        <strong>expose-desk</strong> <span id="footer-version">v0.1.0</span> ·
+        <span data-i18n="inst.credits">Inspired by TailRemote (AGPL-3.0). Built in Rust with no viewer app required.</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/winguse/expose-desk">GitHub</a>
+        <a href="https://github.com/winguse/expose-desk/releases">Releases</a>
+        <a href="./viewer/">Viewer</a>
+        <a href="https://github.com/winguse/expose-desk/blob/main/LICENSE">AGPL-3.0</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./i18n.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

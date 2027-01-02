@@ -519,7 +519,7 @@ impl Engine {
             Ok(frame) => frame,
             // The encoder is over its bit rate. Give it time.
             Err(force_key) => {
-                return self.retry_after(Duration::from_secs(1) / self.fps().into(), force_key)
+                return self.retry_after(Duration::from_secs(1) / u32::from(self.fps()), force_key)
             }
         };
         let mut sent = self.sent.lock().unwrap();

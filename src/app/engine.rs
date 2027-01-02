@@ -80,7 +80,9 @@ impl Engine {
         let Some(r) = &self.running else {
             return Err("The tunnel is not started. Use: expose-desk start".into());
         };
-        Ok(format!("{}#{}", r.origin, self.access.invite(invite, life)))
+        let viewer_url = r.values.get("viewer-url").map_or("", String::as_str);
+        let code = self.access.invite(invite, life);
+        Ok(config::viewer_link(&r.origin, viewer_url, &code))
     }
 
     fn save_grants(&mut self) {
@@ -193,6 +195,17 @@ impl Engine {
             }
             Request::Clients => Ok(self.clients_text()),
             Request::Revoke(id) => {
+                let mtls_fp = self.access.get(id).and_then(|g| g.mtls_fingerprint);
+                if let Some(fp) = mtls_fp {
+                    let certs = crate::local::load_client_certs()?;
+                    if let Some(cert) = certs.into_iter().find(|c| c.fingerprint == fp) {
+                        crate::local::revoke_client_cert(&cert.id)?;
+                    }
+                    self.access.revoke(id);
+                    self.save_grants();
+                    self.stop().await;
+                    return self.apply().await.map(|()| String::new());
+                }
                 self.access.revoke(id);
                 Ok(String::new())
             }
@@ -253,6 +266,21 @@ impl Engine {
                 if let Some(r) = &self.running {
                     let _ = r.commands.try_send(Command::DisconnectViewer);
                 }
+                Ok(String::new())
+            }
+            Request::Restart => {
+                self.stop().await;
+                self.apply().await.map(|()| String::new())
+            }
+            Request::EnsureMtls(label) => {
+                let certs = crate::local::load_client_certs()?;
+                let fp = certs
+                    .into_iter()
+                    .find(|c| c.label == label)
+                    .map(|c| c.fingerprint)
+                    .ok_or_else(|| format!("Client certificate '{label}' not found"))?;
+                self.access.login_mtls(&label, &fp);
+                self.save_grants();
                 Ok(String::new())
             }
             Request::Stop => unreachable!("`run` handles it"),

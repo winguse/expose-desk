@@ -30,7 +30,9 @@ async function derive(pair, hello, reply, secret) {
   const info = utf8.encode('expose-desk v1');
   const okm = await subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: th, info }, ikm, 512);
   // The secret has 128 random bits, so a slow key derivation is not necessary.
-  const key = await subtle.importKey('raw', utf8.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+  // WebCrypto rejects zero-length HMAC keys; use "mtls" when authenticating by client cert only.
+  const keyBytes = secret ? utf8.encode(secret) : utf8.encode('mtls');
+  const key = await subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
   return {
     v2h: await subtle.importKey('raw', okm.slice(0, 32), 'AES-GCM', false, ['encrypt']),
     h2v: await subtle.importKey('raw', okm.slice(32), 'AES-GCM', false, ['decrypt']),
