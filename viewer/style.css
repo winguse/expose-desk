@@ -1,0 +1,327 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f6f6f7;
+  --fg: #1b1b1f;
+  --line: #c9c9cf;
+  --accent: #0a5fd6;
+  --shadow: 0 2px 12px #0004;
+  font: 15px/1.4 system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #232327; --fg: #f1f1f4; --line: #4b4b53; --accent: #6aa8ff; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: #000; }
+#app { position: fixed; inset: 0 0 auto; height: 100%; display: flex; flex-direction: column; color: var(--fg);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+
+#stage { flex: 1; min-height: 0; position: relative; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+#screen { position: absolute; left: 0; top: 0; }
+/* The source of picture in picture. Safari needs it in the layout. */
+#small { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+#pointer {
+  position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border-radius: 50%; pointer-events: none;
+  background: #0a5fd666; border: 2px solid #fff; box-shadow: 0 0 3px #000; opacity: 0; transition: opacity .3s;
+}
+#pointer.image { border: 0; border-radius: 0; box-shadow: none; background: center / 100% 100% no-repeat; }
+#pointer.on, #pointer.always { opacity: 1; transition: none; }
+
+button, summary, select, input, textarea {
+  font: inherit; color: inherit; background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px;
+}
+button, summary { cursor: pointer; list-style: none; white-space: nowrap; touch-action: manipulation; }
+summary::-webkit-details-marker { display: none; }
+button:disabled { opacity: .5; cursor: default; }
+button[aria-pressed=true], details[open] > summary { background: var(--accent); color: var(--bg); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+#card, .panel, #toast { background: var(--bg); border-radius: 10px; box-shadow: var(--shadow); }
+#card {
+  position: absolute; z-index: 3; left: 50%; top: 40%; transform: translate(-50%, -50%);
+  width: min(340px, calc(100% - 32px)); padding: 20px; display: grid; gap: 12px;
+}
+#pop { position: absolute; z-index: 2; left: 50%; top: 45%; transform: translate(-50%, -50%); padding: 16px 20px; border-radius: 12px; box-shadow: var(--shadow); }
+#card h1 { margin: 0; font-size: 18px; }
+#card p { margin: 0; }
+#camera { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; background: #000; }
+#password { display: block; width: 100%; margin-top: 4px; font-size: 16px; }
+
+#app svg { width: 24px; height: 24px; display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* app.js sets --space: the height for a panel. */
+.panel {
+  position: absolute; margin: 6px 0; padding: 12px; width: min(300px, calc(100vw - 12px));
+  display: grid; gap: 10px; max-height: var(--space); overflow: auto;
+}
+.panel h2 { margin: 0; font-size: 15px; }
+.panel fieldset { border: 1px solid var(--line); border-radius: 6px; display: grid; gap: 8px; }
+/* The full width of a phone. A long display name must not make the panel wider. */
+#settings {
+  width: min(480px, calc(100vw - 12px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  grid-template-columns: minmax(0, 1fr); overflow-x: hidden;
+}
+#settings label:has(select) { display: flex; align-items: center; gap: 8px; }
+#settings select { flex: 1; min-width: 0; text-overflow: ellipsis; }
+#servers { display: block; width: 100%; margin: 4px 0 8px; font-size: 16px; resize: vertical; }
+#settings fieldset { min-width: 0; }
+#settings dl { margin: 0; display: grid; grid-template-columns: auto auto; justify-content: start; gap: 4px 16px; font-size: 13px; }
+#settings dd { margin: 0; opacity: .7; }
+.panel small { opacity: .7; margin-top: -6px; }
+.shortcuts { grid-template-columns: 1fr auto; align-items: center; }
+#shortcuts-list, #shortcuts-form { grid-column: 1 / -1; display: grid; gap: 8px; }
+#shortcuts-list { grid-template-columns: 1fr 1fr; }
+#shortcuts-list button { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#shortcuts-form div { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+#shortcuts-name { flex: 1; min-width: 0; font-size: 16px; }
+/*
+ * The buttons are in two bars beside the picture, and never on it. Small screens: above and below. Low screens, such
+ * as a phone in landscape: at the sides. Large screens: both together in one row at the top.
+ */
+#app { padding-bottom: 0; }
+#top, #bottom {
+  position: relative; z-index: 2; flex: none; display: flex; align-items: center; padding: 0 8px; background: #000;
+  user-select: none; -webkit-user-select: none;
+}
+#app:not(.live) :is(#top, #bottom) { visibility: hidden; } /* keeps the size of the stage */
+/* A part of the area of the home indicator is free for the buttons. */
+#bottom { order: 1; justify-content: space-between; padding-bottom: calc(env(safe-area-inset-bottom) * .3); }
+/* The key bar is above it, and the soft keyboard is on the area of the home indicator. */
+:where(#app:has(#keys.open)) #bottom { padding-bottom: 0; }
+#top > button, #bottom > button, #actions button, #top > details > summary, #bottom > details > summary {
+  width: 48px; height: 44px; padding: 0; border: 0; border-radius: 12px; background: none; color: #fff;
+  display: flex; align-items: center; justify-content: center;
+}
+:is(#top > button, #actions button)[aria-pressed=true], :is(#top, #bottom) > details[open] > summary { color: #6aa8ff; background: none; }
+#top > * { flex: 1 1 0; min-width: 0; }
+#top > details > summary { width: auto; }
+@media (hover: hover) {
+  :is(#top > button, #bottom > button, #actions button, #strip button, #top > details > summary, #bottom > details > summary):hover { background: #fff2; }
+}
+
+/* The buttons, or after a tap on the stack the windows, in one row that scrolls */
+#actions, #strip {
+  flex: 1; min-width: 0; min-height: 0; display: flex; overflow: auto; overscroll-behavior: contain; scrollbar-width: none; touch-action: pan-x;
+}
+#actions > span { display: contents; }
+#actions button, #strip button { flex: none; width: var(--item, 48px); } /* --item: app.js */
+/* After a swipe too, the end cuts a button. Not with a mouse: the small steps of a wheel would go back. */
+@media (pointer: coarse) {
+  #actions, #strip { scroll-snap-type: both mandatory; }
+  #actions button, #strip button { scroll-snap-align: start; }
+}
+/* The end of a row fades if there is more. */
+#actions, #strip, #keys {
+  --before: 0px; --after: 0px; --to: right;
+  -webkit-mask-image: linear-gradient(to var(--to), #0000, #000 var(--before), #000 calc(100% - var(--after)), #0000);
+  mask-image: linear-gradient(to var(--to), #0000, #000 var(--before), #000 calc(100% - var(--after)), #0000);
+}
+.before { --before: 40px !important; }
+.after { --after: 40px !important; }
+
+/* The icons of some apps, the active one in front */
+#bottom > #stack { width: 58px; flex: none; justify-content: flex-start; padding-left: 4px; }
+#stack img { width: 32px; height: 32px; position: relative; z-index: 2; pointer-events: none; }
+#stack:has(img) svg { display: none; }
+#stack img + img { width: 26px; height: 26px; margin-left: -18px; z-index: 1; opacity: .8; }
+#stack img + img + img { z-index: 0; opacity: .5; }
+#strip button { position: relative; height: 44px; padding: 0; border: 0; border-radius: 12px; background: none; }
+#strip img { display: block; width: 32px; height: 32px; margin: auto; pointer-events: none; -webkit-touch-callout: none; }
+#strip [aria-current=true]::after { content: ''; position: absolute; left: calc(50% - 2px); bottom: 0; width: 4px; height: 4px; border-radius: 2px; background: #fff; }
+#bottom:not(.unfolded) > #strip:not(.open), #bottom:not(.unfolded) > #strip:not(.open) + #launcher, #bottom.unfolded > #stack, #bottom:has(#strip.open) :is(#stack, #actions, #shortcuts-panel) { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  #stack, #actions { animation: show .2s ease-out; }
+  @keyframes show { from { opacity: 0; transform: translateX(16px); } }
+}
+
+#top .panel { top: 100%; right: 6px; }
+#bottom .panel { bottom: 100%; right: 6px; }
+#shade { display: none; position: absolute; inset: 0; z-index: 1; }
+#app:has(details[open], #window-menu:not([hidden]), #display-menu:not([hidden])) #shade { display: block; }
+#window-menu, #display-menu { z-index: 3; margin: 0; padding: 6px; gap: 2px; width: 260px; }
+#window-menu button, #display-menu button {
+  display: flex; align-items: center; gap: 10px; min-height: 40px; min-width: 0; border: 0; background: none; text-align: left; white-space: normal;
+}
+#window-menu svg, #display-menu svg { flex: none; }
+#window-menu kbd { margin-left: auto; font: inherit; opacity: .6; }
+#move-list { display: contents; }
+@media (hover: hover) { #window-menu button:hover, #display-menu button:hover { background: #8883; } }
+@media (max-height: 500px) and (orientation: landscape) { #window-menu { grid-template-columns: 1fr 1fr; width: 420px; } }
+#handle { display: none; }
+
+@media (max-height: 500px) and (orientation: landscape) {
+  #app { padding-bottom: env(safe-area-inset-bottom); display: grid; grid-template: "top stage bottom" minmax(0, 1fr) "top keys bottom" auto / auto minmax(0, 1fr) auto; }
+  #top { grid-area: top; }
+  #stage { grid-area: stage; }
+  #bottom { grid-area: bottom; }
+  #keys.open { grid-area: keys; }
+  /* They scroll if the soft keyboard leaves little height. The panels are not inside of the scroll area: #app positions them. */
+  #top, #bottom { --to: bottom; position: static; flex-direction: column; padding: 6px 0; min-height: 0; overflow: hidden auto; scrollbar-width: none; touch-action: pan-y; }
+  #top { justify-content: space-between; }
+  #top > * { flex: none; }
+  :is(#top, #bottom):not(:has(details[open])) {
+    -webkit-mask-image: linear-gradient(#0000, #000 var(--before, 0px), #000 calc(100% - var(--after, 0px)), #0000);
+    mask-image: linear-gradient(#0000, #000 var(--before, 0px), #000 calc(100% - var(--after, 0px)), #0000);
+  }
+  #top > details > summary { width: 48px; }
+  #bottom > #stack { width: 48px; }
+  .panel { max-width: 60vw; max-height: calc(100% - 12px - env(safe-area-inset-bottom)); }
+  #top .panel { inset: 0 auto auto calc(env(safe-area-inset-left) + 48px); margin: 6px; }
+  #bottom .panel { inset: auto calc(env(safe-area-inset-right) + 48px) env(safe-area-inset-bottom) auto; margin: 6px; }
+  #actions, #strip { --to: bottom; flex-direction: column; touch-action: pan-y; }
+  #actions button, #strip button { width: 48px; }
+  :is(#top, #bottom) :is(button, summary):not(.panel *) { height: var(--item, 44px); }
+  /* Above the soft keyboard, the side is too short for buttons that do not scroll. */
+  #app:has(#keys.open) { padding-bottom: 0; }
+  #app:has(#keys.open) :is(#actions, #strip) { flex: none; overflow: visible; -webkit-mask-image: none; mask-image: none; }
+  #app:has(#keys.open) #bottom > * { flex-shrink: 0; }
+}
+
+@media (min-width: 900px) and (min-height: 501px) {
+  #app { padding-bottom: env(safe-area-inset-bottom); display: grid; grid-template: "bottom top" auto "stage stage" minmax(0, 1fr) "keys keys" auto / minmax(0, 1fr) auto; }
+  #top { grid-area: top; }
+  #stage { grid-area: stage; }
+  #bottom { grid-area: bottom; justify-content: flex-start; padding-bottom: 0; }
+  #keys.open { grid-area: keys; }
+  #top > * { flex: none; }
+  #top > details > summary { width: 48px; }
+  #actions, #strip { flex: 0 1 auto; }
+  #bottom .panel { top: 100%; right: auto; bottom: auto; }
+
+  /* Full screen with a mouse: the bar is on the picture, but only after the pointer goes to the handle. */
+  .full #stage { grid-row: 1 / 3; }
+  .full .panel { max-height: calc(var(--space) - 44px); }
+  .full :is(#top, #bottom) { transition: transform .2s, visibility .2s; }
+  .full:not(.peek) :is(#top, #bottom) { transform: translateY(-100%); visibility: hidden; }
+}
+#stage { --top: 6px; }
+.full #stage { --top: 50px; } /* below the bar */
+#stats {
+  position: absolute; z-index: 1; right: 6px; top: var(--top); padding: 1px 7px;
+  border-radius: 6px; font-size: 11px; font-variant-numeric: tabular-nums; color: #fff; background: #0009; cursor: pointer; touch-action: none;
+}
+#stats[data-bottom] { top: auto; bottom: 6px; }
+#stats.detail { width: 320px; max-width: calc(100% - 12px); box-sizing: border-box; padding: 6px 10px 8px; background: #000d; }
+#stats-detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px 16px; margin-top: 4px; }
+#stats dl { display: grid; grid-template-columns: auto 1fr; gap: 0 10px; margin: 0; align-content: start; }
+#stats dt, .graph-head { color: #fffb; }
+#stats dd { margin: 0; overflow-wrap: anywhere; }
+.graph-head { display: flex; justify-content: space-between; gap: 8px; white-space: nowrap; }
+.graph-head span:last-child { color: #fff; }
+#stats canvas { display: block; width: 100%; height: 36px; margin-bottom: 4px; }
+@media (max-height: 500px) and (orientation: landscape) {
+  #stats.detail { width: 620px; }
+  #stats-detail { grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); }
+}
+#stats::after { content: ''; position: absolute; inset: -8px; } /* a larger area for a finger */
+#stats[data-left], #map[data-left] { right: auto; left: 6px; }
+/* The whole picture, with a frame around the visible part: in the bar, and larger below it. app.js sets the size. */
+.map { position: relative; overflow: hidden; border-radius: 3px; background: #000; box-shadow: 0 0 0 1px #fff6; }
+.map canvas { display: block; width: 100%; height: 100%; }
+.map span { position: absolute; border: 1px solid #6aa8ff; border-radius: 2px; box-shadow: 0 0 0 300px #0007; }
+#map {
+  position: absolute; z-index: 1; right: 6px; top: var(--top); border-radius: 6px;
+  box-shadow: 0 0 0 1px #fff6, 0 2px 8px #0008; opacity: .85; cursor: grab; touch-action: none;
+}
+#map span { border-width: 2px; border-radius: 4px; }
+#map-button { touch-action: none; }
+#map-button[aria-pressed=true] .map { box-shadow: 0 0 0 2px #6aa8ff; }
+#stats:not([hidden], [data-bottom]) ~ #map { top: calc(var(--top) + 22px); } /* there is space for the statistics */
+#stats ~ #map[data-bottom] { top: auto; bottom: 28px; }
+/* The bar is at the side, with the button at its end. */
+@media (max-height: 500px) and (orientation: landscape) {
+  /* It does not scroll with the other buttons. They fade above it, not at the end of the bar. */
+  #top > #map-button { position: sticky; bottom: 0; z-index: 1; background: #000; border-radius: 0; box-shadow: 0 -10px 10px #000, 0 6px #000; }
+  #top:has(> #map-button:not([hidden])) { --after: 0px !important; }
+}
+#stats::before { content: '● '; color: #4cd964; }
+#stats.slow::before { content: '▲ '; color: #ffcc00; }
+#stats.bad::before { content: '■ '; color: #ff5b50; }
+#stats.direct::before { animation: flash .8s ease-in-out infinite alternate; }
+@keyframes flash { to { opacity: .15; } }
+#transfers { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+#transfers span { display: block; overflow-wrap: anywhere; }
+#transfers progress { width: 60%; margin-right: 8px; accent-color: var(--accent); }
+
+#keys { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 6px; background: var(--bg); flex: none; }
+/*
+ * The soft keyboard needs a text field with the focus, but nobody must see it. iOS zooms in below 16px.
+ * It is at the top, so that iOS does not move the page to show it above the keyboard.
+ */
+#sink { position: absolute; left: 0; top: 0; width: 1px; height: 1px; padding: 0; border: 0; resize: none; font-size: 16px; opacity: 0; pointer-events: none; }
+#keys:not(.open) { position: absolute; bottom: 0; left: 0; width: 1px; height: 1px; padding: 0; overflow: hidden; opacity: 0; pointer-events: none; }
+#keys:not(.open) button { display: none; }
+#keys svg { width: 21px; height: 21px; }
+#arrows { touch-action: none; }
+#app:has(#arrow-hint:not([hidden])) #arrows { background: var(--accent); color: var(--bg); }
+#arrow-hint {
+  position: absolute; z-index: 1; left: calc(50% - 32px); bottom: 24px; width: 64px; height: 64px; padding: 12px;
+  border-radius: 16px; color: #fff; background: #000b; pointer-events: none;
+}
+#arrow-hint svg { width: 40px; height: 40px; }
+#arrow-hint[data-key=ArrowRight] svg { transform: rotate(90deg); }
+#arrow-hint[data-key=ArrowDown] svg { transform: rotate(180deg); }
+#arrow-hint[data-key=ArrowLeft] svg { transform: rotate(-90deg); }
+#password-form { display: flex; flex: 1; gap: 6px; }
+#password-form ~ button { display: none; }
+#mac-password { flex: 1; min-width: 0; font-size: 16px; padding-right: 44px; }
+#password-show { margin-left: -48px; padding: 5px 10px; border-color: #0000; background: none; }
+#password-show[aria-pressed=true] { color: var(--accent); }
+
+/* If the text is too long, its end shows. */
+#composing {
+  position: absolute; z-index: 1; left: 50%; bottom: 8px; transform: translateX(-50%); max-width: calc(100% - 16px); padding: 4px 12px;
+  display: flex; justify-content: flex-end; overflow: hidden; white-space: pre; pointer-events: none;
+  border-radius: 8px; font-size: 20px; background: var(--bg); box-shadow: var(--shadow);
+}
+
+#toast { position: absolute; z-index: 4; left: 50%; bottom: 64px; transform: translateX(-50%); margin: 0; padding: 10px 14px; max-width: calc(100% - 32px); }
+#stage.drop { outline: 3px dashed var(--accent); outline-offset: -6px; }
+
+/* View mode: one row at the top, with only the buttons that change nothing on the Mac. The Mac selects the display. */
+#app.view :is(#bottom, #mode, #keyboard, #fit, #fill, #privacy, #screen-off, #clipboard-sync, #files-panel, #keys, #map-button, #pointer, #settings fieldset, #settings label:has(#swap), #settings label:has(#swap) + small, #settings label:has(#display)) { display: none !important; }
+
+/* Screen-off mode: turn the viewer into a wireless trackpad & keyboard with zero video traffic. */
+#app.trackpad-only :is(#privacy, #fit, #fill, #pip, #map-button, #stats, #apps, #display-row, #screen, #hdr, #small) { display: none !important; }
+#app.trackpad-only #stage {
+  background: radial-gradient(circle at 50% 45%, #1d222c, #0f1218 75%);
+  display: flex; align-items: center; justify-content: center;
+}
+#app.trackpad-only #stage::after {
+  content: 'Trackpad & Keyboard';
+  color: rgba(255, 255, 255, 0.28);
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+  user-select: none;
+}
+#app.view { display: flex; flex-direction: column; padding-bottom: env(safe-area-inset-bottom); }
+#app.view #top { flex: none; flex-direction: row; justify-content: flex-end; padding: 0 8px; overflow: visible; -webkit-mask-image: none; mask-image: none; }
+#app.view #top > * { flex: none; }
+#app.view #top > :is(button, details > summary), #app.view #top > details > summary { width: 48px; height: 44px; }
+#app.view #stage { flex: 1; min-height: 0; }
+#app.view #top .panel { inset: 100% 6px auto auto; margin: 0; max-width: calc(100vw - 12px); max-height: calc(var(--space) - 44px); }
+/* Full screen: the row comes from the handle, on the picture. */
+#app.view.full #top { position: absolute; left: 0; right: 0; top: 0; transition: transform .2s, visibility .2s; }
+#app.view.full:not(.peek) #top { transform: translateY(-100%); visibility: hidden; }
+#app.full.live:not(.peek) #handle {
+  display: block; position: absolute; z-index: 2; left: 50%; top: 0; width: 88px; height: 14px; margin-left: -44px;
+  padding: 4px 12px; border: 0; background: #fffc content-box; border-radius: 0; opacity: .5; filter: drop-shadow(0 0 2px #000);
+}
+/* Full screen with touch on a small screen: the picture is below the bars, and they come from the handle. */
+@media (pointer: coarse) and (max-width: 899px), (pointer: coarse) and (max-height: 500px) {
+  #app.full:not(.view):not(.peek) :is(#top, #bottom) { visibility: hidden; }
+}
+@media (pointer: coarse) and (max-width: 899px) and (not ((max-height: 500px) and (orientation: landscape))) {
+  #app.full:not(.view) { display: grid; grid-template: auto minmax(0, 1fr) auto auto / minmax(0, 1fr); }
+  #app.full:not(.view) :is(#top, #bottom, #keys.open) { grid-column: 1; } /* or they get a column beside the picture */
+  #app.full:not(.view) #top { grid-row: 1; }
+  #app.full:not(.view) #stage { grid-area: 1 / 1 / 4 / 2; }
+  #app.full:not(.view) #bottom { grid-row: 3; }
+  #app.full:not(.view) #keys.open { grid-row: 4; }
+}
+@media (pointer: coarse) and (max-height: 500px) and (orientation: landscape) {
+  #app.full:not(.view) #stage { grid-area: 1 / 1 / 2 / -1; }
+  #app.full:not(.view) :is(#top, #bottom) { z-index: 2; }
+}

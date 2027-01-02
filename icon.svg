@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- An arch: the end of a tunnel. The pointer comes out of it. `menu_image` in src/app/ui.rs draws the same shape. -->
+  <g transform="translate(512 512) scale(1.4) translate(-512 -529)">
+    <path d="M272 744V500a240 240 0 0 1 480 0v244" fill="none" stroke="#8e8e93" stroke-width="76" stroke-linecap="round"/>
+    <path d="M400 414v372l90-82 59 132 77-35-58-128 124-10z" fill="#8e8e93"/>
+  </g>
+</svg>

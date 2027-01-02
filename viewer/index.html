@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>expose-desk</title>
+<link rel="stylesheet" href="style.css">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<svg id="icons" hidden>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h8m6 0h2M4 17h2m6 0h8"/><circle cx="15" cy="7" r="2.5"/><circle cx="9" cy="17" r="2.5"/></symbol>
+  <symbol id="i-files" viewBox="0 0 24 24"><path d="M3 18V6h6l2 2.5h10V18z"/></symbol>
+  <symbol id="i-fit" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="m10 10 2-2 2 2m-4 4 2 2 2-2"/></symbol>
+  <symbol id="i-fill" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M3 8.5h18M7 13v3.500h3.500M17 15v-3.500h-3.500"/></symbol>
+  <symbol id="i-privacy" viewBox="0 0 24 24"><path d="M3 4h18M5 4v16c4-2 6-8 6-16M19 4v16c-4-2-6-8-6-16"/></symbol>
+  <symbol id="i-screen-off" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12.5" rx="2"/><path d="M8 20h8M12 17v3M4 3l16 16"/></symbol>
+  <symbol id="i-audio" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6l-5 4zM16 9a4 4 0 0 1 0 6m2.5-8.5a8 8 0 0 1 0 11"/></symbol>
+  <symbol id="i-clipboard" viewBox="0 0 24 24"><path d="M9 5H6v16h12V5h-3M9 3h6v4H9z"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M8 3h8l-1 6 3 4H6l3-4zM12 13v8"/></symbol>
+  <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></symbol>
+  <symbol id="i-display" viewBox="0 0 24 24"><path d="M16 4.5H3.5v9H7"/><rect x="7" y="8.5" width="13.5" height="9" rx="1"/><path d="M10.5 20.5h6.5"/></symbol>
+  <symbol id="i-fullscreen" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+  <symbol id="i-pip" viewBox="0 0 24 24"><path d="M10 18.5H3.5v-13h17V10"/><rect x="13" y="13" width="8" height="6" rx="1"/></symbol>
+  <symbol id="i-trackpad" viewBox="0 0 24 24"><path d="M6 3v15l4-3.5 2.5 6 3-1.3-2.5-5.7h5z"/></symbol>
+  <symbol id="i-finger" viewBox="0 0 24 24"><path d="M9 13V5a1.8 1.8 0 0 1 3.6 0v6l5 1.2a2 2 0 0 1 1.5 2.3L18 21h-7l-5-6a1.7 1.7 0 0 1 3-2z"/></symbol>
+  <symbol id="i-touchscreen" viewBox="0 0 24 24"><path d="M9 14.5V8a1.8 1.8 0 0 1 3.6 0v5l5 1.2a2 2 0 0 1 1.5 2.3L18 22h-7l-5-5.5a1.7 1.7 0 0 1 3-2zM6.3 10.5a5.2 5.2 0 1 1 9 0"/></symbol>
+  <symbol id="i-direct" viewBox="0 0 24 24"><path d="m4 20 1-5L16 4l4 4L9 19zM13.5 6.5l4 4"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.5"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="12" r="4.5"/><path d="M12.5 12H21v4m-4-4v3"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 4-8 8 8 8"/></symbol>
+  <symbol id="i-forward" viewBox="0 0 24 24"><path d="m9 4 8 8-8 8"/></symbol>
+  <symbol id="i-reload" viewBox="0 0 24 24"><path d="M19 13a7 7 0 1 1-7-7h3m-3-3.5L15.5 6 12 9.5"/></symbol>
+  <symbol id="i-new-tab" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3m6.5-4.5v6m-3-3h6"/></symbol>
+  <symbol id="i-windows" viewBox="0 0 24 24"><rect x="3" y="4" width="8" height="7" rx="1"/><rect x="14" y="4" width="7" height="7" rx="1"/><rect x="6" y="14" width="12" height="7" rx="1"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></symbol>
+  <symbol id="i-next-app" viewBox="0 0 24 24"><path d="M4 8h15l-4-4M20 16H5l4 4"/></symbol>
+  <symbol id="i-app-windows" viewBox="0 0 24 24"><rect x="3" y="9" width="13" height="11" rx="2"/><path d="M7 5h12a2 2 0 0 1 2 2v9M3 13h13"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1.5"/><path d="M4.5 13h2m4.5 0h2m4.5 0h2M4.5 19h2m4.5 0h2m4.5 0h2"/></symbol>
+  <symbol id="i-dock" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="M7 16h10"/></symbol>
+  <symbol id="i-command" viewBox="0 0 24 24"><path d="M9 9h6v6H9zM9 9H6.5A2.5 2.5 0 1 1 9 6.5zM15 9V6.5A2.5 2.5 0 1 1 17.5 9zM15 15h2.5a2.5 2.5 0 1 1-2.5 2.5zM9 15v2.5A2.5 2.5 0 1 1 6.5 15z"/></symbol>
+  <symbol id="i-disconnect" viewBox="0 0 24 24"><path d="M12 3v9M7 6.5a8 8 0 1 0 10 0"/></symbol>
+  <symbol id="i-arrows" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M9.5 5.5 12 3l2.5 2.5M9.5 18.5 12 21l2.5-2.5M5.5 9.5 3 12l2.5 2.5M18.5 9.5 21 12l-2.5 2.5"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></symbol>
+  <symbol id="i-ctrl" viewBox="0 0 24 24"><path d="m5 13 7-7 7 7"/></symbol>
+  <symbol id="i-option" viewBox="0 0 24 24"><path d="M3 6h5.5l7 12H21M14 6h7"/></symbol>
+  <symbol id="i-shift" viewBox="0 0 24 24"><path d="m12 3.5 8.5 9H16V20H8v-7.5H3.5z"/></symbol>
+  <symbol id="i-fn" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18z"/></symbol>
+  <symbol id="i-esc" viewBox="0 0 24 24"><path d="M9 4.5A8.5 8.5 0 1 0 19.5 15M12.5 12.5 4.5 4.5M4.5 10V4.5H10"/></symbol>
+  <symbol id="i-tab" viewBox="0 0 24 24"><path d="M3 12h14m-5-5 5 5-5 5M21 6v12"/></symbol>
+  <symbol id="i-delete" viewBox="0 0 24 24"><path d="M3 5.5h12l6.5 6.5-6.5 6.5H3zM7 9.5l5 5m0-5-5 5"/></symbol>
+  <symbol id="i-page-up" viewBox="0 0 24 24"><path d="M12 21V3M7 8l5-5 5 5M8 12.5h8M8 16.5h8"/></symbol>
+  <symbol id="i-page-down" viewBox="0 0 24 24"><path d="M12 3v18m-5-5 5 5 5-5M8 11.5h8M8 7.5h8"/></symbol>
+  <symbol id="i-hide" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M8 14h8"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-half-left" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path fill="currentColor" d="M5.5 7H12v10H5.5z"/></symbol>
+  <symbol id="i-half-right" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path fill="currentColor" d="M12 7h6.5v10H12z"/></symbol>
+  <symbol id="i-half-top" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path fill="currentColor" d="M6 7.5h12V12H6z"/></symbol>
+  <symbol id="i-half-bottom" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path fill="currentColor" d="M6 12h12v4.5H6z"/></symbol>
+</svg>
+<main id="app">
+  <nav id="top" aria-label="Controls">
+    <button id="control" type="button" aria-label="View only" title="View only, or control the Mac" aria-pressed="false" hidden><svg><use href="#i-eye"/></svg></button>
+    <button id="mode" type="button"><svg><use href="#i-trackpad"/></svg></button>
+    <button id="keyboard" type="button" aria-label="Keyboard" title="Keyboard" aria-pressed="false"><svg><use href="#i-keyboard"/></svg></button>
+    <button id="fit" type="button" aria-label="Fit screen" title="Fit screen. Double-click: the Mac has one display for each screen of this device" aria-pressed="false"><svg><use href="#i-fit"/></svg></button>
+    <button id="fill" type="button" aria-label="Fill the display with the active window" title="Fill the display with the active window" aria-pressed="false"><svg><use href="#i-fill"/></svg></button>
+    <button id="privacy" type="button" aria-label="Curtain mode" title="Curtain mode" aria-pressed="false"><svg><use href="#i-privacy"/></svg></button>
+    <button id="screen-off" type="button" aria-label="Turn screen off (trackpad mode)" title="Turn screen off (trackpad &amp; keyboard only)" aria-pressed="false"><svg><use href="#i-screen-off"/></svg></button>
+    <button id="audio" type="button" aria-label="Audio" title="Audio" aria-pressed="false"><svg><use href="#i-audio"/></svg></button>
+    <button id="clipboard-sync" type="button" aria-label="Clipboard sync" title="Clipboard sync" aria-pressed="true"><svg><use href="#i-clipboard"/></svg></button>
+    <details name="panel" id="files-panel">
+      <summary aria-label="Files" title="Files"><svg><use href="#i-files"/></svg></summary>
+      <div class="panel">
+        <h2>Files</h2>
+        <button id="pick" type="button">Send files…</button>
+        <button id="get" type="button">Get copied files</button>
+        <button id="send-clipboard" type="button">Send clipboard text</button>
+        <input id="picker" type="file" multiple hidden>
+        <ul id="transfers" aria-label="Transfers"></ul>
+      </div>
+    </details>
+    <details name="panel" id="settings-panel">
+      <summary aria-label="Settings" title="Settings"><svg><use href="#i-settings"/></svg></summary>
+      <div class="panel" id="settings">
+        <h2>Settings</h2>
+        <label id="display-row">Display <select id="display"></select></label>
+        <label>Quality
+          <select id="quality" data-save>
+            <option value="3000 1280">Low, up to 3 Mbps</option>
+            <option value="8000 1920">Medium, up to 8 Mbps</option>
+            <option value="20000 0" selected>High, up to 20 Mbps</option>
+            <option value="50000 0">Best, up to 50 Mbps</option>
+          </select>
+        </label>
+        <label>Frame rate
+          <select id="fps" data-save>
+            <option>30</option>
+            <option selected>60</option>
+            <option>120</option>
+          </select>
+        </label>
+        <label>Display zoom
+          <select id="fit-zoom" data-save>
+            <option value="50">50%</option>
+            <option value="75">75%</option>
+            <option value="100" selected>100%</option>
+            <option value="125">125%</option>
+            <option value="150">150%</option>
+            <option value="200">200%</option>
+          </select>
+        </label>
+        <label>Direct connection
+          <select id="route" data-save>
+            <option value="default">Default</option>
+            <option value="servers">Use STUN / TURN</option>
+            <option value="off">Off</option>
+          </select>
+        </label>
+        <small id="route-hint"></small>
+        <div id="servers-row">
+          <label>STUN and TURN servers, one on each line
+            <textarea id="servers" data-save rows="4" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
+          </label>
+          <small>For TURN: turn:host:3478 user password. These servers see the IP addresses of this device and the Mac. A TURN server also carries the encrypted data if there is no direct way.</small>
+        </div>
+        <label><input id="swap" type="checkbox" data-save> Ctrl key acts as Cmd</label>
+        <small>Pinch on a trackpad: zoom in the Mac app. Option (Alt) and pinch: zoom the video.</small>
+        <fieldset id="touch">
+          <legend>Touch</legend>
+          <label>Scroll speed
+            <select id="scroll-speed" data-save>
+              <option value="1">Slow</option>
+              <option value="3" selected>Normal</option>
+              <option value="6">Fast</option>
+              <option value="12">Very fast</option>
+            </select>
+          </label>
+          <label>Mode
+            <select id="touch-mode" data-save>
+              <option value="trackpad" data-hint="1 finger moves the pointer">Trackpad</option>
+              <option value="finger" data-hint="The pointer goes to the finger, 1 finger drags">Follow finger</option>
+              <option value="touchscreen" data-hint="1 finger moves the content">Touch screen</option>
+              <option value="direct" data-hint="1 finger draws and drags">Pencil</option>
+            </select>
+          </label>
+          <small id="touch-hint"></small>
+          <dl>
+            <dt>Tap</dt><dd>Click</dd>
+            <dt>Tap with 2 fingers, or hold (not in pencil mode)</dt><dd>Right click</dd>
+            <dt>Tap, then touch and move (not in touch screen)</dt><dd>Drag</dd>
+            <dt>Hold, then move</dt><dd>Drag</dd>
+            <dt>Move 2 fingers</dt><dd>Scroll</dd>
+            <dt>Pinch</dt><dd>Zoom</dd>
+            <dt>Tap with 3 fingers</dt><dd>Keyboard on or off</dd>
+            <dt>Swipe up with 3 fingers</dt><dd>Mission Control</dd>
+            <dt>Swipe down with 3 fingers</dt><dd>Windows of the app</dd>
+            <dt>Swipe left or right with 3 fingers</dt><dd>Next or previous display</dd>
+          </dl>
+        </fieldset>
+        <fieldset>
+          <legend>Virtual display</legend>
+          <label>Size
+            <select id="virtual-size">
+              <option value="">This screen</option>
+              <option>1920 × 1080</option>
+              <option>2560 × 1440</option>
+            </select>
+          </label>
+          <label><input id="hidpi" type="checkbox"> HiDPI</label>
+          <button id="virtual-add" type="button">Add</button>
+          <button id="virtual-remove" type="button" disabled>Remove</button>
+        </fieldset>
+      </div>
+    </details>
+    <button id="pin" type="button" aria-label="Always show the buttons" title="Always show the buttons" aria-pressed="false" hidden><svg><use href="#i-pin"/></svg></button>
+    <button id="map-button" type="button" aria-label="Map" title="Map. Hold and move: see a different part. Double-click: keep it open" aria-pressed="false" hidden><span class="map"><canvas></canvas><span></span></span></button>
+  </nav>
+  <div id="stage"><video id="small" aria-hidden="true" playsinline muted></video><canvas id="screen" aria-label="Mac screen"></canvas><div id="pointer"></div><output id="stats" data-bottom hidden><span id="stats-line"></span><div id="stats-detail" aria-live="off" hidden></div></output><div id="map" class="map" aria-hidden="true" hidden><canvas></canvas><span></span></div><div id="arrow-hint" aria-hidden="true" hidden><svg><use href="#i-arrows"/></svg></div><div id="composing" aria-hidden="true" hidden><span></span></div></div>
+
+  <div id="shade"></div>
+  <nav id="bottom" aria-label="Mac">
+    <button id="stack" type="button" aria-label="Windows" aria-controls="strip" aria-expanded="false"><svg><use href="#i-grid"/></svg></button>
+    <div id="strip" role="group" aria-label="Windows"></div>
+    <button id="launcher" type="button" aria-label="All apps"><svg><use href="#i-grid"/></svg></button>
+    <div id="actions">
+      <button type="button" data-combo="ControlLeft ArrowUp" aria-label="Mission Control"><svg><use href="#i-windows"/></svg></button>
+      <button type="button" data-combo="MetaLeft Space" aria-label="Spotlight"><svg><use href="#i-search"/></svg></button>
+      <button type="button" data-combo="AltLeft MetaLeft KeyD" aria-label="Show or hide the Dock"><svg><use href="#i-dock"/></svg></button>
+      <span id="for-browser" hidden>
+        <button type="button" data-combo="MetaLeft BracketLeft" aria-label="Back"><svg><use href="#i-back"/></svg></button>
+        <button type="button" data-combo="MetaLeft BracketRight" aria-label="Forward"><svg><use href="#i-forward"/></svg></button>
+        <button type="button" data-combo="MetaLeft KeyR" aria-label="Reload"><svg><use href="#i-reload"/></svg></button>
+        <button type="button" data-combo="MetaLeft KeyT" aria-label="New tab"><svg><use href="#i-new-tab"/></svg></button>
+      </span>
+      <button id="next-app" type="button" aria-label="Next app"><svg><use href="#i-next-app"/></svg></button>
+      <button type="button" data-combo="ControlLeft ArrowDown" aria-label="Windows of the app"><svg><use href="#i-app-windows"/></svg></button>
+      <button id="next-display" type="button" aria-label="Next display" title="Next display. Long press: all displays" hidden><svg><use href="#i-display"/></svg></button>
+      <button id="pip" type="button" aria-label="Picture in picture" title="Picture in picture" aria-pressed="false"><svg><use href="#i-pip"/></svg></button>
+      <button id="fullscreen" type="button" aria-label="Full screen" title="Full screen"><svg><use href="#i-fullscreen"/></svg></button>
+      <button id="disconnect" type="button" aria-label="Disconnect" title="Disconnect"><svg><use href="#i-disconnect"/></svg></button>
+    </div>
+    <details name="panel" id="shortcuts-panel">
+      <summary aria-label="Shortcuts" title="Shortcuts"><svg><use href="#i-command"/></svg></summary>
+      <div class="panel shortcuts">
+        <h2>Shortcuts</h2>
+        <button id="shortcuts-edit" type="button">Edit</button>
+        <form id="shortcuts-form" hidden>
+          <div>
+            <label><input type="checkbox" value="ControlLeft"> ⌃ Ctrl</label>
+            <label><input type="checkbox" value="AltLeft"> ⌥ Option</label>
+            <label><input type="checkbox" value="ShiftLeft"> ⇧ Shift</label>
+            <label><input type="checkbox" value="MetaLeft" checked> ⌘ Cmd</label>
+          </div>
+          <div><select id="shortcuts-key" aria-label="Key"></select> <input id="shortcuts-name" aria-label="Name" placeholder="Name (optional)" maxlength="20" autocomplete="off"></div>
+          <div><button>Add</button> <button id="shortcuts-reset" type="button">Reset the list</button></div>
+        </form>
+        <div id="shortcuts-list"></div>
+      </div>
+    </details>
+  </nav>
+  <div id="display-menu" class="panel" role="group" aria-label="Display" hidden></div>
+  <div id="window-menu" class="panel" role="group" aria-label="Window" hidden>
+    <div id="move-list"></div>
+    <button type="button" data-half="1"><svg><use href="#i-half-left"/></svg> Split left</button>
+    <button type="button" data-half="2"><svg><use href="#i-half-right"/></svg> Split right</button>
+    <button type="button" data-half="3"><svg><use href="#i-half-top"/></svg> Split top</button>
+    <button type="button" data-half="4"><svg><use href="#i-half-bottom"/></svg> Split bottom</button>
+    <button type="button" data-end="2"><svg><use href="#i-hide"/></svg> Hide <kbd>⌘H</kbd></button>
+    <button type="button" data-end="1"><svg><use href="#i-close"/></svg> Close <kbd>⌘W</kbd></button>
+    <button type="button" data-end="3"><svg><use href="#i-disconnect"/></svg> Quit <kbd>⌘Q</kbd></button>
+  </div>
+  <button id="handle" type="button" aria-label="Show the buttons"></button>
+
+  <button id="pop" type="button" hidden>Start picture in picture</button>
+
+  <form id="card">
+    <h1>expose-desk</h1>
+    <p id="message" role="status">Loading…</p>
+    <video id="camera" aria-label="Camera" playsinline muted hidden></video>
+    <button id="connect" hidden>Connect</button>
+    <button id="scan" type="button" hidden>Scan QR code</button>
+    <button id="cancel" type="button" hidden>Cancel</button>
+    <noscript>This page needs JavaScript.</noscript>
+  </form>
+
+  <div id="keys">
+    <textarea id="sink" rows="1" aria-label="Type on the Mac" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+    <button id="password-open" type="button" aria-label="Type a password" title="Type a password"><svg><use href="#i-key"/></svg></button>
+    <div id="password-form">
+      <input id="mac-password" type="password" aria-label="Password for the Mac" placeholder="Password for the Mac" autocomplete="current-password" autocapitalize="off">
+      <button id="password-show" type="button" aria-label="Show the password" title="Show the password" aria-pressed="false"><svg><use href="#i-eye"/></svg></button>
+      <button id="password-send" type="button">Send</button>
+      <button id="password-cancel" type="button">Cancel</button>
+    </div>
+    <button id="arrows" type="button" aria-label="Arrow keys: drag" title="Arrow keys: drag. Hold to repeat"><svg><use href="#i-arrows"/></svg></button>
+    <button type="button" data-mod="MetaLeft" aria-label="Cmd" aria-pressed="false"><svg><use href="#i-command"/></svg></button>
+    <button type="button" data-mod="ControlLeft" aria-label="Ctrl" aria-pressed="false"><svg><use href="#i-ctrl"/></svg></button>
+    <button type="button" data-mod="AltLeft" aria-label="Option" aria-pressed="false"><svg><use href="#i-option"/></svg></button>
+    <button type="button" data-mod="ShiftLeft" aria-label="Shift" aria-pressed="false"><svg><use href="#i-shift"/></svg></button>
+    <button type="button" data-mod="Fn" aria-label="Fn" aria-pressed="false"><svg><use href="#i-fn"/></svg></button>
+    <button type="button" data-key="Escape" aria-label="Esc"><svg><use href="#i-esc"/></svg></button>
+    <button type="button" data-key="Tab" aria-label="Tab"><svg><use href="#i-tab"/></svg></button>
+    <button type="button" data-key="Delete" aria-label="Forward delete"><svg><use href="#i-delete"/></svg></button>
+    <button type="button" data-key="Home">Home</button>
+    <button type="button" data-key="End">End</button>
+    <button type="button" data-key="PageUp" aria-label="Page Up"><svg><use href="#i-page-up"/></svg></button>
+    <button type="button" data-key="PageDown" aria-label="Page Down"><svg><use href="#i-page-down"/></svg></button>
+  </div>
+
+  <p id="toast" role="alert" hidden></p>
+</main>
+</body>
+</html>
